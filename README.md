@@ -9,15 +9,15 @@ Toolpath packages published from [toolpath/ui-packages](https://github.com/toolp
 | [`python/`](python/)               | The same flow with the `toolpath` Python SDK.                                                                                                                           | Yes              |
 | [`react-viewer/`](react-viewer/)   | A local Vite app for [`@toolpath/viewer`](https://www.npmjs.com/package/@toolpath/viewer): procedural parts, stock, section, measure, explode and sharp corners.        | No               |
 | [`multi-body/`](multi-body/)       | Uploading a CAD file of several solid bodies with `@toolpath/api`, and drawing them together with `@toolpath/viewer`.                                                   | Yes              |
-| [`tool-matching/`](tool-matching/) | Which tools in a tool library make a part, and how each is used, with `@toolpath/tool-matching`. Three sample parts, or upload your own.                                | For uploads only |
+| [`tool-matching/`](tool-matching/) | Upload a part and a Fusion tool library, pick a feature and a direction, and list the tools that machine it, with `@toolpath/tool-matching`.                            | Yes              |
 
 ## Prerequisites
 
-- **A Toolpath API key** for `typescript/`, `python/` and `multi-body/`. See the
+- **A Toolpath API key** for `typescript/`, `python/`, `multi-body/` and `tool-matching/`. See the
   [authentication guide](https://developers.toolpath.com/authentication). Keep it in your
   environment (`TOOLPATH_API_KEY`); each example's `.env.example` lists the variables it reads.
   Never commit a key.
-- **Node.js and pnpm** for `typescript/`, `react-viewer/` and `multi-body/`, at the versions in
+- **Node.js and pnpm** for `typescript/`, `react-viewer/`, `multi-body/` and `tool-matching/`, at the versions in
   `.tool-versions`.
 - **Python 3.11+ and [uv](https://docs.astral.sh/uv/)** for `python/`.
 
@@ -40,7 +40,7 @@ pnpm --filter @toolpath/example-react-viewer dev
 # Multi-body: copy multi-body/.env.example to multi-body/.env, set your key, then
 pnpm --filter @toolpath/example-multi-body dev
 
-# Tool matching: sample parts need no key; set one in tool-matching/.env to upload your own
+# Tool matching: copy tool-matching/.env.example to tool-matching/.env, set your key, then
 pnpm --filter @toolpath/example-tool-matching dev
 ```
 

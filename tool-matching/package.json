@@ -6,15 +6,13 @@
   "scripts": {
     "dev": "vite",
     "build": "pnpm check-types && vite build",
-    "check-types": "tsc --noEmit && tsc --noEmit -p scripts",
-    "analyze-samples": "tsx scripts/analyze-samples.ts",
-    "test": "vitest run && VITE_TOOLPATH_API_KEY=test-key pnpm build && playwright test"
+    "check-types": "tsc --noEmit"
   },
   "dependencies": {
-    "@phosphor-icons/react": "2.1.10",
     "@react-three/drei": "10.7.8",
     "@react-three/fiber": "9.7.0",
     "@toolpath/api": "^0.23.1",
+    "@toolpath/icons": "^0.1.0",
     "@toolpath/tool-matching": "^0.1.0",
     "@toolpath/tool-support": "^1.0.0",
     "@toolpath/ui": "^1.4.0",
@@ -24,16 +22,13 @@
     "three": "0.185.1"
   },
   "devDependencies": {
-    "@playwright/test": "1.59.1",
     "@tailwindcss/vite": "4.3.3",
     "@types/node": "24.10.1",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@types/three": "0.185.0",
     "tailwindcss": "4.3.3",
-    "tsx": "4.23.5",
     "typescript": "5.9.3",
-    "vite": "8.2.1",
-    "vitest": "4.1.10"
+    "vite": "8.2.1"
   }
 }

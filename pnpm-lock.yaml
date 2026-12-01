@@ -5,9 +5,10 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
+  '@toolpath/example-tool-matching>@toolpath/api': link:../toolpath_services/public-packages/sdk-typescript
+  '@toolpath/example-tool-matching>@toolpath/icons': link:../toolpath_services/public-packages/icons
   '@toolpath/example-tool-matching>@toolpath/tool-matching': link:../toolpath_services/public-packages/tool-matching
   '@toolpath/example-tool-matching>@toolpath/tool-support': link:../toolpath_services/public-packages/tool-support
-  '@toolpath/example-tool-matching>@toolpath/api': link:../toolpath_services/public-packages/sdk-typescript
 
 importers:
 
@@ -126,9 +127,6 @@ importers:
 
   tool-matching:
     dependencies:
-      '@phosphor-icons/react':
-        specifier: 2.1.10
-        version: 2.1.10(react-dom@19.2.0(react@19.2.0))(react@19.2.0)
       '@react-three/drei':
         specifier: 10.7.8
         version: 10.7.8(@react-three/fiber@9.7.0(@types/react@19.3.0)(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(three@0.185.1))(@types/react@19.3.0)(@types/three@0.185.0)(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(three@0.185.1)
@@ -138,6 +136,9 @@ importers:
       '@toolpath/api':
         specifier: link:../../toolpath_services/public-packages/sdk-typescript
         version: link:../../toolpath_services/public-packages/sdk-typescript
+      '@toolpath/icons':
+        specifier: link:../../toolpath_services/public-packages/icons
+        version: link:../../toolpath_services/public-packages/icons
       '@toolpath/tool-matching':
         specifier: link:../../toolpath_services/public-packages/tool-matching
         version: link:../../toolpath_services/public-packages/tool-matching
@@ -160,9 +161,6 @@ importers:
         specifier: 0.185.1
         version: 0.185.1
     devDependencies:
-      '@playwright/test':
-        specifier: 1.59.1
-        version: 1.59.1
       '@tailwindcss/vite':
         specifier: 4.3.3
         version: 4.3.3(vite@8.2.1(@types/node@24.10.1)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.5))
@@ -181,18 +179,12 @@ importers:
       tailwindcss:
         specifier: 4.3.3
         version: 4.3.3
-      tsx:
-        specifier: 4.23.5
-        version: 4.23.5
       typescript:
         specifier: 5.9.3
         version: 5.9.3
       vite:
         specifier: 8.2.1
         version: 8.2.1(@types/node@24.10.1)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.5)
-      vitest:
-        specifier: 4.1.10
-        version: 4.1.10(@types/node@24.10.1)(vite@8.2.1(@types/node@24.10.1)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.5))
 
   typescript:
     dependencies:
