@@ -1,0 +1,93 @@
+{
+  "zMax": 8.4455,
+  "zMin": 6.0325,
+  "areas": {
+    "wallArea": 81.79934666787683,
+    "floorArea": 91.37238696101147,
+    "filletArea": 0,
+    "chamferArea": 0,
+    "contourArea": 0
+  },
+  "facts": {
+    "cd": {
+      "limit": {
+        "max": 10.794999999999998,
+        "min": 10.794999999999998
+      },
+      "ignore": {
+        "max": 10.794999999999998,
+        "min": 10.794999999999998
+      },
+      "deviate": {
+        "max": 10.794999999999998,
+        "min": 10.794999999999998
+      },
+      "effectiveAdaptive": {
+        "max": 10.794999999999998,
+        "min": 10.794999999999998
+      },
+      "measurementFailed": false,
+      "terminalCornerRadius": 0
+    },
+    "kind": "Hole",
+    "diameter": 10.794999999999998,
+    "topCenter": {
+      "x": 12.7,
+      "y": -8.4455,
+      "z": 0.7937499987530581
+    },
+    "fullConeDeg": 180,
+    "holeProcess": "Automatic",
+    "filletHeight": 0,
+    "filletRadius": 0,
+    "isCounterbore": false,
+    "maxDrillDiameter": 10.820425399999998,
+    "minDrillDiameter": 10.769574599999999,
+    "maxEndmillDiameter": 9.58272727272727,
+    "maxDrillFullConeDeg": 180,
+    "minDrillFullConeDeg": 180,
+    "maxSpotDiameter": null
+  },
+  "hasWall": true,
+  "hasFloor": true,
+  "reachCurve": {
+    "verticalOffset": [
+      2.54, 2.54, 2.547401101902813, 2.668072406872578, 18.7325, 18.748120025907106,
+      18.911533303737215, 29.02077732474182, 29.322625387496025, 29.462627947383247,
+      29.522029306072326, 29.527499999999996, 29.527500000000003, 29.52750000000001,
+      29.527500000000018, 29.527500000000025
+    ],
+    "horizontalOffset": [
+      0.12827, 0.762, 1.016, 1.27, 2.032, 2.286, 2.54, 2.794, 3.048, 3.302, 3.556, 13.462, 18.796,
+      23.368000000000002, 28.956, 101.6
+    ]
+  },
+  "featureType": "BlindHole",
+  "pinchPoints": [
+    {
+      "point": {
+        "x": 12.7,
+        "y": -8.4455,
+        "z": 0.7937499987530581
+      },
+      "center": {
+        "x": 12.7,
+        "y": 0.7937499987530581
+      },
+      "diameter": 10.794999999999998
+    }
+  ],
+  "projectedWallArea": 81.79934666787683,
+  "wallishArea": 81.79934666787683,
+  "extendedZMax": 8.5725,
+  "extendedZMin": 6.0325,
+  "projectedFloorArea": 91.37238696101147,
+  "floorishArea": 91.37238696101147,
+  "toleranceBand": {
+    "atolMax": 0.127,
+    "atolIgnore": 0.00254,
+    "atolDeviate": 0.0254
+  },
+  "axialStockToLeave": 0.127,
+  "radialStockToLeave": 0.127
+}

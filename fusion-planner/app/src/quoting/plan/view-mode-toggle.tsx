@@ -1,0 +1,30 @@
+import { Toggle } from '@toolpath/ui'
+import type { FC } from 'react'
+import { VIEW_MODE_LABELS, type ViewMode } from './view-mode'
+
+export interface ViewModeToggleProps {
+  mode: ViewMode
+  modes: ReadonlyArray<ViewMode>
+  onChoose: (mode: ViewMode) => void
+}
+
+/**
+ * The Plan page's view of the part, top centre over the viewer: which of Selected, Directions, DFM and
+ * Not Machined it is painted by now. Only a choice on it, or the exploded part's Rules switch, moves
+ * it, and that changes only the paint (`view-mode.ts`).
+ */
+export const ViewModeToggle: FC<ViewModeToggleProps> = ({ mode, modes, onChoose }) => (
+  <Toggle
+    aria-label="Part view"
+    size="md"
+    value={mode}
+    onValueChange={(value) => onChoose(value as ViewMode)}
+    className="shadow-sm"
+  >
+    {modes.map((each) => (
+      <Toggle.Item key={each} value={each}>
+        {VIEW_MODE_LABELS[each]}
+      </Toggle.Item>
+    ))}
+  </Toggle>
+)
