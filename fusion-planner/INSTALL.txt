@@ -1,0 +1,21 @@
+Toolpath Planner — Autodesk Fusion add-in
+
+What it is and how it works: README.md in this folder.
+
+Install
+1. Unzip. Keep the folder named ToolpathPlanner.
+   Move it somewhere it can stay, as Fusion runs it from there.
+2. In Fusion: Utilities > Scripts and Add-Ins (Shift+S) > Add-Ins tab > the + button.
+   Pick the ToolpathPlanner folder.
+3. Select it in the list and click Run. It starts by itself every time Fusion opens.
+
+Use
+- Open the Manufacture workspace. The Toolpath logo is in Milling > Setup.
+- The first time, it asks for your Toolpath API key. Staging is the default.
+  The key is saved in your home folder (.toolpath/planner.json), not in the add-in.
+
+Update
+- Stop the add-in in Scripts and Add-Ins, replace the folder with the new one, then Run.
+
+Work on it
+- The full source is here. See "Check it" in README.md.

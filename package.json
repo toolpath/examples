@@ -24,5 +24,12 @@
     "eslint-plugin-react": "7.37.5",
     "eslint-plugin-react-hooks": "7.1.1",
     "prettier": "3.6.2"
+  },
+  "pnpm": {
+    "overrides": {
+      "@toolpath/ui@2>@toolpath/dfm": "file:fusion-planner/app/vendor/toolpath-dfm-2.0.0.tgz",
+      "@toolpath/ui@2>@toolpath/rules": "file:fusion-planner/app/vendor/toolpath-rules-0.1.0.tgz",
+      "@toolpath/dfm@2>@toolpath/rules": "file:fusion-planner/app/vendor/toolpath-rules-0.1.0.tgz"
+    }
   }
 }
