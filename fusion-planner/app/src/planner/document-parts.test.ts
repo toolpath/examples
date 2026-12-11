@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { DocumentSetup, SetupBody } from '../backend/types'
-import { groupOfCopy, leftOutBut, partGroups, sentGroup, ticked } from './document-parts'
+import { groupOfSetups, leftOutBut, partGroups, sentGroup, ticked } from './document-parts'
 
 const body = (token: string, name: string, component = token): SetupBody => ({
   token,
@@ -59,9 +59,22 @@ describe('the setups by part', () => {
     expect(ticked(groups, ['2'], body1!, ['3'], false)).toEqual(['2', '3'])
   })
 
-  it('finds the open part by the copy it was planned on', () => {
+  it('keeps the part chosen sent though a new setup ticks a part listed before it', () => {
     const { groups } = partGroups(ALL)
-    expect(groupOfCopy(groups, 'body1@2')?.part.name).toBe('Body1')
-    expect(groupOfCopy(groups, 'elsewhere')).toBeNull()
+    const [body1, jaw] = groups
+    // The jaw sent, Body1's left out; a setup made on Body1 since (id 6) isn't, so it's ticked.
+    const withNew = partGroups([...ALL, setup(6, 'Op3', ONE)]).groups
+    expect(sentGroup(withNew, ['1', '3'], 'jaw')?.part.name).toBe('SoftJaw')
+    expect(sentGroup(withNew, ['1', '3'])?.part.name).toBe('Body1')
+    // Chosen but with nothing ticked: the first with a tick.
+    expect(sentGroup(groups, ['2'], 'jaw')).toBe(body1)
+    expect(jaw!.part.name).toBe('SoftJaw')
+  })
+
+  it('finds the open part by its own setups, whichever copy it was planned on', () => {
+    const { groups } = partGroups(ALL)
+    expect(groupOfSetups(groups, ['3'])?.part.name).toBe('Body1')
+    expect(groupOfSetups(groups, ['4'])).toBeNull()
+    expect(groupOfSetups(groups, [])).toBeNull()
   })
 })

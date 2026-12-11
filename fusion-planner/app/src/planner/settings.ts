@@ -119,8 +119,10 @@ export const resumesKept = (
   kept: StoredDraft | null,
   settings: Pick<PartSettings, 'setupMode' | 'leftOutSetups' | 'stock' | 'workholding'>,
   own: ReadonlyArray<string>,
+  analyzed: boolean,
 ): boolean => {
-  if (!kept || (kept.saved.version === 0 && !kept.edits) || !kept.setupMode) {
+  // Analyzed again since (a Toolpath update marked it stale): the draft names the old regions.
+  if (!analyzed || !kept || (kept.saved.version === 0 && !kept.edits) || !kept.setupMode) {
     return false
   }
   if (kept.setupMode !== settings.setupMode) {
@@ -143,6 +145,17 @@ export const resumesKept = (
     (kept.workholding ?? DEFAULT_WORKHOLDING) === settings.workholding
   )
 }
+
+/**
+ * The setups left out as a part arrives in Settings from another (`own`: its setups' ids), with
+ * those it was last sent with (`keptLeftOut`) ticked beside those ticked on the way: a setup is
+ * left out only where it was last time and is now, so the one just clicked stays ticked.
+ */
+export const ticksOnArrival = (
+  leftOut: ReadonlyArray<string>,
+  own: ReadonlyArray<string>,
+  keptLeftOut: ReadonlyArray<string>,
+): Array<string> => leftOut.filter((id) => !own.includes(id) || keptLeftOut.includes(id))
 
 /**
  * How the part is held as Toolpath plans it. Creating setups, as chosen in Settings. Going into the

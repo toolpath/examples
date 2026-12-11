@@ -237,5 +237,7 @@ def test_a_setup_holding_a_vise_beside_the_part_is_never_planned_into(monkeypatc
     monkeypatch.setattr(fusion, 'is_made', lambda setup: False)
     monkeypatch.setattr(fusion, 'setup_statement', lambda setup, body=None: setup.name)
     monkeypatch.setattr(fusion_context, '_model_bodies', lambda setup: models[setup.name])
+    monkeypatch.setattr(fusion, 'design_body', lambda body, design: body)
+    monkeypatch.setattr(fusion, 'part_design', lambda part: 'design')
     assert fusion_context.setup_statements(part) == ['Op1']
-    assert [fusion_context.one_model_body(s) for s in (op1, op3)] == [True, False]
+    assert [fusion_context.one_model_body(s, 'design') for s in (op1, op3)] == [True, False]

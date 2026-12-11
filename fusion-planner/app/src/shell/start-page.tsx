@@ -9,6 +9,7 @@ import type { BodyContext, DocumentSetup, JobEvent } from '../backend/types'
 import { parseStoredDraft } from '../planner/local-draft'
 import { leftOutBut, partGroups, sentGroup } from '../planner/document-parts'
 import {
+  inputsWithSettings,
   nextBlocked,
   type PartSettings,
   settingsForBody,
@@ -17,6 +18,7 @@ import {
   setupKey,
   setupModeOf,
   tickedSetups,
+  ticksOnArrival,
 } from '../planner/settings'
 import { rememberCrib, rememberRuleSet, SettingsPage } from '../planner/settings-page'
 import { type Step, StepHeader } from '../planner/step-header'
@@ -94,7 +96,15 @@ export const StartPage = ({
   // Going into the user's setups, one part is sent: the one whose setups are ticked (the first
   // part's, before any is unticked), planned on the copy its first ticked setup machines; every other
   // part's setups are left out (`leftOutBut`).
-  const sent = sentGroup(groups, settings.leftOutSetups)
+  // The part last chosen stays sent while it has a tick (`sentGroup`): the first sent, then each
+  // part ticked.
+  const [sentPart, setSentPart] = useState<string | null>(null)
+  const sent = sentGroup(groups, settings.leftOutSetups, sentPart)
+  useEffect(() => {
+    if (sentPart === null && sent) {
+      setSentPart(sent.part.component)
+    }
+  }, [sentPart, sent])
   const leftOutSetups = leftOutBut(groups, settings.leftOutSetups, sent)
   const ticked = sent ? tickedSetups(sent.setups, leftOutSetups) : []
   const copy = ticked[0]?.part ?? null
@@ -106,7 +116,7 @@ export const StartPage = ({
   const token = body?.token ?? null
   // The part's kept draft, as its body's context read it: Next reopens it where the part is sent as
   // before (`resumesKept`). Arriving from another part (going into the user's setups), the part's
-  // setups ticked as it was last sent, once.
+  // setups it was last sent with are ticked too, once, beside those ticked on the way.
   const kept = useMemo(() => (fusion?.draft ? parseStoredDraft(fusion.draft) : null), [fusion])
   const restoreTicks = useRef(initial.setupMode === 'fusion')
   const sentIds = intoTheirs && sent ? sent.setups.map(setupKey) : []
@@ -128,13 +138,10 @@ export const StartPage = ({
         const keptDraft = read.draft ? parseStoredDraft(read.draft) : null
         const own = sentIdsNow.current
         if (restoreTicks.current && keptDraft?.setupMode === 'fusion' && own.length > 0) {
-          const keptOut = own.filter((id) => (keptDraft.leftOutSetups ?? []).includes(id))
-          if (keptOut.length < own.length) {
-            setSettings((was) => ({
-              ...was,
-              leftOutSetups: [...was.leftOutSetups.filter((id) => !own.includes(id)), ...keptOut],
-            }))
-          }
+          setSettings((was) => ({
+            ...was,
+            leftOutSetups: ticksOnArrival(was.leftOutSetups, own, keptDraft.leftOutSetups ?? []),
+          }))
         }
         restoreTicks.current = false
         if (materialChosen.current) {
@@ -169,7 +176,8 @@ export const StartPage = ({
 
   // How far the part got before, for the tabs: Plan opens on a part analyzed, Review on one whose
   // latest plan is of its kept draft, sent as it was (`resumesKept`) with no edits unplanned.
-  const resume = resumesKept(kept, chosen, sentIds)
+  const resume = resumesKept(kept, chosen, sentIds, fusion?.reached?.analyzed === true)
+  const settingsChanged = kept !== null && inputsWithSettings(kept.saved.inputs, chosen) !== null
   const tabBlocked = (step: Step): string | null =>
     settingsTabBlocked(step, {
       whyNotNext,
@@ -177,6 +185,7 @@ export const StartPage = ({
       reached: fusion?.reached ?? null,
       resume,
       kept,
+      settingsChanged,
     })
   /** Open the part: on Plan, or on Review (`review`), where it was opened before as it is sent. */
   const open = (openOn?: 'review') => onNext({ ...chosen, resume, openOn })

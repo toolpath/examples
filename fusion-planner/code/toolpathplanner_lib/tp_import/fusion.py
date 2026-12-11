@@ -959,11 +959,15 @@ def design_occurrence(body, design):
 
 
 def design_body(body, design):
-    """`body` as the design's root sees it. A setup's models come through Manufacture's own
-    occurrences ("CAM Component:1", one named for the document), and the design finds no body by
-    the token of one seen through them."""
+    """`body` as the design's root sees it. A setup's models, and a body clicked in Manufacture,
+    come through Manufacture's own occurrences ("CAM Component:1", one named for the document),
+    and the design finds no body by the token of one seen through them ('That body is no longer
+    in this document'). As it came where the design holds no such occurrence."""
     native = body.nativeObject or body
-    occ = design_occurrence(body, design)
+    try:
+        occ = design_occurrence(body, design)
+    except ValueError:
+        return body
     return native if occ is None else native.createForAssemblyContext(occ)
 
 

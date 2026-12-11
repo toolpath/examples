@@ -37,12 +37,23 @@ export const partGroups = (
   return { groups, unusable }
 }
 
-/** The part sent: the first with a setup ticked; null where none has. */
+/**
+ * The part sent: the one last chosen (`chosen`, by component) while it has a setup ticked, else
+ * the first with one; null where none has. Chosen, it stays sent though a setup made in Fusion
+ * meanwhile, ticked as every new one is, sits in a part listed before it.
+ */
 export const sentGroup = (
   groups: ReadonlyArray<PartGroup>,
   leftOut: ReadonlyArray<string>,
-): PartGroup | null =>
-  groups.find((group) => tickedSetups(group.setups, leftOut).length > 0) ?? null
+  chosen: string | null = null,
+): PartGroup | null => {
+  const anyTicked = (group: PartGroup) => tickedSetups(group.setups, leftOut).length > 0
+  return (
+    groups.find((group) => group.part.component === chosen && anyTicked(group)) ??
+    groups.find(anyTicked) ??
+    null
+  )
+}
 
 /** `leftOut` with every part's setups but `sent`'s, so two parts' ticks never mix. */
 export const leftOutBut = (
@@ -75,16 +86,15 @@ export const ticked = (
       )
     : [...new Set([...leftOut, ...ids])]
 
-/** The group of the part open, planned from the copy `token`; null where no setup machines it. */
-export const groupOfCopy = (
+/**
+ * The group of the part open, by its own setups as the add-in finds them (`ids`: any copy of its
+ * body); null where none is one Toolpath can plan into.
+ */
+export const groupOfSetups = (
   groups: ReadonlyArray<PartGroup>,
-  token: string | null,
+  ids: ReadonlyArray<string>,
 ): PartGroup | null =>
-  token === null
-    ? null
-    : (groups.find((group) =>
-        group.setups.some((setup) => setup.bodies.some((body) => body.token === token)),
-      ) ?? null)
+  groups.find((group) => group.setups.some((setup) => ids.includes(setupKey(setup)))) ?? null
 
 /**
  * What Settings calls each part: its body's name, and with it its component's where another part's

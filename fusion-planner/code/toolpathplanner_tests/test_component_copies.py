@@ -173,6 +173,13 @@ def test_a_setup_s_body_is_listed_as_the_design_sees_it_not_through_manufacture(
     assert doc.fusion.design_body(in_root, doc.design) is in_root
 
 
+def test_a_body_through_an_occurrence_the_design_lacks_comes_back_as_it_came(doc):
+    """One such body never breaks the setups list Settings shows: it is listed as Fusion gave it."""
+    native = SimpleNamespace(entityToken='inner', name='Inner')
+    lost = body_in(doc.design, native, occurrence('CAM Component:1+Blade:1+Inner:1'))
+    assert doc.fusion.design_body(lost, doc.design) is lost
+
+
 def test_a_part_inserted_from_another_document_is_recorded_as_the_open_document_s(monkeypatch):
     """barrel_machiningV2 (2026-12-11): Body1 is in fidget_piston_designV2, inserted. The cache
     recorded that document, so the open one never held "the body as it was analyzed"."""

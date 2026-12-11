@@ -6,7 +6,7 @@ import { type ReactNode, useCallback, useRef, useState } from 'react'
 import { backend } from '../backend/backend'
 import type { DocumentSetup } from '../backend/types'
 import {
-  groupOfCopy,
+  groupOfSetups,
   leftOutBut,
   type PartGroup,
   partGroups,
@@ -103,9 +103,10 @@ const facing = (setup: DocumentSetup): string => {
   return directionLabel({ x, y, z }) ?? ''
 }
 
-/** In an open part's Settings: the copy it is planned on, and opening another part instead. */
+/** In an open part's Settings: the part's own setups, and opening another part instead. */
 export interface OpenPart {
-  token: string | null
+  /** The ids of the setups the add-in finds holding the part (`FusionContext.setups`). */
+  setups: ReadonlyArray<string>
   /** Another part's setups ticked: that part, with the setups left out as these say. */
   onOtherPart: (leftOut: Array<string>) => void
 }
@@ -135,7 +136,7 @@ const SetupsTable = ({ setups, leftOut, disabled, onLeftOut, open }: SetupsTable
   const { groups, unusable } = partGroups(setups)
   const names = partNames(groups)
   // In an open part's Settings, that part is the one sent.
-  const sent = open ? groupOfCopy(groups, open.token) : sentGroup(groups, leftOut)
+  const sent = open ? groupOfSetups(groups, open.setups) : sentGroup(groups, leftOut)
   const shown = leftOutBut(groups, leftOut, sent)
   const tick = (ids: Array<string>, on: boolean, group: PartGroup) => {
     const next = tickedWith(groups, leftOut, group, ids, on)
@@ -318,7 +319,7 @@ export const SettingsPage = ({
   const intoTheirs = values.setupMode === 'fusion'
   const { groups } = partGroups(theirs)
   // Setups Toolpath can plan into: in an open part's Settings, that part's own.
-  const anyUsable = open ? groupOfCopy(groups, open.token) !== null : groups.length > 0
+  const anyUsable = open ? groupOfSetups(groups, open.setups) !== null : groups.length > 0
   // Fusion takes one body pick at a time: the other button is locked while one waits.
   const [picking, setPicking] = useState<'part' | 'stock' | null>(null)
   const partPicking = useCallback(

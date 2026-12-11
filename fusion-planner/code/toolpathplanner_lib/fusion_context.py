@@ -295,7 +295,11 @@ def plannable_setups(body: Any) -> list[Any]:
     import made and those holding more than the part (`ONE_BODY`)."""
     from .tp_import import fusion
 
-    return [setup for setup in fusion.body_setups(body) if not fusion.is_made(setup) and one_model_body(setup)]
+    design = fusion.part_design(body)
+    return [
+        setup for setup in fusion.body_setups(body)
+        if not fusion.is_made(setup) and one_model_body(setup, design)
+    ]
 
 
 # A setup whose model holds a vise or another part beside the part (Paul, 2026-12-11): which body
@@ -311,9 +315,18 @@ def _distinct(bodies: Iterable[Any]) -> list[Any]:
     return list(seen.values())
 
 
-def one_model_body(setup: Any) -> bool:
+def one_model_body(setup: Any, design: Any) -> bool:
     """Whether `setup`'s model holds one solid body: the only setups Toolpath plans into."""
-    return len(_distinct(_model_bodies(setup))) == 1
+    return len(_setup_parts(setup, design)) == 1
+
+
+def _setup_parts(setup: Any, design: Any) -> list[Any]:
+    """The solid bodies `setup`'s model holds, each once, as the design sees them (`design_body`):
+    Settings looks a part up by its token (`body_context`), and a body reached as itself and
+    through its occurrence is one."""
+    from .tp_import import fusion
+
+    return _distinct(fusion.design_body(body, design) for body in _model_bodies(setup))
 
 
 def _listed_setups(design: Any) -> list[Any]:
@@ -393,7 +406,7 @@ def document_setups(design: Any) -> list[Json]:
     rows = []
     for setup in _listed_setups(design):
         # As the design sees them: Settings looks the part up by its token (`body_context`).
-        bodies = _distinct(fusion.design_body(body, design) for body in _model_bodies(setup))
+        bodies = _setup_parts(setup, design)
         reason = setup_reason(setup, bodies)
         rows_of_bodies = unique_bodies(bodies)
         # Where Toolpath can plan into it, `bodies` is the part alone.

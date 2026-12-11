@@ -68,6 +68,7 @@ describe('the Plan and Review tabs on Settings', () => {
     reached: { analyzed: true, planVersion: 4 },
     resume: true,
     kept,
+    settingsChanged: false,
   }
 
   it('open a part analyzed on Plan, and on Review where its last plan is of its kept draft', () => {
@@ -83,6 +84,11 @@ describe('the Plan and Review tabs on Settings', () => {
       /No plan/,
     )
     expect(settingsTabBlocked('review', { ...part, resume: false })).toMatch(/Sent differently/)
+    // Plan would put the new material or libraries on as an edit: its plan is no longer the draft's.
+    expect(settingsTabBlocked('review', { ...part, settingsChanged: true })).toMatch(
+      /Material or tool libraries changed/,
+    )
+    expect(settingsTabBlocked('directions', { ...part, settingsChanged: true })).toBeNull()
     // Sent differently, Plan still opens: fresh.
     expect(settingsTabBlocked('directions', { ...part, resume: false })).toBeNull()
   })

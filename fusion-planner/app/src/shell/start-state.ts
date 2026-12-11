@@ -36,7 +36,8 @@ export function preselectedBody(
 /**
  * Why a step's tab can't open the part from Settings, before Next, or null where it can: Plan on a
  * part analyzed before, Review on one whose latest plan is of its kept draft (`reached`), sent as
- * it was (`resume`, `resumesKept`) with no edits unplanned. Where it can, the tab opens the part on
+ * it was (`resume`, `resumesKept`), with no edits unplanned and the material and tool libraries it
+ * was planned with (`settingsChanged`: Plan would put them on as an edit). Where it can, the tab opens the part on
  * that step; nothing goes there on its own (Paul, 2026-12-11: "I should choose where I go").
  */
 export const settingsTabBlocked = (
@@ -47,6 +48,7 @@ export const settingsTabBlocked = (
     reached: BodyContext['reached'] | null
     resume: boolean
     kept: StoredDraft | null
+    settingsChanged: boolean
   },
 ): string | null => {
   if (step === 'settings') {
@@ -66,6 +68,9 @@ export const settingsTabBlocked = (
   }
   if (!part.resume || !part.kept) {
     return 'Sent differently from its last plan: open it on Plan'
+  }
+  if (part.settingsChanged) {
+    return 'Material or tool libraries changed since its last plan: open it on Plan'
   }
   return part.kept.edits === null && part.reached.planVersion === part.kept.saved.version
     ? null

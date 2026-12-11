@@ -405,14 +405,18 @@ export const PlanPage = ({
     enginePlan?.planId === latest?.planId
 
   // Opened from Settings' Review tab: on Review once its plan, still the draft's, is read (it may
-  // still be planning, its job carrying on while the part was closed). Not once the user moves on.
+  // still be planning, its job carrying on while the part was closed). Not once the user moves on,
+  // nor once the draft is edited: an Undo back to the planned draft never jumps there unasked.
   const backToKept = useRef(resumed && start.openOn === 'review')
   useEffect(() => {
+    if (draft.unsaved) {
+      backToKept.current = false
+    }
     if (backToKept.current && step === 'directions' && planIsOfSaved) {
       backToKept.current = false
       setStep('review')
     }
-  }, [step, planIsOfSaved])
+  }, [step, planIsOfSaved, draft.unsaved])
 
   const busy = job?.state === 'running'
   // Confirm plan's job has made its plan, the last one, and is calculating its toolpaths.
@@ -820,7 +824,7 @@ export const PlanPage = ({
               // Every part's setups stay listed: ticking another part's opens that one instead.
               setups={context ? context.documentSetups : contextError ? [] : null}
               open={{
-                token: files.token,
+                setups: (context?.setups ?? []).map(setupKey),
                 onOtherPart: (leftOut) => onOtherPart(leftOut, draft.draft.inputs.toolCrib),
               }}
               fusion={context}

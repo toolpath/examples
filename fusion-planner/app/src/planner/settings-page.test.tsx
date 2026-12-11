@@ -282,7 +282,7 @@ describe('Settings', () => {
     const onOtherPart = vi.fn()
     draw(values(), actions({ onLeftOutSetups }), {
       setups: [TOP, JAWS, SIDE],
-      open: { token: 'jaw', onOtherPart },
+      open: { setups: ['13'], onOtherPart },
     })
     // The jaw is the part open: its setup is the one sent; Blade's are listed, apart.
     expect(screen.getByRole('checkbox', { name: 'Use Soft Jaws' })).toBeChecked()
