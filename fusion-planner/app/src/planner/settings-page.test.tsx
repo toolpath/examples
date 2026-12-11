@@ -85,7 +85,6 @@ const setup = (
   id,
   name,
   direction,
-  partDirection: direction,
   bodies: part ? [part] : [],
   part,
   reason,

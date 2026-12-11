@@ -599,10 +599,10 @@ def _handle_body_context(data: dict) -> dict:
     """A body chosen in Settings, before it is analyzed: its Fusion material, the setups holding it,
     and the draft kept for it where it was opened before."""
     from toolpathplanner_lib import fusion_context, fusion_part
-    token = data['token']
-    cache = fusion_part.kept_cache(token, _cache_root, _settings().environment)
+    body = fusion_part.body_by_token(data['token'])
+    cache = fusion_part.kept_cache(body, _cache_root, _settings().environment)
     return {
-        **fusion_context.body_context(fusion_part.body_by_token(token)),
+        **fusion_context.body_context(body),
         # Opened before: the draft kept for it, so Settings starts from what it said.
         'draft': cache.read_json(PartCache.DRAFT) if cache else None,
         'reached': engine_jobs.reached(cache),

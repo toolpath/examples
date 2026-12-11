@@ -183,16 +183,13 @@ def cache_key(described: Json, root: str, environment: str) -> str:
     )
 
 
-def kept_cache(token: str, root: str, environment: str) -> Optional[PartCache]:
+def kept_cache(body: adsk.fusion.BRepBody, root: str, environment: str) -> Optional[PartCache]:
     """The body's cache, where it was opened before in its document unchanged; None for a body
     never opened there."""
-    described = source.describe(body_by_token(token))
+    described = source.describe(body)
+    same = lambda recorded, current: source.change(recorded, current) is None  # noqa: E731
     key = part_cache.matching_key(
-        root,
-        described['body']['fingerprint'],
-        environment,
-        lambda a, b: source.change(a, b) is None,
-        described['document']['id'],
+        root, described['body']['fingerprint'], environment, same, described['document']['id'],
     )
     return PartCache(root, key) if key else None
 
@@ -362,12 +359,8 @@ def load_cam(
     document = adsk.core.Application.get().activeDocument.name
     # Ids as strings: Fusion's are numbers, the palette keeps them as it was given them.
     left_out = {str(each) for each in left_out_setups or []}
-    from .fusion_context import one_model_body
-    # A setup holding a vise or another body beside the part is never gone into (`ONE_BODY`).
-    kept = [
-        s for s in fusion.body_setups(body)
-        if not fusion.is_made(s) and str(s.operationId) not in left_out and one_model_body(s)
-    ] if use_setups else []
+    from .fusion_context import plannable_setups
+    kept = [s for s in plannable_setups(body) if str(s.operationId) not in left_out] if use_setups else []
     if not kept:
         summary = fusion.populate(
             body, job, generate=False, wait=False, delete_made=True,

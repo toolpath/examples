@@ -138,14 +138,13 @@ export interface SetupBody {
 /**
  * One of the user's setups in the open design (`document_setups`), listed by the part it machines:
  * the bodies its model holds, as the design sees them; `part`, its one body (null where it holds
- * none or several, which Toolpath never plans into: `reason` says so); its WCS Z on that part, as
- * the first setup machining any copy of it holds it (`partDirection`); and why Toolpath can't plan
- * into it (`reason`), or null.
+ * none or several, which Toolpath never plans into: `reason` says so); and why Toolpath can't plan
+ * into it (`reason`), or null. Where Toolpath can plan into it, its `direction` is its WCS Z on the
+ * part, as the first setup machining any copy of the part holds it.
  */
 export interface DocumentSetup extends FusionSetup {
   bodies: Array<SetupBody>
   part: SetupBody | null
-  partDirection: [number, number, number]
   reason: string | null
 }
 

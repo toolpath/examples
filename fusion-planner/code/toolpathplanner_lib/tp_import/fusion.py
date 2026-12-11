@@ -317,7 +317,7 @@ def populate(
             before, count = len(created), setup.operations.count
             create_operations(
                 setup, p, prepared, tools, machined, setup_sheets, created, row,
-                preset_of=lambda tool, strategy: preset(tool, p, strategy), orientation=orientation, moved=at,
+                preset_of=lambda tool, strategy: preset(tool, p, strategy), orientation=orientation,
             )
             for op, _ in created[before:]:
                 previews[op.operationId] = [group]
@@ -535,9 +535,7 @@ class Sheets:
             if self.moved is None:
                 occ = step.import_file(root, path)
             else:
-                holder = root.occurrences.addNewComponent(matrix(self.moved))
-                holder.component.name = f"{FACES_PREFIX}{entry} (copy)"
-                holder.isLightBulbOn = False
+                holder = hidden_occurrence(self.design, f"{FACES_PREFIX}{entry} (copy)", self.moved)
                 occ = step.import_file(holder.component, path).createForAssemblyContext(holder)
             occ.component.name = f"{FACES_PREFIX}{entry}"
             occ.isLightBulbOn = False
@@ -585,9 +583,15 @@ def geometry_component(design, setup_name, moved=None):
     Its entities are selected through `in_context`, since a CAM selection wants
     them as the root assembly sees them.
     """
+    return hidden_occurrence(design, f"{GEOMETRY_PREFIX}{setup_name}", moved)
+
+
+def hidden_occurrence(design, name, moved=None):
+    """A new hidden occurrence named `name` in the design's root, standing where `moved`
+    (`placement.rows`) takes part coordinates, or at the origin."""
     where = adsk.core.Matrix3D.create() if moved is None else matrix(moved)
     occ = design.rootComponent.occurrences.addNewComponent(where)
-    occ.component.name = f"{GEOMETRY_PREFIX}{setup_name}"
+    occ.component.name = name
     occ.isLightBulbOn = False
     return occ
 
@@ -886,7 +890,12 @@ def find_setup(design, statement):
 def body_key(body, design):
     """What tells a body apart in the design: its token in its component, and the occurrences it
     is seen through from the design's root (`design_path`), as two of one component's are."""
-    return (body.nativeObject or body).entityToken, design_path(body.assemblyContext, design)
+    return component_key(body), design_path(body.assemblyContext, design)
+
+
+def component_key(body):
+    """`body`'s token in its component, which every copy of it (each occurrence) shares."""
+    return (body.nativeObject or body).entityToken
 
 
 def design_path(occurrence, design):
@@ -904,7 +913,7 @@ def design_path(occurrence, design):
 def same_body(a, b):
     """Whether `a` and `b` are one body of one component, seen through the same occurrence or
     through two: copies of the part, as a document machining it once per setup holds them."""
-    return (a.nativeObject or a).entityToken == (b.nativeObject or b).entityToken
+    return component_key(a) == component_key(b)
 
 
 def setup_bodies(setup):
@@ -1179,15 +1188,13 @@ def draw(selection, geometry, name, tolerance=None):
     return None
 
 
-def create_operations(
-    setup, spec, prepared, tools, part, sheets, created, row, preset_of=None, orientation=None, moved=None,
-):
+def create_operations(setup, spec, prepared, tools, part, sheets, created, row, preset_of=None, orientation=None):
     """Makes the Fusion operations `prepare` drew for one pass or turning action, reporting them in
     its row. `preset_of(tool, strategy)`, where given, makes the preset carrying their feeds; a
     turning action states them as the operation's own parameters instead. `orientation`, where
     given, is `orient`'s lines and their geometry, each operation's tool orientation, said in its
-    row's note with whatever of it Fusion would not take. `moved` (`placement.rows`) takes part
-    coordinates to `part` where it is another copy of the part than the export's."""
+    row's note with whatever of it Fusion would not take. Where `part` is another copy of the part
+    than the export's, `sheets` stand on it (`Sheets.moved`)."""
     if "failed" in spec:
         note_failed(setup, spec, row)
         if not spec.get("is_planned"):
@@ -1222,7 +1229,7 @@ def create_operations(
             if orientation is not None:
                 orient(op, *orientation, notes)
             if fop.selection:
-                select(op, fop.selection, d.selection, part, sheets, moved)
+                select(op, fop.selection, d.selection, part, sheets)
             for name, value in fop.after_selection.items():
                 set_parameter(op, name, value)
             heights = check_heights(op, d.restated, d.points, fop.name)
@@ -1397,9 +1404,10 @@ def import_cld(cam, setup, spec, wcs, tools, row, created):
     created.append((op, op_row))
 
 
-def select(op, selection, drawn, part, sheets, moved=None):
+def select(op, selection, drawn, part, sheets):
     """Select on `op` what `selection` names: the curves or points `draw` drew for it (`drawn`),
-    a sheet's faces, or the part's own; on a copy of the part `moved` takes it to, where given."""
+    a sheet's faces, or the part's own; on the copy of the part `sheets` stand on
+    (`Sheets.moved`)."""
     param = op.parameters.itemByName(selection["param"])
     if selection["kind"] == "curves":
         curves = param.value.getCurveSelections()
@@ -1427,7 +1435,7 @@ def select(op, selection, drawn, part, sheets, moved=None):
         for p in selection["points"]:
             faces.extend(
                 f
-                for f in part_faces(part, p, tolerance, moved)
+                for f in part_faces(part, p, tolerance, sheets.moved)
                 if f.geometry.surfaceType == adsk.core.SurfaceTypes.CylinderSurfaceType and f not in faces
             )
         if not faces:

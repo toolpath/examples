@@ -7,13 +7,12 @@ import { backend } from '../backend/backend'
 import type { DocumentSetup } from '../backend/types'
 import {
   groupOfCopy,
-  onePartLeftOut,
+  leftOutBut,
   type PartGroup,
   partGroups,
   partNames,
   sentGroup,
   ticked as tickedWith,
-  tickedIn,
 } from './document-parts'
 import {
   isWorkholding,
@@ -43,6 +42,7 @@ import {
   REMEMBERED_CRIB,
   REMEMBERED_RULE_SET,
   setupKey,
+  tickedSetups,
 } from './settings'
 import { SheetPage } from './sheet-page'
 import { entryName, RankedCrib } from './ranked-crib'
@@ -99,7 +99,7 @@ export const rememberRuleSet = (ruleSetId: string | null) => {
 
 /** `+Z`, `−X` where a setup's WCS Z faces an axis, else "Tilted". */
 const facing = (setup: DocumentSetup): string => {
-  const [x, y, z] = setup.partDirection
+  const [x, y, z] = setup.direction
   return directionLabel({ x, y, z }) ?? ''
 }
 
@@ -134,12 +134,12 @@ const QUIET = 'min-w-0 truncate text-xs text-gray-500 dark:text-zinc-300'
 const SetupsTable = ({ setups, leftOut, disabled, onLeftOut, open }: SetupsTableProps) => {
   const { groups, unusable } = partGroups(setups)
   const names = partNames(groups)
-  const own = open ? groupOfCopy(groups, open.token) : null
-  const sent = open ? own : sentGroup(groups, leftOut)
-  const shown = onePartLeftOut(setups, leftOut, sent?.part.component ?? null)
+  // In an open part's Settings, that part is the one sent.
+  const sent = open ? groupOfCopy(groups, open.token) : sentGroup(groups, leftOut)
+  const shown = leftOutBut(groups, leftOut, sent)
   const tick = (ids: Array<string>, on: boolean, group: PartGroup) => {
-    const next = tickedWith(setups, leftOut, ids, on)
-    if (open && on && group !== own) {
+    const next = tickedWith(groups, leftOut, group, ids, on)
+    if (open && on && group !== sent) {
       open.onOtherPart(next)
     } else {
       onLeftOut(next)
@@ -152,10 +152,10 @@ const SetupsTable = ({ setups, leftOut, disabled, onLeftOut, open }: SetupsTable
     >
       {groups.map((group) => {
         const isSent = group === sent
-        const count = tickedIn(group, shown).length
+        const count = tickedSetups(group.setups, shown).length
         const all = count === group.setups.length
         const mine = group.setups.map(setupKey)
-        const name = names.get(group) ?? group.part.name
+        const name = names.get(group)!
         return (
           <div key={group.part.component}>
             <label className={HEAD}>
@@ -181,7 +181,7 @@ const SetupsTable = ({ setups, leftOut, disabled, onLeftOut, open }: SetupsTable
                 title={
                   isSent
                     ? `${name}'s setups ticked are sent together`
-                    : `${name} is sent separately: tick its setups to ${open ? 'open it instead' : 'send it instead'}`
+                    : `${name} is sent separately: tick its setups to ${open ? 'open' : 'send'} it instead`
                 }
               >
                 {isSent ? `Sent together · ${count} of ${group.setups.length}` : 'Sent separately'}
@@ -233,7 +233,7 @@ const SetupsTable = ({ setups, leftOut, disabled, onLeftOut, open }: SetupsTable
                 className={cn(QUIET, 'flex-1 text-right')}
                 title={
                   setup.bodies.length > 1
-                    ? `${setup.reason ?? ''}: its model holds ${setup.bodies.map((body) => body.name).join(', ')}`
+                    ? `${setup.reason}: its model holds ${setup.bodies.map((body) => body.name).join(', ')}`
                     : (setup.reason ?? undefined)
                 }
               >

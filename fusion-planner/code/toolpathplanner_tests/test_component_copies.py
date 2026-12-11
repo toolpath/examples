@@ -13,7 +13,7 @@ from unittest.mock import Mock
 import pytest
 
 from toolpathplanner_lib.tp_import import placement
-from toolpathplanner_tests.mock_adsk import MockPoint3D, MockVector3D, setup_adsk_modules
+from toolpathplanner_tests.mock_adsk import MockCollection, MockPoint3D, MockVector3D, setup_adsk_modules
 
 MM_PER_CM = 10
 
@@ -56,14 +56,6 @@ class Body(SimpleNamespace):
     pass
 
 
-class Items(list):
-    @property
-    def count(self):
-        return len(self)
-
-    def item(self, i):
-        return self[i]
-
 
 def occurrence(path, rows=placement.IDENTITY):
     return Occurrence(
@@ -87,7 +79,7 @@ def body_in(design, native, occ):
 def setup(name, bodies, origin, z_axis):
     wcs = (MockPoint3D(*origin), MockVector3D(1, 0, 0), MockVector3D(0, 1, 0), MockVector3D(*z_axis))
     return SimpleNamespace(
-        name=name, operationId=name, operationType='milling', isSuppressed=False, models=Items(bodies),
+        name=name, operationId=name, operationType='milling', isSuppressed=False, models=MockCollection(bodies),
         workCoordinateSystem=SimpleNamespace(getAsCoordinateSystem=lambda: wcs),
     )
 
@@ -116,7 +108,7 @@ def doc(monkeypatch):
     ))
     one, two, plate_occ = occurrence('Blade:1'), occurrence('Blade:2', flipped(10)), occurrence('Plate:1')
     design = SimpleNamespace(rootComponent=SimpleNamespace(
-        occurrences=Items([one, two, plate_occ]), allOccurrences=Items([one, two, plate_occ]),
+        occurrences=MockCollection([one, two, plate_occ]), allOccurrences=MockCollection([one, two, plate_occ]),
     ))
     blade = SimpleNamespace(entityToken='blade', name='Blade')
     plate = SimpleNamespace(entityToken='plate', name='Plate')

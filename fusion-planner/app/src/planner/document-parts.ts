@@ -1,5 +1,5 @@
 import type { DocumentSetup, SetupBody } from '../backend/types'
-import { setupKey } from './settings'
+import { setupKey, tickedSetups } from './settings'
 
 /**
  * The user's setups by the part each machines (`DocumentSetup.part`, copies of one component's body
@@ -21,74 +21,59 @@ export const partGroups = (
   const groups: Array<PartGroup> = []
   const unusable: Array<DocumentSetup> = []
   for (const setup of setups) {
-    if (setup.reason !== null || setup.part === null) {
+    // A setup Toolpath can plan into machines one body, the part.
+    const part = setup.reason === null ? setup.part : null
+    if (!part) {
       unusable.push(setup)
       continue
     }
-    const group = groups.find((each) => each.part.component === setup.part!.component)
+    const group = groups.find((each) => each.part.component === part.component)
     if (group) {
       group.setups.push(setup)
     } else {
-      groups.push({ part: setup.part, setups: [setup] })
+      groups.push({ part, setups: [setup] })
     }
   }
   return { groups, unusable }
 }
 
-/** The setups of every part but `kept`, by id: left out, so two parts' ticks never mix. */
-const othersOf = (
-  groups: ReadonlyArray<PartGroup>,
-  kept: PartGroup | null | undefined,
-): Array<string> =>
-  groups.filter((group) => group !== kept).flatMap((group) => group.setups.map(setupKey))
-
-/** The group's setups ticked: all but those left out. */
-export const tickedIn = (group: PartGroup, leftOut: ReadonlyArray<string>): Array<DocumentSetup> =>
-  group.setups.filter((setup) => !leftOut.includes(setupKey(setup)))
-
-/**
- * The part sent: the one `prefer` names (by component) where it has a setup ticked, else the first
- * with one; null where none has.
- */
+/** The part sent: the first with a setup ticked; null where none has. */
 export const sentGroup = (
   groups: ReadonlyArray<PartGroup>,
   leftOut: ReadonlyArray<string>,
-  prefer: string | null = null,
 ): PartGroup | null =>
-  groups.find((group) => group.part.component === prefer && tickedIn(group, leftOut).length > 0) ??
-  groups.find((group) => tickedIn(group, leftOut).length > 0) ??
-  null
+  groups.find((group) => tickedSetups(group.setups, leftOut).length > 0) ?? null
 
-/**
- * The setups left out with one part sent (`sentGroup`): every other part's left out too, so their
- * ticks never mix. Where nothing was unticked yet, the first part's setups are sent.
- */
-export const onePartLeftOut = (
-  setups: ReadonlyArray<DocumentSetup>,
+/** `leftOut` with every part's setups but `sent`'s, so two parts' ticks never mix. */
+export const leftOutBut = (
+  groups: ReadonlyArray<PartGroup>,
   leftOut: ReadonlyArray<string>,
-  prefer: string | null = null,
-): Array<string> => {
-  const { groups } = partGroups(setups)
-  return [...new Set([...leftOut, ...othersOf(groups, sentGroup(groups, leftOut, prefer))])]
-}
+  sent: PartGroup | null,
+): Array<string> => [
+  ...new Set([
+    ...leftOut,
+    ...groups.filter((group) => group !== sent).flatMap((group) => group.setups.map(setupKey)),
+  ]),
+]
 
 /**
- * Ticking (`on`) or unticking the setups `ids`, all of one part: ticked, that part is the one sent,
- * and every other part's are left out.
+ * Ticking (`on`) or unticking `group`'s setups `ids`: ticked, that part is the one sent, and every
+ * other part's are left out.
  */
 export const ticked = (
-  setups: ReadonlyArray<DocumentSetup>,
+  groups: ReadonlyArray<PartGroup>,
   leftOut: ReadonlyArray<string>,
+  group: PartGroup,
   ids: ReadonlyArray<string>,
   on: boolean,
-): Array<string> => {
-  if (!on) {
-    return [...new Set([...leftOut, ...ids])]
-  }
-  const { groups } = partGroups(setups)
-  const mine = groups.find((group) => group.setups.some((setup) => ids.includes(setupKey(setup))))
-  return [...new Set([...leftOut.filter((id) => !ids.includes(id)), ...othersOf(groups, mine)])]
-}
+): Array<string> =>
+  on
+    ? leftOutBut(
+        groups,
+        leftOut.filter((id) => !ids.includes(id)),
+        group,
+      )
+    : [...new Set([...leftOut, ...ids])]
 
 /** The group of the part open, planned from the copy `token`; null where no setup machines it. */
 export const groupOfCopy = (

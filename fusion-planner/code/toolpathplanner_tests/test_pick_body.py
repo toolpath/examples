@@ -9,7 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from toolpathplanner_tests.mock_adsk import setup_adsk_modules
+from toolpathplanner_tests.mock_adsk import MockCollection, setup_adsk_modules
 
 adsk, core, adsk_fusion = setup_adsk_modules()
 # The vendored importer, which fusion_part imports, needs adsk.cam: no call here reaches it.
@@ -42,22 +42,14 @@ def test_the_body_clicked_comes_back_as_its_row(design):
     ui().selectEntity.assert_called_once_with('Select the part body', 'SolidBodies')
 
 
-class Items(list):
-    @property
-    def count(self):
-        return len(self)
-
-    def item(self, i):
-        return self[i]
-
 
 def test_a_body_clicked_in_manufacture_comes_back_as_the_design_sees_it(design):
     """barrel_machiningV2 (2026-12-11): Body1, of the inserted fidget_piston_designV2:1, clicked in
     Manufacture comes through its "barrel_machiningV2:1"; Settings then answered "That body is no
     longer in this document" for its token."""
     inserted = SimpleNamespace(name='fidget_piston_designV2:1', fullPathName='fidget_piston_designV2:1')
-    design.rootComponent.occurrences = Items([inserted])
-    design.rootComponent.allOccurrences = Items([inserted])
+    design.rootComponent.occurrences = MockCollection([inserted])
+    design.rootComponent.allOccurrences = MockCollection([inserted])
     in_design = SimpleNamespace(
         entityToken='tok-design', name='Body1', assemblyContext=inserted, nativeObject=None, isVisible=True,
     )

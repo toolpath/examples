@@ -1,5 +1,5 @@
 import type { FeatureSheets } from '@toolpath/dfm/model'
-import type { EnginePlan } from '@toolpath/plan'
+import { type EnginePlan, sameJson } from '@toolpath/plan'
 import { ArrowUUpLeftIcon, ArrowUUpRightIcon } from '@phosphor-icons/react'
 import { Button } from '@toolpath/ui'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
@@ -216,14 +216,13 @@ export const PlanPage = ({
   // Read again whenever the palette is shown again or clicked into (`useFusionAgain`): the setups
   // Settings lists are the document's as they stand, saved or not. The same read keeps the one
   // object, so nothing that follows it moves.
-  const [fusionAgain, setFusionAgain] = useState(0)
-  useFusionAgain(() => setFusionAgain((count) => count + 1))
+  const fusionAgain = useFusionAgain()
   useEffect(() => {
     let cancelled = false
     backend.fusionContext(files.key).then(
       (read) => {
         if (!cancelled) {
-          setContext((was) => (JSON.stringify(was) === JSON.stringify(read) ? was : read))
+          setContext((was) => (sameJson(was, read) ? was : read))
           setContextError(null)
         }
       },
@@ -247,7 +246,7 @@ export const PlanPage = ({
   // unless the part is sent as it was before (`start.resume`, `resumesKept`): then its kept draft
   // reopens as it was, folders and edits, on Plan, or on Review where Settings' Review tab opened it
   // (`start.openOn`) and its plan is still the draft's.
-  const [resumed] = useState(() => start.resume === true)
+  const resumed = start.resume === true
   const [opened] = useState(() => {
     const kept = parseStoredDraft(files.draft)
     return resumed ? kept : freshDraft(kept)

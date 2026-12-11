@@ -286,10 +286,16 @@ def setup_statements(body: Any) -> list[Json]:
     order. Setups an import made are not the user's: Generate CAM replaces them."""
     from .tp_import import fusion
 
-    return [
-        fusion.setup_statement(setup, body) for setup in fusion.body_setups(body)
-        if not fusion.is_made(setup) and one_model_body(setup)
-    ]
+    return [fusion.setup_statement(setup, body) for setup in plannable_setups(body)]
+
+
+def plannable_setups(body: Any) -> list[Any]:
+    """The user's own milling setups Toolpath may plan `body` into, in browser order: those
+    holding it or another copy of it (`fusion.body_setups`: milling, not suppressed), but those an
+    import made and those holding more than the part (`ONE_BODY`)."""
+    from .tp_import import fusion
+
+    return [setup for setup in fusion.body_setups(body) if not fusion.is_made(setup) and one_model_body(setup)]
 
 
 # A setup whose model holds a vise or another part beside the part (Paul, 2026-12-11): which body
@@ -331,7 +337,8 @@ OTHER_KINDS = {
 
 
 def setup_reason(setup: Any, bodies: list[Any]) -> str | None:
-    """Why Toolpath can't plan into `setup`, which machines `bodies`, or None where it can."""
+    """Why Toolpath can't plan into `setup`, which machines `bodies` (each once), or None where it
+    can."""
     import adsk.cam
 
     if setup.operationType != adsk.cam.OperationTypes.MillingOperation:
@@ -342,55 +349,41 @@ def setup_reason(setup: Any, bodies: list[Any]) -> str | None:
         return 'Suppressed in Fusion'
     if not bodies:
         return 'Machines no body: give it a model in Fusion'
-    if len(_distinct(bodies)) > 1:
+    if len(bodies) > 1:
         return ONE_BODY
     return None
 
 
 def _model_bodies(setup: Any) -> list[Any]:
     """The solid bodies a setup's model holds: a body, or the bodies under an occurrence."""
-    import adsk.fusion
-
-    from .tp_import import fusion, step
-
-    bodies = []
-    for model in fusion.items(setup.models):
-        body = adsk.fusion.BRepBody.cast(model)
-        occurrence = adsk.fusion.Occurrence.cast(model)
-        bodies += [body] if body else (step.occurrence_bodies(occurrence) if occurrence else [])
-    return [body for body in bodies if body.isSolid]
-
-
-def _statement(setup: Any) -> Json:
     from .tp_import import fusion
 
-    return fusion.setup_statement(setup)
+    return [body for body in fusion.setup_bodies(setup) if body.isSolid]
 
 
 def unique_bodies(bodies: Iterable[Any]) -> list[Json]:
     """Bodies as Settings names them, `{token, name, component, componentName}`, each once (by
     token), in order: `component` is the body's token in its component, which every copy of it
     shares, and `componentName` that component's name."""
-    seen = set()
-    rows = []
-    for body in bodies:
-        if body.entityToken not in seen:
-            seen.add(body.entityToken)
-            rows.append({
-                'token': body.entityToken, 'name': body.name, 'component': _component(body),
-                # Told apart by it where two parts' bodies share a name ("Body1" and "Body1").
-                'componentName': _component_name(body),
-            })
-    return rows
+    from .tp_import import fusion
+
+    return [
+        {
+            'token': body.entityToken, 'name': body.name, 'component': fusion.component_key(body),
+            # Told apart by it where two parts' bodies share a name ("Body1" and "Body1").
+            'componentName': _component_name(body),
+        }
+        for body in _distinct(bodies)
+    ]
 
 
 def document_setups(design: Any) -> list[Json]:
     """Every setup of the user's own in the open design, for Settings to list by the part each
-    machines: `{id, name, direction, bodies, part, partDirection, reason}`. `bodies` are those its
-    model holds, as the design sees them (`unique_bodies`); `part` its one body, the part (None where
-    it holds none or several: `ONE_BODY`); `partDirection` its WCS Z on that part, as the first
-    setup machining it holds it; and `reason` why Toolpath can't plan into it, or None
-    (`setup_reason`)."""
+    machines: `{id, name, direction, bodies, part, reason}`. `bodies` are those its model holds, as
+    the design sees them (`unique_bodies`); `part` its one body, the part (None where it holds none
+    or several: `ONE_BODY`); `direction` its WCS Z, on the part where Toolpath can plan into it, as
+    the first setup machining any copy of the part holds it; and `reason` why Toolpath can't plan
+    into it, or None (`setup_reason`)."""
     if design is None:
         return []
     from .tp_import import fusion
@@ -402,17 +395,14 @@ def document_setups(design: Any) -> list[Json]:
         # As the design sees them: Settings looks the part up by its token (`body_context`).
         bodies = _distinct(fusion.design_body(body, design) for body in _model_bodies(setup))
         reason = setup_reason(setup, bodies)
-        statement = _statement(setup)
-        part = bodies[0] if len(bodies) == 1 else None
-        direction = statement['direction']
-        if reason is None:  # then `part` is its one body
-            reference = first_copy.setdefault(_component(part), part)
-            direction = fusion.setup_statement(setup, reference)['direction']
+        rows_of_bodies = unique_bodies(bodies)
+        # Where Toolpath can plan into it, `bodies` is the part alone.
+        reference = first_copy.setdefault(fusion.component_key(bodies[0]), bodies[0]) if reason is None else None
+        statement = fusion.setup_statement(setup, reference)
         rows.append({
             'id': statement['id'], 'name': statement['name'], 'direction': statement['direction'],
-            'bodies': unique_bodies(bodies),
-            'part': unique_bodies([part])[0] if part is not None else None,
-            'partDirection': direction,
+            'bodies': rows_of_bodies,
+            'part': rows_of_bodies[0] if len(bodies) == 1 else None,
             'reason': reason,
         })
     return rows
@@ -424,11 +414,6 @@ def _component_name(body: Any) -> Optional[str]:
         return body.parentComponent.name
     except Exception:  # noqa: BLE001
         return None
-
-
-def _component(body: Any) -> str:
-    """The token every copy of `body` shares: its token in its component."""
-    return (body.nativeObject or body).entityToken
 
 
 def material_name(body: Any) -> Optional[str]:

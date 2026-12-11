@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { DocumentSetup, SetupBody } from '../backend/types'
-import { groupOfCopy, onePartLeftOut, partGroups, sentGroup, ticked } from './document-parts'
+import { groupOfCopy, leftOutBut, partGroups, sentGroup, ticked } from './document-parts'
 
 const body = (token: string, name: string, component = token): SetupBody => ({
   token,
@@ -17,7 +17,6 @@ const setup = (id: number, name: string, part: SetupBody | null, reason: string 
     id: String(id),
     name,
     direction: [0, 0, 1],
-    partDirection: [0, 0, 1],
     bodies: part ? [part] : [],
     part,
     reason,
@@ -43,17 +42,21 @@ describe('the setups by part', () => {
   })
 
   it('sends one part at a time: the first, before anything is unticked', () => {
-    expect(onePartLeftOut(ALL, [])).toEqual(['2'])
-    expect(sentGroup(partGroups(ALL).groups, ['2'])?.part.name).toBe('Body1')
+    const { groups } = partGroups(ALL)
+    const [body1, jaw] = groups
+    expect(sentGroup(groups, [])).toBe(body1)
+    expect(leftOutBut(groups, [], body1!)).toEqual(['2'])
     // Body1 all unticked: the jaw is sent.
-    expect(onePartLeftOut(ALL, ['1', '3'])).toEqual(['1', '3'])
-    // Both ticked, the part open preferred.
-    expect(onePartLeftOut(ALL, [], 'jaw')).toEqual(['1', '3'])
+    expect(sentGroup(groups, ['1', '3'])).toBe(jaw)
+    expect(leftOutBut(groups, ['1', '3'], jaw!)).toEqual(['1', '3'])
+    expect(sentGroup(groups, ['1', '2', '3'])).toBeNull()
   })
 
   it('ticking another part’s setup sends that part instead', () => {
-    expect(ticked(ALL, ['2'], ['2'], true)).toEqual(['1', '3'])
-    expect(ticked(ALL, ['2'], ['3'], false)).toEqual(['2', '3'])
+    const { groups } = partGroups(ALL)
+    const [body1, jaw] = groups
+    expect(ticked(groups, ['2'], jaw!, ['2'], true)).toEqual(['1', '3'])
+    expect(ticked(groups, ['2'], body1!, ['3'], false)).toEqual(['2', '3'])
   })
 
   it('finds the open part by the copy it was planned on', () => {

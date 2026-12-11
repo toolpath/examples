@@ -1,4 +1,4 @@
-import { renderHook } from '@testing-library/react'
+import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { useFusionAgain } from './fusion-again'
@@ -12,15 +12,15 @@ vi.mock('./backend', () => ({
 }))
 
 describe('useFusionAgain', () => {
-  it('reads Fusion again as the toolbar button shows the palette again, or it is clicked into', () => {
-    const again = vi.fn()
-    const { unmount } = renderHook(() => useFusionAgain(again))
-    pushes.get('shown')!()
-    window.dispatchEvent(new Event('focus'))
-    expect(again).toHaveBeenCalledTimes(2)
+  it('counts the toolbar button showing the palette again, and the palette clicked into', () => {
+    const { result, unmount } = renderHook(() => useFusionAgain())
+    expect(result.current).toBe(0)
+    act(() => pushes.get('shown')!())
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    expect(result.current).toBe(2)
     unmount()
-    window.dispatchEvent(new Event('focus'))
-    expect(again).toHaveBeenCalledTimes(2)
     expect(pushes.has('shown')).toBe(false)
   })
 })

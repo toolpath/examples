@@ -74,8 +74,8 @@ def test_a_location_is_listed_in_one_walk_names_and_folder_paths_only():
 
 
 def _document(monkeypatch, setups, bodies_of):
-    """`document_setups` over `setups`, each machining `bodies_of[setup.name]`, every WCS +Z and,
-    read on a part, +Z unless the setup says `on_part`."""
+    """`document_setups` over `setups`, each machining `bodies_of[setup.name]`, every WCS +Z in the
+    document and, read on a part, +Z unless the setup says `on_part`."""
     import adsk.cam
 
     from toolpathplanner_lib import fusion_context
@@ -85,12 +85,11 @@ def _document(monkeypatch, setups, bodies_of):
     monkeypatch.setattr(fusion_context, '_model_bodies', lambda setup: bodies_of[setup.name])
     monkeypatch.setattr(fusion, 'design_body', lambda body, design: body)
     monkeypatch.setattr(
-        fusion_context, '_statement',
-        lambda setup: {'id': setup.operationId, 'name': setup.name, 'direction': [0, 0, 1], 'wcs': None},
-    )
-    monkeypatch.setattr(
         fusion, 'setup_statement',
-        lambda setup, part=None: {'direction': getattr(setup, 'on_part', [0, 0, 1]), 'reference': part},
+        lambda setup, part=None: {
+            'id': setup.operationId, 'name': setup.name, 'wcs': None,
+            'direction': getattr(setup, 'on_part', [0, 0, 1]) if part is not None else [0, 0, 1],
+        },
     )
     return fusion_context, adsk.cam.OperationTypes
 
@@ -127,7 +126,7 @@ def test_each_setup_is_listed_with_the_part_it_machines_copies_of_one_body_as_on
         ('Soft Jaws', 't-jaw', None), ('Op3', None, 'Setups can only contain one model body'),
     ]
     # Op2's flipped copy reads on the part as machining its bottom; its WCS in the document is +Z.
-    assert (rows[1]['direction'], rows[1]['partDirection']) == ([0, 0, 1], [0, 0, -1])
+    assert rows[1]['direction'] == [0, 0, -1]
     # A body reached twice (as itself and through its occurrence) is one body.
     assert rows[3]['bodies'] == [
         {'token': 't-vise', 'name': 'Vise', 'component': 't-vise', 'componentName': None},

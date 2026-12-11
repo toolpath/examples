@@ -126,11 +126,9 @@ export const resumesKept = (
   if (kept.setupMode !== settings.setupMode) {
     return false
   }
+  // `own` in its own order either way, so the two join alike where the same are ticked.
   const ticks = (leftOut: ReadonlyArray<string>) =>
-    own
-      .filter((id) => !leftOut.includes(id))
-      .sort()
-      .join(' ')
+    own.filter((id) => !leftOut.includes(id)).join(' ')
   if (
     settings.setupMode === 'fusion' &&
     ticks(kept.leftOutSetups ?? []) !== ticks(settings.leftOutSetups)
