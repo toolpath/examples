@@ -32,12 +32,46 @@ def ui():
 
 
 def test_the_body_clicked_comes_back_as_its_row(design):
-    body = SimpleNamespace(entityToken='tok-1', name='Body1', assemblyContext=None, isVisible=True)
+    body = SimpleNamespace(
+        entityToken='tok-1', name='Body1', assemblyContext=None, nativeObject=None, isVisible=True,
+    )
     ui().selectEntity = Mock(return_value=SimpleNamespace(entity=body))
     assert fusion_part.pick_body('Select the part body') == {
         'token': 'tok-1', 'name': 'Body1', 'path': 'Bladev2', 'visible': True,
     }
     ui().selectEntity.assert_called_once_with('Select the part body', 'SolidBodies')
+
+
+class Items(list):
+    @property
+    def count(self):
+        return len(self)
+
+    def item(self, i):
+        return self[i]
+
+
+def test_a_body_clicked_in_manufacture_comes_back_as_the_design_sees_it(design):
+    """barrel_machiningV2 (2026-12-11): Body1, of the inserted fidget_piston_designV2:1, clicked in
+    Manufacture comes through its "barrel_machiningV2:1"; Settings then answered "That body is no
+    longer in this document" for its token."""
+    inserted = SimpleNamespace(name='fidget_piston_designV2:1', fullPathName='fidget_piston_designV2:1')
+    design.rootComponent.occurrences = Items([inserted])
+    design.rootComponent.allOccurrences = Items([inserted])
+    in_design = SimpleNamespace(
+        entityToken='tok-design', name='Body1', assemblyContext=inserted, nativeObject=None, isVisible=True,
+    )
+    native = SimpleNamespace(
+        entityToken='tok-native', name='Body1', createForAssemblyContext=lambda occ: in_design,
+    )
+    through_manufacture = SimpleNamespace(
+        entityToken='tok-cam', name='Body1', nativeObject=native, isVisible=True,
+        assemblyContext=SimpleNamespace(fullPathName='barrel_machiningV2:1+fidget_piston_designV2:1'),
+    )
+    ui().selectEntity = Mock(return_value=SimpleNamespace(entity=through_manufacture))
+    assert fusion_part.pick_body('Select the part body') == {
+        'token': 'tok-design', 'name': 'Body1', 'path': 'fidget_piston_designV2:1', 'visible': True,
+    }
 
 
 def test_esc_is_no_pick(design):
@@ -46,7 +80,9 @@ def test_esc_is_no_pick(design):
 
 
 def test_a_second_pick_while_one_waits_is_refused_and_the_first_still_answers(design):
-    body = SimpleNamespace(entityToken='tok-1', name='Body1', assemblyContext=None, isVisible=True)
+    body = SimpleNamespace(
+        entityToken='tok-1', name='Body1', assemblyContext=None, nativeObject=None, isVisible=True,
+    )
     refused = []
 
     def click(prompt, _filter):

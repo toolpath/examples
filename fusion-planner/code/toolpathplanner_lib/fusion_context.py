@@ -281,12 +281,12 @@ def body_of(cache: PartCache) -> Optional[Any]:
 
 
 def setup_statements(body: Any) -> list[Json]:
-    """The user's own milling setups holding `body`, as a calculation states them: `{id, name,
-    direction, wcs}` (`fusion.setup_statement`), in browser order. Setups an import made are not the
-    user's: Generate CAM replaces them."""
+    """The user's own milling setups holding `body`, or another copy of it, as a calculation states
+    them: `{id, name, direction, wcs}` (`fusion.setup_statement`) in `body`'s coordinates, in browser
+    order. Setups an import made are not the user's: Generate CAM replaces them."""
     from .tp_import import fusion
 
-    return [fusion.setup_statement(setup) for setup in fusion.body_setups(body) if not fusion.is_made(setup)]
+    return [fusion.setup_statement(setup, body) for setup in fusion.body_setups(body) if not fusion.is_made(setup)]
 
 
 def _user_setups(design: Any) -> list[Any]:

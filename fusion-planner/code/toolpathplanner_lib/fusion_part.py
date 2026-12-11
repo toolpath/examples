@@ -124,7 +124,18 @@ def pick_body(prompt: str) -> Optional[Json]:
     finally:
         _picking = False
     body = adsk.fusion.BRepBody.cast(selection.entity) if selection else None
-    return _body_row(design, body) if body else None
+    return _body_row(design, as_design_sees(body, design)) if body else None
+
+
+def as_design_sees(body: adsk.fusion.BRepBody, design: adsk.fusion.Design) -> adsk.fusion.BRepBody:
+    """`body` as the design's root sees it: a body clicked in Manufacture comes through its own
+    occurrence named for the document ("barrel_machiningV2:1"), and the design finds no body by
+    that token ('That body is no longer in this document', 2026-12-11). As it came where the
+    design holds no such occurrence."""
+    try:
+        return fusion.design_body(body, design)
+    except ValueError:
+        return body
 
 
 def cancel_pick() -> bool:
@@ -155,7 +166,7 @@ def selected_body_token() -> Optional[str]:
     if not entities:
         return None
     try:
-        return source.body_of(entities).entityToken
+        return as_design_sees(source.body_of(entities), _design()).entityToken
     except ValueError:
         return None
 
@@ -375,7 +386,7 @@ def load_cam(
     stated = []
     before = {}
     for setup in kept:
-        statement = fusion.setup_statement(setup)
+        statement = fusion.setup_statement(setup, body)
         stated.append({'planned': statement['direction'], 'name': setup.name, 'wcs': statement['wcs'], 'setup': setup})
         before[setup.operationId] = {op.operationId for op in _operations(setup)}
     summary = fusion.populate(body, job, generate=True, wait=False, stated=stated, progress=imported)
