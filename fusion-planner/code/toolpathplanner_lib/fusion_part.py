@@ -183,8 +183,8 @@ def cache_key(described: Json, root: str, environment: str) -> str:
     )
 
 
-def kept_draft(token: str, root: str, environment: str) -> Optional[Json]:
-    """The draft kept for the body, where it was opened before in its document; None for a body
+def kept_cache(token: str, root: str, environment: str) -> Optional[PartCache]:
+    """The body's cache, where it was opened before in its document unchanged; None for a body
     never opened there."""
     described = source.describe(body_by_token(token))
     key = part_cache.matching_key(
@@ -194,7 +194,7 @@ def kept_draft(token: str, root: str, environment: str) -> Optional[Json]:
         lambda a, b: source.change(a, b) is None,
         described['document']['id'],
     )
-    return PartCache(root, key).read_json(PartCache.DRAFT) if key else None
+    return PartCache(root, key) if key else None
 
 
 def export_body(token: str, root: str, environment: str) -> PartCache:

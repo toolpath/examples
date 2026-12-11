@@ -277,6 +277,32 @@ class TestStaleAnalysis:
         assert engine_jobs.report_ready(cache)
 
 
+class TestReached:
+    """What Settings' Plan and Review tabs go by (`reached`)."""
+
+    def _plan(self, cache, plan_id, meta, made):
+        for name, value in (('request.json', {}), ('plan.json', {}), ('meta.json', meta)):
+            cache.write_json(value, 'plans', plan_id, name)
+        os.utime(cache.path('plans', plan_id, 'request.json'), (made, made))
+
+    def test_a_part_never_opened_or_never_analyzed_got_nowhere(self, cache):
+        assert engine_jobs.reached(None) == {'analyzed': False, 'planVersion': None}
+        assert engine_jobs.reached(cache) == {'analyzed': False, 'planVersion': None}
+
+    def test_the_latest_plan_of_the_users_counts_not_toolpaths_own(self, cache):
+        engine_jobs.prepare_part(FakeClient(), cache, fake_download)
+        self._plan(cache, 'b-older', {'draftVersion': 2}, made=1000)
+        self._plan(cache, 'a-newer', {'draftVersion': 5}, made=2000)
+        self._plan(cache, 'c-auto', {'auto': True}, made=3000)
+        assert engine_jobs.reached(cache) == {'analyzed': True, 'planVersion': 5}
+
+    def test_a_stale_analysis_is_not_analyzed(self, cache):
+        engine_jobs.prepare_part(FakeClient(), cache, fake_download)
+        with pytest.raises(RuntimeError):
+            engine_jobs.make_plan(StaleClient(), cache, {})
+        assert engine_jobs.reached(cache)['analyzed'] is False
+
+
 class TestJobRunner:
     def _run(self, fn, kind='plan'):
         events, done = [], threading.Event()

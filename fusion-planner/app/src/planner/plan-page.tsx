@@ -232,8 +232,15 @@ export const PlanPage = ({
       ),
     [report, enginePlan, autoPlan, faceGraph, sheets, units],
   )
-  // Next starts fresh (`freshDraft`): the draft kept for the part isn't reopened, only its inputs.
-  const [opened] = useState(() => freshDraft(parseStoredDraft(files.draft)))
+  // Next starts fresh (`freshDraft`): the draft kept for the part isn't reopened, only its inputs;
+  // unless the part is sent as it was before (`start.resume`, `resumesKept`): then its kept draft
+  // reopens as it was, folders and edits, on Plan, or on Review where Settings' Review tab opened it
+  // (`start.openOn`) and its plan is still the draft's.
+  const [resumed] = useState(() => start.resume === true)
+  const [opened] = useState(() => {
+    const kept = parseStoredDraft(files.draft)
+    return resumed ? kept : freshDraft(kept)
+  })
   const draft = useLocalDraft(files.key, opened, inputs?.rules ?? null)
   const { job, planMade } = usePartJob(files.key, PLAN_JOBS, onFiles)
   const { job: autoJob } = usePartJob(files.key, AUTO_JOBS, onFiles)
@@ -336,7 +343,10 @@ export const PlanPage = ({
   useEffect(() => {
     if ((context || contextError) && inputs && startApplied && !seededOnRead.current) {
       seededOnRead.current = true
-      seedFromSetups(setupMode)
+      // Reopened as kept: its folders are as the user left them, seeded then.
+      if (!resumed) {
+        seedFromSetups(setupMode)
+      }
       setSeeded(true)
     }
   })
@@ -370,6 +380,7 @@ export const PlanPage = ({
     seedFromSetups('fusion', tickedSetups(all, leftOut))
   }
   const goTo = (next: Step) => {
+    backToKept.current = false
     if (next === 'directions') {
       seedFromSetups(setupMode)
     }
@@ -382,6 +393,16 @@ export const PlanPage = ({
     // Plans from before workholding was chosen were all made in a vise.
     (latest.meta.workholding ?? DEFAULT_WORKHOLDING) === workholding &&
     enginePlan?.planId === latest?.planId
+
+  // Opened from Settings' Review tab: on Review once its plan, still the draft's, is read (it may
+  // still be planning, its job carrying on while the part was closed). Not once the user moves on.
+  const backToKept = useRef(resumed && start.openOn === 'review')
+  useEffect(() => {
+    if (backToKept.current && step === 'directions' && planIsOfSaved) {
+      backToKept.current = false
+      setStep('review')
+    }
+  }, [step, planIsOfSaved])
 
   const busy = job?.state === 'running'
   // Confirm plan's job has made its plan, the last one, and is calculating its toolpaths.

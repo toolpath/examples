@@ -73,6 +73,17 @@ def report_ready(cache: PartCache) -> bool:
     return not (cache.read_json(PartCache.ENGINE) or {}).get(STALE)
 
 
+def reached(cache: Optional[PartCache]) -> Json:
+    """How far the part got before, for Settings' Plan and Review tabs: `{analyzed, planVersion}`,
+    whether its analysis is kept and current, and the draft version the latest plan of the user's is
+    of (None for none). Toolpath's own plans, for Auto plan (`meta.auto`), aren't the user's."""
+    if cache is None:
+        return {'analyzed': False, 'planVersion': None}
+    metas = [cache.read_json('plans', plan_id, 'meta.json') or {} for plan_id in cache.plan_ids()]
+    theirs = [meta for meta in metas if meta.get('auto') is not True]
+    return {'analyzed': report_ready(cache), 'planVersion': theirs[-1].get('draftVersion') if theirs else None}
+
+
 def _wait(client: Any, cache: PartCache, job_id: str, on_update: Callable[[Json], None]) -> Json:
     """Wait for a planning job. Each kernel release numbers a part's regions its own way, and the
     Engine refuses a plan of another's (`stale_regions:`): the kept analysis is then marked, for the

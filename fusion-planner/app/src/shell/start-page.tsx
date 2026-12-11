@@ -4,18 +4,20 @@ import { useEffect, useRef, useState } from 'react'
 import { backend } from '../backend/backend'
 import { usePaletteWidth } from '../backend/palette-width'
 import type { BodyContext, DocumentSetup, JobEvent } from '../backend/types'
-import { parseStoredDraft } from '../planner/local-draft'
+import { parseStoredDraft, type StoredDraft } from '../planner/local-draft'
 import { onePartLeftOut, partGroups, sentGroup, tickedIn } from '../planner/document-parts'
 import {
   nextBlocked,
   type PartSettings,
   settingsForBody,
   settingsWithKept,
+  resumesKept,
+  setupKey,
   setupModeOf,
 } from '../planner/settings'
 import { rememberCrib, rememberRuleSet, SettingsPage } from '../planner/settings-page'
-import { StepHeader } from '../planner/step-header'
-import { openingWords } from './start-state'
+import { type Step, StepHeader } from '../planner/step-header'
+import { openingWords, settingsTabBlocked } from './start-state'
 
 export interface StartPageProps {
   document: string | null
@@ -104,8 +106,16 @@ export const StartPage = ({
   // was chosen since.
   const materialChosen = useRef(false)
   const token = body?.token ?? null
+  // The part's kept draft, as its body's context read it: Next reopens it where the part is sent as
+  // before (`resumesKept`). Arriving from another part (going into the user's setups), the part's
+  // setups ticked as it was last sent, once.
+  const [kept, setKept] = useState<StoredDraft | null>(null)
+  const restoreTicks = useRef(initial.setupMode === 'fusion')
+  const sentIds = useRef<Array<string>>([])
+  sentIds.current = intoTheirs && sent ? sent.setups.map(setupKey) : []
   useEffect(() => {
     setFusion(null)
+    setKept(null)
     if (!token) {
       return
     }
@@ -116,6 +126,19 @@ export const StartPage = ({
           return
         }
         setFusion(read)
+        const keptDraft = read.draft ? parseStoredDraft(read.draft) : null
+        setKept(keptDraft)
+        const own = sentIds.current
+        if (restoreTicks.current && keptDraft?.setupMode === 'fusion' && own.length > 0) {
+          const keptOut = own.filter((id) => (keptDraft.leftOutSetups ?? []).includes(id))
+          if (keptOut.length < own.length) {
+            setSettings((was) => ({
+              ...was,
+              leftOutSetups: [...was.leftOutSetups.filter((id) => !own.includes(id)), ...keptOut],
+            }))
+          }
+        }
+        restoreTicks.current = false
         if (materialChosen.current) {
           return
         }
@@ -148,12 +171,28 @@ export const StartPage = ({
   const status = job?.state === 'failed' ? openingWords(job) : null
   const whyNotNext = document === null ? 'Open a design in Fusion first.' : blocked
 
+  // How far the part got before, for the tabs: Plan opens on a part analyzed, Review on one whose
+  // latest plan is of its kept draft, sent as it was (`resumesKept`) with no edits unplanned.
+  const resume = resumesKept(kept, chosen, sentIds.current)
+  const tabBlocked = (step: Step): string | null =>
+    settingsTabBlocked(step, {
+      whyNotNext,
+      analyzing,
+      reached: fusion?.reached ?? null,
+      resume,
+      kept,
+    })
+  /** Open the part: on Plan, or on Review (`review`), where it was opened before as it is sent. */
+  const open = (openOn?: 'review') => onNext({ ...chosen, resume, ...(openOn ? { openOn } : {}) })
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <StepHeader
         step="settings"
-        onStep={() => {}}
-        blocked={(step) => (step === 'settings' ? null : 'Click Next to analyze the part first')}
+        onStep={(step) =>
+          step === 'review' ? open('review') : step === 'directions' ? open() : undefined
+        }
+        blocked={tabBlocked}
       />
       <div className="min-h-0 flex-1">
         <SettingsPage
@@ -214,7 +253,7 @@ export const StartPage = ({
                 size="md"
                 isLoading={analyzing}
                 disabled={analyzing || whyNotNext !== null}
-                onClick={() => onNext(chosen)}
+                onClick={() => open()}
               >
                 Next: Plan
               </Button>

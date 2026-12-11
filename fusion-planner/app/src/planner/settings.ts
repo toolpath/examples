@@ -49,6 +49,13 @@ export interface PartSettings {
   workholding: Workholding
   /** The rule set Review checks the plan against (`rule-sets.ts`); null for none, the default. */
   ruleSetId: string | null
+  /**
+   * Plan reopens the part's kept draft and its last step, rather than starting fresh: Next sets it
+   * where the part is sent as it was before (`resumesKept`).
+   */
+  resume?: boolean
+  /** Opened from Settings' Review tab: Plan opens on Review where its plan is the draft's. */
+  openOn?: 'review'
 }
 
 /**
@@ -100,6 +107,43 @@ export const settingsWithKept = (settings: PartSettings, kept: StoredDraft): Par
     workholding: kept.workholding ?? settings.workholding,
     ruleSetId: kept.ruleSetId === undefined ? settings.ruleSetId : kept.ruleSetId,
   }
+}
+
+/**
+ * Whether the part's kept draft is reopened as Next sends `settings` (Paul, 2026-12-11: start a
+ * part, plan another, come back to the first where it got to): a draft worked on before, sent into
+ * the same setups of the part (`own`, its setups' ids) or creating them as before, with the same
+ * stock body, and creating them, held the same way. Material and libraries changed are edits on it.
+ */
+export const resumesKept = (
+  kept: StoredDraft | null,
+  settings: Pick<PartSettings, 'setupMode' | 'leftOutSetups' | 'stock' | 'workholding'>,
+  own: ReadonlyArray<string>,
+): boolean => {
+  if (!kept || (kept.saved.version === 0 && !kept.edits) || !kept.setupMode) {
+    return false
+  }
+  if (kept.setupMode !== settings.setupMode) {
+    return false
+  }
+  const ticks = (leftOut: ReadonlyArray<string>) =>
+    own
+      .filter((id) => !leftOut.includes(id))
+      .sort()
+      .join(' ')
+  if (
+    settings.setupMode === 'fusion' &&
+    ticks(kept.leftOutSetups ?? []) !== ticks(settings.leftOutSetups)
+  ) {
+    return false
+  }
+  if ((kept.stock?.token ?? null) !== (settings.stock?.token ?? null)) {
+    return false
+  }
+  return (
+    settings.setupMode === 'fusion' ||
+    (kept.workholding ?? DEFAULT_WORKHOLDING) === settings.workholding
+  )
 }
 
 /**

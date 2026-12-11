@@ -156,6 +156,11 @@ export interface BodyContext {
   setups: FusionSetup[]
   /** The draft kept for it where it was opened before (`draft.json`, unparsed); null for none. */
   draft: unknown
+  /**
+   * How far it got before: analyzed, and the draft version its latest plan is of (null for no
+   * plan), for Settings' Plan and Review tabs. Absent from an add-in before them.
+   */
+  reached?: { analyzed: boolean; planVersion: number | null }
 }
 
 /** What Settings reads of Fusion for the analyzed part (`fusion_context`). */

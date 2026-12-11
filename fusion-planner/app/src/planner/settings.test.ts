@@ -13,6 +13,7 @@ import {
   nextBlocked,
   parseRememberedCrib,
   parseRememberedRuleSet,
+  resumesKept,
   seededFolderIds,
   settingsForBody,
   settingsWithKept,
@@ -424,5 +425,49 @@ describe('settingsWithKept', () => {
     expect(settingsWithKept(fresh, { saved: emptyDraft(), edits: null, setupMode: null })).toBe(
       fresh,
     )
+  })
+})
+
+describe('resumesKept (back to a part where it got to)', () => {
+  // Op1 (1) and Op2 (2) machine the part; both were sent, its folders worked on.
+  const kept = {
+    saved: { ...emptyDraft(), version: 3 },
+    edits: null,
+    setupMode: 'fusion' as const,
+    stock: null,
+    leftOutSetups: ['7'],
+    workholding: null,
+  }
+  const sent = {
+    setupMode: 'fusion' as const,
+    leftOutSetups: ['9'],
+    stock: null,
+    workholding: 'syntheticVise' as const,
+  }
+
+  it('reopens the draft where the part is sent into the same setups of its own', () => {
+    // Other parts' setups left out or not: only the part's own count.
+    expect(resumesKept(kept, sent, ['1', '2'])).toBe(true)
+  })
+
+  it('starts fresh where its setups ticked, where CAM goes or the stock changed', () => {
+    expect(resumesKept(kept, { ...sent, leftOutSetups: ['2'] }, ['1', '2'])).toBe(false)
+    expect(resumesKept(kept, { ...sent, setupMode: 'create' }, ['1', '2'])).toBe(false)
+    expect(resumesKept(kept, { ...sent, stock: { token: 's', name: 'Stock' } }, ['1', '2'])).toBe(
+      false,
+    )
+  })
+
+  it('starts fresh for a part never worked on, or kept before where CAM goes was kept', () => {
+    expect(resumesKept(null, sent, ['1', '2'])).toBe(false)
+    expect(resumesKept({ ...kept, saved: emptyDraft() }, sent, ['1', '2'])).toBe(false)
+    expect(resumesKept({ ...kept, setupMode: null }, sent, ['1', '2'])).toBe(false)
+  })
+
+  it('creating setups, reopens it held the same way only', () => {
+    const creating = { ...kept, setupMode: 'create' as const, workholding: 'vacuumTable' as const }
+    const again = { ...sent, setupMode: 'create' as const, workholding: 'vacuumTable' as const }
+    expect(resumesKept(creating, again, [])).toBe(true)
+    expect(resumesKept(creating, { ...again, workholding: 'syntheticVise' }, [])).toBe(false)
   })
 })

@@ -594,10 +594,12 @@ def _handle_body_context(data: dict) -> dict:
     and the draft kept for it where it was opened before."""
     from toolpathplanner_lib import fusion_context, fusion_part
     token = data['token']
+    cache = fusion_part.kept_cache(token, _cache_root, _settings().environment)
     return {
         **fusion_context.body_context(fusion_part.body_by_token(token)),
         # Opened before: the draft kept for it, so Settings starts from what it said.
-        'draft': fusion_part.kept_draft(token, _cache_root, _settings().environment),
+        'draft': cache.read_json(PartCache.DRAFT) if cache else None,
+        'reached': engine_jobs.reached(cache),
     }
 
 
