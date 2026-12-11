@@ -2,6 +2,7 @@ import { Button } from '@toolpath/ui'
 import { useEffect, useRef, useState } from 'react'
 
 import { backend } from '../backend/backend'
+import { useFusionAgain } from '../backend/fusion-again'
 import { usePaletteWidth } from '../backend/palette-width'
 import type { BodyContext, DocumentSetup, JobEvent } from '../backend/types'
 import { parseStoredDraft, type StoredDraft } from '../planner/local-draft'
@@ -50,14 +51,11 @@ export const StartPage = ({
   const [fusionError, setFusionError] = useState<string | null>(null)
 
   // The user's setups in the open design, read before any body: going into them, they say the body.
-  // Read again whenever the palette is clicked into: setups made or deleted in Fusion meanwhile show.
+  // Read again whenever the palette is shown again or clicked into (`useFusionAgain`): setups made,
+  // changed or deleted in Fusion meanwhile show, saved or not.
   const [setups, setSetups] = useState<Array<DocumentSetup> | null>(null)
   const [setupsRead, setSetupsRead] = useState(0)
-  useEffect(() => {
-    const again = () => setSetupsRead((count) => count + 1)
-    window.addEventListener('focus', again)
-    return () => window.removeEventListener('focus', again)
-  }, [])
+  useFusionAgain(() => setSetupsRead((count) => count + 1))
   useEffect(() => {
     if (document === null) {
       setSetups([])

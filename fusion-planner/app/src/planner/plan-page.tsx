@@ -6,6 +6,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 
 import { backend, fetchJson } from '../backend/backend'
 import { timed, timing } from '../backend/diagnostics'
+import { useFusionAgain } from '../backend/fusion-again'
 import { usePaletteWidth } from '../backend/palette-width'
 import type { FusionContext, JobEvent, JobKind, PartFiles } from '../backend/types'
 import { useUnits } from '../quoting/common/units-context'
@@ -212,16 +213,26 @@ export const PlanPage = ({
 
   const [context, setContext] = useState<FusionContext | null>(null)
   const [contextError, setContextError] = useState<string | null>(null)
+  // Read again whenever the palette is shown again or clicked into (`useFusionAgain`): the setups
+  // Settings lists are the document's as they stand, saved or not. The same read keeps the one
+  // object, so nothing that follows it moves.
+  const [fusionAgain, setFusionAgain] = useState(0)
+  useFusionAgain(() => setFusionAgain((count) => count + 1))
   useEffect(() => {
     let cancelled = false
     backend.fusionContext(files.key).then(
-      (read) => !cancelled && setContext(read),
+      (read) => {
+        if (!cancelled) {
+          setContext((was) => (JSON.stringify(was) === JSON.stringify(read) ? was : read))
+          setContextError(null)
+        }
+      },
       (e: Error) => !cancelled && setContextError(e.message),
     )
     return () => {
       cancelled = true
     }
-  }, [files.key])
+  }, [files.key, fusionAgain])
 
   const [faceGraph, setFaceGraph] = useState<FaceGraph | null>(null)
   const { units } = useUnits()

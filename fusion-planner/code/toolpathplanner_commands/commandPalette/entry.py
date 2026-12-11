@@ -170,6 +170,12 @@ def _on_command_created(args: adsk.core.CommandCreatedEventArgs) -> None:
     else:
         palette.isVisible = True
         _restore_if_squashed(palette)
+        # The button pressed again: setups and bodies may have changed in Fusion meanwhile, saved or
+        # not. The page reads them again (`useFusionAgain`).
+        try:
+            _send('shown', {})
+        except Exception:  # noqa: BLE001 — showing the palette must never fail over it
+            _log(f'shown push error:\n{traceback.format_exc()}')
     args.command.isAutoExecute = True
 
 
