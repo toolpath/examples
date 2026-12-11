@@ -5,15 +5,13 @@ import { backend } from '../backend/backend'
 import { usePaletteWidth } from '../backend/palette-width'
 import type { BodyContext, DocumentSetup, JobEvent } from '../backend/types'
 import { parseStoredDraft } from '../planner/local-draft'
+import { onePartLeftOut, partGroups, sentGroup, tickedIn } from '../planner/document-parts'
 import {
   nextBlocked,
-  partBodiesOf,
-  partBodyFromSetups,
   type PartSettings,
   settingsForBody,
   settingsWithKept,
   setupModeOf,
-  tickedSetups,
 } from '../planner/settings'
 import { rememberCrib, rememberRuleSet, SettingsPage } from '../planner/settings-page'
 import { StepHeader } from '../planner/step-header'
@@ -81,14 +79,26 @@ export const StartPage = ({
     }
   }, [document, setupsRead])
 
+  // The setups by part: only those Toolpath can plan into; those it can't are listed, never used.
+  const { groups } = partGroups(setups ?? [])
   // Until the setups are read, going into them is assumed where it was chosen or never chosen, so the
   // body pickers don't show for a moment before the setups do.
   const setupMode =
-    setups === null ? (settings.setupMode ?? 'fusion') : setupModeOf(settings.setupMode, setups)
+    setups === null
+      ? (settings.setupMode ?? 'fusion')
+      : setupModeOf(
+          settings.setupMode,
+          groups.flatMap((group) => group.setups),
+        )
   const intoTheirs = setupMode === 'fusion'
-  const ticked = tickedSetups(setups ?? [], settings.leftOutSetups)
-  const bodyChoices = intoTheirs ? partBodiesOf(setups ?? [], settings.leftOutSetups) : []
-  const body = intoTheirs ? partBodyFromSetups(bodyChoices, settings.body) : settings.body
+  // Going into the user's setups, one part is sent: the one whose setups are ticked (the first
+  // part's, before any is unticked), planned on the copy its first ticked setup machines; every other
+  // part's setups are left out (`onePartLeftOut`).
+  const leftOutSetups = onePartLeftOut(setups ?? [], settings.leftOutSetups)
+  const sent = sentGroup(groups, leftOutSetups)
+  const ticked = sent ? tickedIn(sent, leftOutSetups) : []
+  const copy = ticked[0]?.part ?? null
+  const body = intoTheirs ? copy && { token: copy.token, name: copy.name } : settings.body
 
   // A body newly picked takes its kept draft's settings, or its Fusion material, unless the material
   // was chosen since.
@@ -128,14 +138,11 @@ export const StartPage = ({
   }, [token])
 
   const analyzing = job?.state === 'running' && (job.kind === 'export' || job.kind === 'prepare')
-  const chosen: PartSettings = { ...settings, body, setupMode }
+  const chosen: PartSettings = { ...settings, body, setupMode, leftOutSetups }
   const blocked =
     setups === null && intoTheirs
       ? 'Reading your Fusion setups…'
-      : nextBlocked(
-          chosen,
-          intoTheirs ? { ticked: ticked.length, bodies: bodyChoices.length } : null,
-        )
+      : nextBlocked(chosen, intoTheirs ? { ticked: ticked.length } : null)
   // No tips at the bottom: only an analysis that failed. Why Next can't go yet
   // is its tooltip.
   const status = job?.state === 'failed' ? openingWords(job) : null
@@ -156,7 +163,7 @@ export const StartPage = ({
             materialId: settings.materialId,
             toolCrib: settings.toolCrib,
             setupMode,
-            leftOutSetups: settings.leftOutSetups,
+            leftOutSetups,
             workholding: settings.workholding,
             ruleSetId: settings.ruleSetId,
           }}
@@ -191,7 +198,6 @@ export const StartPage = ({
             },
           }}
           setups={setups}
-          bodyChoices={bodyChoices}
           fusion={body ? fusion : null}
           fusionError={fusionError}
           disabled={analyzing || document === null}

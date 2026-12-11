@@ -13,8 +13,6 @@ import {
   nextBlocked,
   parseRememberedCrib,
   parseRememberedRuleSet,
-  partBodiesOf,
-  partBodyFromSetups,
   seededFolderIds,
   settingsForBody,
   settingsWithKept,
@@ -216,30 +214,10 @@ describe('the setups ticked going into the user’s own', () => {
     expect(setupKey(top)).toBe('11')
   })
 
-  it('finds the part as the body every ticked setup machines: a vise in one setup only drops out', () => {
-    expect(partBodiesOf([top, side], [])).toEqual([BLADE])
-    expect(partBodiesOf([top, side], ['12'])).toEqual([BLADE, VISE])
-    expect(partBodiesOf([top, side], ['11', '12'])).toEqual([])
-  })
-
-  it('takes the one body, or the one chosen among several, else none', () => {
-    expect(partBodyFromSetups([BLADE], null)).toEqual(BLADE)
-    expect(partBodyFromSetups([BLADE, VISE], VISE)).toEqual(VISE)
-    expect(partBodyFromSetups([BLADE, VISE], null)).toBeNull()
-    expect(partBodyFromSetups([], BLADE)).toBeNull()
-  })
-
-  it('analyzes nothing until a setup is ticked and its body known', () => {
-    const settings = settingsForBody(null, [])
-    expect(nextBlocked(settings, { ticked: 0, bodies: 0 })).toBe('Tick a setup first')
-    expect(nextBlocked(settings, { ticked: 2, bodies: 0 })).toBe(
-      'The ticked setups machine no body in common',
-    )
-    expect(nextBlocked(settings, { ticked: 1, bodies: 2 })).toBe('Choose which body is the part')
+  it('analyzes nothing until a setup is ticked', () => {
+    expect(nextBlocked(settingsForBody(null, []), { ticked: 0 })).toBe('Tick a setup first')
     // Going into the user's setups the stock is theirs: a stock body picked before doesn't block.
-    expect(
-      nextBlocked({ ...settingsForBody(BLADE, []), stock: BLADE }, { ticked: 1, bodies: 1 }),
-    ).toBeNull()
+    expect(nextBlocked({ ...settingsForBody(BLADE, []), stock: BLADE }, { ticked: 1 })).toBeNull()
   })
 })
 

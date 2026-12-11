@@ -580,9 +580,13 @@ def _on_main_and_wait(fn: Callable[[], Any]) -> Any:
 
 
 def _handle_fusion_context(data: dict) -> dict:
-    """What Settings shows but the tool libraries: the body's material and setups, the machines."""
-    from toolpathplanner_lib import fusion_context
-    return fusion_context.part_context(_cache(data['key']))
+    """What Settings shows but the tool libraries: the body's material and setups, the machines,
+    and every setup in the document, the other parts' too, which stay listed once a part is open."""
+    from toolpathplanner_lib import fusion_context, fusion_part
+    return {
+        **fusion_context.part_context(_cache(data['key'])),
+        'documentSetups': fusion_context.document_setups(fusion_part._design()),
+    }
 
 
 def _handle_body_context(data: dict) -> dict:

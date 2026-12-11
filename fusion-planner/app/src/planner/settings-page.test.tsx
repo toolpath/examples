@@ -2,10 +2,15 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { FusionSetup } from '../backend/types'
+import type { DocumentSetup } from '../backend/types'
 import startPageSource from '../shell/start-page.tsx?raw'
 import planPageSource from './plan-page.tsx?raw'
-import { SettingsPage, type SettingsActions, type SettingsValues } from './settings-page'
+import {
+  type OpenPart,
+  SettingsPage,
+  type SettingsActions,
+  type SettingsValues,
+} from './settings-page'
 
 /*
   Settings in its order: where CAM goes first; creating setups, the part and stock bodies; going
@@ -68,8 +73,27 @@ vi.mock('../backend/backend', () => ({
   onJob: () => () => {},
 }))
 
-const TOP: FusionSetup = { id: '11', name: 'Rotary Setup1', direction: [0, 0, 1] }
-const SIDE: FusionSetup = { id: '12', name: 'Table Op', direction: [-1, 0, 0] }
+const BLADE = { token: 'blade@1', name: 'Blade', component: 'blade' }
+const JAW = { token: 'jaw', name: 'SoftJaw', component: 'jaw' }
+const setup = (
+  id: string,
+  name: string,
+  direction: [number, number, number],
+  part: DocumentSetup['part'],
+  reason: string | null = null,
+): DocumentSetup => ({
+  id,
+  name,
+  direction,
+  partDirection: direction,
+  bodies: part ? [part] : [],
+  part,
+  reason,
+})
+const TOP = setup('11', 'Rotary Setup1', [0, 0, 1], BLADE)
+const SIDE = setup('12', 'Table Op', [-1, 0, 0], BLADE)
+const JAWS = setup('13', 'Soft Jaws', [0, 0, 1], JAW)
+const OLD = setup('14', 'Old', [0, 0, 1], BLADE, 'Suppressed in Fusion')
 
 const values = (more: Partial<SettingsValues> = {}): SettingsValues => ({
   body: null,
@@ -98,14 +122,14 @@ const actions = (more: Partial<SettingsActions> = {}): SettingsActions => ({
 const draw = (
   shown: SettingsValues,
   done: SettingsActions = actions(),
-  extra: { bodyChoices?: Array<{ token: string; name: string }> } = {},
+  extra: { setups?: Array<DocumentSetup>; open?: OpenPart } = {},
 ) =>
   render(
     <SettingsPage
       values={shown}
       actions={done}
-      setups={[TOP, SIDE]}
-      bodyChoices={extra.bodyChoices}
+      setups={extra.setups ?? [TOP, SIDE]}
+      open={extra.open}
       fusion={null}
       fusionError={null}
       status=""
@@ -178,13 +202,14 @@ describe('Settings', () => {
   })
 
   it('going into the user’s setups, lists them to tick instead of the body pickers', () => {
-    draw(values(), actions(), { bodyChoices: [{ token: 't', name: 'Blade' }] })
+    draw(values())
     // "Toolpath may add folders" is in Plan, under the folders: not a setting. The setups to tick
-    // are under Setups; the part they machine is said under them.
+    // are under Setups, under the part they machine, with no note under them (Paul, 2026-12-11).
     expect(labels()).toEqual(['Setups', 'Material', 'Tool libraries', 'Rules'])
     expect(screen.queryByText(/add additional folders/)).toBeNull()
-    // Their fixtures hold the part: no workholding asked, and Toolpath says it plans with no vise.
-    expect(screen.getByText(/no vise of its own/)).toBeTruthy()
+    // Their fixtures hold the part: no workholding asked.
+    expect(screen.queryByText(/no vise of its own/)).toBeNull()
+    expect(screen.queryByText(/sent together\./)).toBeNull()
     expect(screen.getByRole('checkbox', { name: 'Use Rotary Setup1' })).toBeChecked()
     expect(screen.getByText('Table Op').nextSibling?.textContent).toBe('−X')
   })
@@ -204,28 +229,71 @@ describe('Settings', () => {
   it('ticks or unticks them all from the header, which shows some ticked as neither', () => {
     const onLeftOutSetups = vi.fn()
     draw(values({ leftOutSetups: ['12'] }), actions({ onLeftOutSetups }))
-    const all = screen.getByRole('checkbox', { name: 'Use all setups' })
+    const all = screen.getByRole('checkbox', { name: 'Use every setup of Blade' })
     expect(all).not.toBeChecked()
     fireEvent.click(all)
     expect(onLeftOutSetups).toHaveBeenLastCalledWith([])
   })
 
-  it('offers the bodies the ticked setups all machine where there are several, to choose the part', () => {
-    const onBody = vi.fn()
-    const choices = [
-      { token: 't-blade', name: 'Blade' },
-      { token: 't-vise', name: 'Vise' },
-    ]
-    draw(values(), actions({ onBody }), { bodyChoices: choices })
-    const select = screen.getByRole('combobox', { name: 'Part body' })
-    expect(select).toHaveTextContent('Choose the part body…')
-    fireEvent.click(select)
-    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
-      'Blade',
-      'Vise',
-    ])
-    fireEvent.click(screen.getByRole('option', { name: 'Vise' }))
-    expect(onBody).toHaveBeenCalledWith({ token: 't-vise', name: 'Vise' })
+  it('groups the setups by the part each machines, saying which are sent together and which apart', () => {
+    const onLeftOutSetups = vi.fn()
+    draw(values(), actions({ onLeftOutSetups }), { setups: [TOP, JAWS, SIDE, OLD] })
+    // Blade's setups together, though Soft Jaws stands between them in the browser.
+    expect(screen.getByText('Sent together · 2 of 2')).toBeTruthy()
+    expect(screen.getByText('Sent separately')).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: 'Use Rotary Setup1' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Use Soft Jaws' })).not.toBeChecked()
+    expect(
+      screen.getByTitle(/SoftJaw is sent separately: tick its setups to send it instead/),
+    ).toBeTruthy()
+    // Those Toolpath can't plan into, listed with why and nothing to tick.
+    expect(screen.getByText('Can’t be sent')).toBeTruthy()
+    expect(screen.getByText('Suppressed in Fusion')).toBeTruthy()
+    expect(screen.queryByRole('checkbox', { name: 'Use Old' })).toBeNull()
+    // Ticking the jaw's sends it instead: Blade's setups left out.
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Use Soft Jaws' }))
+    expect(onLeftOutSetups).toHaveBeenLastCalledWith(['11', '12'])
+  })
+
+  it('lists a setup holding more than one body as one that can’t be sent, its bodies on hover', () => {
+    const vise = { token: 'vise', name: 'Vise', component: 'vise' }
+    const both: DocumentSetup = {
+      ...setup('15', 'Op3', [0, 0, 1], null, 'Setups can only contain one model body'),
+      bodies: [vise, BLADE],
+    }
+    draw(values(), actions(), { setups: [TOP, both] })
+    expect(screen.queryByRole('checkbox', { name: 'Use Op3' })).toBeNull()
+    expect(
+      screen.getByTitle('Setups can only contain one model body: its model holds Vise, Blade'),
+    ).toHaveTextContent('Setups can only contain one model body')
+  })
+
+  it('names two parts whose bodies share a name with their components', () => {
+    const piston = { ...BLADE, name: 'Body1', componentName: 'fidget_piston_designV2' }
+    const jaw = { ...JAW, name: 'Body1', componentName: 'HWR+SoftJaw' }
+    draw(values(), actions(), {
+      setups: [setup('11', 'Op1', [0, 0, 1], piston), setup('13', 'Soft Jaws', [0, 0, 1], jaw)],
+    })
+    expect(screen.getByText('Body1 · fidget_piston_designV2')).toBeTruthy()
+    expect(screen.getByText('Body1 · HWR+SoftJaw')).toBeTruthy()
+  })
+
+  it('in an open part, keeps every part’s setups listed; ticking another part’s opens it instead', () => {
+    const onLeftOutSetups = vi.fn()
+    const onOtherPart = vi.fn()
+    draw(values(), actions({ onLeftOutSetups }), {
+      setups: [TOP, JAWS, SIDE],
+      open: { token: 'jaw', onOtherPart },
+    })
+    // The jaw is the part open: its setup is the one sent; Blade's are listed, apart.
+    expect(screen.getByRole('checkbox', { name: 'Use Soft Jaws' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Use Table Op' })).not.toBeChecked()
+    expect(
+      screen.getByTitle(/Blade is sent separately: tick its setups to open it instead/),
+    ).toBeTruthy()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Use Table Op' }))
+    expect(onOtherPart).toHaveBeenCalledWith(['13'])
+    expect(onLeftOutSetups).not.toHaveBeenCalled()
   })
 })
 
@@ -371,7 +439,7 @@ describe('Hub and Cloud never listed', () => {
 describe('Settings with the keys', () => {
   it('moves between the setups with ↑ ↓, the tick-all box first', () => {
     draw(values())
-    screen.getByRole('checkbox', { name: 'Use all setups' }).focus()
+    screen.getByRole('checkbox', { name: 'Use every setup of Blade' }).focus()
     press('ArrowDown')
     expect(document.activeElement).toBe(screen.getByRole('checkbox', { name: 'Use Rotary Setup1' }))
     press('ArrowDown')

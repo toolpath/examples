@@ -4,7 +4,17 @@ import { Alert, Checkbox, cn, Toggle, Tooltip } from '@toolpath/ui'
 import { type ReactNode, useCallback, useRef, useState } from 'react'
 
 import { backend } from '../backend/backend'
-import type { FusionSetup } from '../backend/types'
+import type { DocumentSetup } from '../backend/types'
+import {
+  groupOfCopy,
+  onePartLeftOut,
+  type PartGroup,
+  partGroups,
+  partNames,
+  sentGroup,
+  ticked as tickedWith,
+  tickedIn,
+} from './document-parts'
 import {
   isWorkholding,
   KERNEL_MATERIALS,
@@ -33,7 +43,6 @@ import {
   REMEMBERED_CRIB,
   REMEMBERED_RULE_SET,
   setupKey,
-  tickedSetups,
 } from './settings'
 import { SheetPage } from './sheet-page'
 import { entryName, RankedCrib } from './ranked-crib'
@@ -89,79 +98,151 @@ export const rememberRuleSet = (ruleSetId: string | null) => {
 }
 
 /** `+Z`, `−X` where a setup's WCS Z faces an axis, else "Tilted". */
-const facing = (setup: FusionSetup): string => {
-  const [x, y, z] = setup.direction
+const facing = (setup: DocumentSetup): string => {
+  const [x, y, z] = setup.partDirection
   return directionLabel({ x, y, z }) ?? ''
 }
 
+/** In an open part's Settings: the copy it is planned on, and opening another part instead. */
+export interface OpenPart {
+  token: string | null
+  /** Another part's setups ticked: that part, with the setups left out as these say. */
+  onOtherPart: (leftOut: Array<string>) => void
+}
+
 export interface SetupsTableProps {
-  setups: ReadonlyArray<FusionSetup>
+  setups: ReadonlyArray<DocumentSetup>
   leftOut: ReadonlyArray<string>
   disabled: boolean
   onLeftOut: (ids: Array<string>) => void
+  open?: OpenPart
 }
 
+const ROW =
+  'flex h-8 items-center gap-3 border-b border-gray-100 px-3 text-sm last:border-b-0 focus-within:bg-info-lighten dark:border-zinc-700 dark:focus-within:bg-info/15'
+const HEAD =
+  'flex h-8 items-center gap-3 border-b border-gray-100 bg-gray-50 px-3 dark:border-zinc-600 dark:bg-zinc-700/50'
+const QUIET = 'min-w-0 truncate text-xs text-gray-500 dark:text-zinc-300'
+
 /**
- * The user's setups to go into, ticked or not, as the legacy add-in lists its Available Setups: a
- * box ticking them all over a row per setup. An unticked setup gets no folder and nothing loaded.
+ * The user's setups, as the legacy add-in lists its Available Setups but by the part each machines,
+ * so which go together shows before anything is ticked: a heading per part over a row per setup,
+ * then those Toolpath can't plan into, with why. One part is sent at a time, its ticked setups
+ * together; the others' are sent separately, and ticking one sends that part instead (in an open
+ * part's Settings, opens it). Every setup stays listed.
  */
-const SetupsTable = ({ setups, leftOut, disabled, onLeftOut }: SetupsTableProps) => {
-  const ticked = tickedSetups(setups, leftOut).length
-  const all = ticked === setups.length
+const SetupsTable = ({ setups, leftOut, disabled, onLeftOut, open }: SetupsTableProps) => {
+  const { groups, unusable } = partGroups(setups)
+  const names = partNames(groups)
+  const own = open ? groupOfCopy(groups, open.token) : null
+  const sent = open ? own : sentGroup(groups, leftOut)
+  const shown = onePartLeftOut(setups, leftOut, sent?.part.component ?? null)
+  const tick = (ids: Array<string>, on: boolean, group: PartGroup) => {
+    const next = tickedWith(setups, leftOut, ids, on)
+    if (open && on && group !== own) {
+      open.onOtherPart(next)
+    } else {
+      onLeftOut(next)
+    }
+  }
   return (
     <div
       className="overflow-hidden rounded-md border border-gray-200 bg-white dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
       onKeyDown={(e) => moveInList(e)}
     >
-      <label className="flex h-8 items-center gap-3 border-b border-gray-100 bg-gray-50 px-3 dark:border-zinc-600 dark:bg-zinc-700/50">
-        <Checkbox
-          data-row
-          name="tick-all-setups"
-          aria-label="Use all setups"
-          size="sm"
-          className="p-0.5"
-          variant="muted"
-          // Never checked and indeterminate together: the Checkbox refuses that.
-          checked={all}
-          indeterminate={ticked > 0 && !all}
-          disabled={disabled}
-          onChange={(checked) => onLeftOut(checked ? [] : setups.map(setupKey))}
-        />
-        <span className="flex-1 text-xs font-semibold">All setups</span>
-        <span className="text-xs text-gray-500 dark:text-zinc-300">
-          {ticked} of {setups.length}
-        </span>
-      </label>
-      {setups.map((setup) => {
-        const key = setupKey(setup)
-        const on = !leftOut.includes(key)
+      {groups.map((group) => {
+        const isSent = group === sent
+        const count = tickedIn(group, shown).length
+        const all = count === group.setups.length
+        const mine = group.setups.map(setupKey)
+        const name = names.get(group) ?? group.part.name
         return (
-          <label
-            key={key}
-            className="flex h-8 items-center gap-3 border-b border-gray-100 px-3 text-sm last:border-b-0 focus-within:bg-info-lighten dark:border-zinc-700 dark:focus-within:bg-info/15"
-          >
-            <Checkbox
-              data-row
-              name={`tick-setup-${key}`}
-              aria-label={`Use ${setup.name}`}
-              size="sm"
-              className="p-0.5"
-              variant="muted"
-              checked={on}
-              disabled={disabled}
-              onChange={(checked) =>
-                onLeftOut(checked ? leftOut.filter((id) => id !== key) : [...leftOut, key])
-              }
-            />
-            <span className="min-w-0 flex-1 truncate">{setup.name}</span>
-            {facing(setup) ? (
-              <span className="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-2xs font-semibold text-gray-600 dark:bg-zinc-800 dark:text-zinc-300">
-                {facing(setup)}
+          <div key={group.part.component}>
+            <label className={HEAD}>
+              <Checkbox
+                data-row
+                name={`tick-part-${group.part.component}`}
+                aria-label={`Use every setup of ${name}`}
+                size="sm"
+                className="p-0.5"
+                variant="muted"
+                // Never checked and indeterminate together: the Checkbox refuses that.
+                checked={all}
+                indeterminate={count > 0 && !all}
+                disabled={disabled}
+                onChange={(checked) => tick(mine, checked, group)}
+              />
+              <span className="min-w-0 flex-1 truncate text-xs font-semibold">{name}</span>
+              <span
+                className={cn(
+                  'shrink-0 text-xs',
+                  isSent ? 'text-gray-600 dark:text-zinc-200' : 'text-gray-500 dark:text-zinc-400',
+                )}
+                title={
+                  isSent
+                    ? `${name}'s setups ticked are sent together`
+                    : `${name} is sent separately: tick its setups to ${open ? 'open it instead' : 'send it instead'}`
+                }
+              >
+                {isSent ? `Sent together · ${count} of ${group.setups.length}` : 'Sent separately'}
               </span>
-            ) : null}
-          </label>
+            </label>
+            {group.setups.map((setup) => {
+              const key = setupKey(setup)
+              const label = facing(setup)
+              return (
+                <label
+                  key={key}
+                  className={cn(ROW, 'pl-6', !isSent && 'text-gray-500 dark:text-zinc-400')}
+                >
+                  <Checkbox
+                    data-row
+                    name={`tick-setup-${key}`}
+                    aria-label={`Use ${setup.name}`}
+                    size="sm"
+                    className="p-0.5"
+                    variant="muted"
+                    checked={!shown.includes(key)}
+                    disabled={disabled}
+                    onChange={(checked) => tick([key], checked, group)}
+                  />
+                  <span className="min-w-0 flex-1 truncate">{setup.name}</span>
+                  {label ? (
+                    <span
+                      className="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-2xs font-semibold text-gray-600 dark:bg-zinc-800 dark:text-zinc-300"
+                      title={`Its WCS Z on ${name}`}
+                    >
+                      {label}
+                    </span>
+                  ) : null}
+                </label>
+              )
+            })}
+          </div>
         )
       })}
+      {unusable.length > 0 ? (
+        <div>
+          <div className={HEAD}>
+            <span className="flex-1 text-xs font-semibold">Can’t be sent</span>
+          </div>
+          {unusable.map((setup) => (
+            <div key={setupKey(setup)} className={cn(ROW, 'pl-6 opacity-70')}>
+              <span className="min-w-0 shrink-0 truncate">{setup.name}</span>
+              <span
+                className={cn(QUIET, 'flex-1 text-right')}
+                title={
+                  setup.bodies.length > 1
+                    ? `${setup.reason ?? ''}: its model holds ${setup.bodies.map((body) => body.name).join(', ')}`
+                    : (setup.reason ?? undefined)
+                }
+              >
+                {setup.reason}
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -192,12 +273,6 @@ export interface SettingsActions {
   onRuleSet: (id: string | null) => void
 }
 
-/**
- * Going into the user's setups, what of theirs stays. Their fixtures hold the part: the Engine takes no fixture body, so Toolpath plans with none (`workholdingOf`).
- */
-const KEPT =
-  'Each setup keeps its WCS, stock and fixtures. Toolpath plans with no vise of its own: check its toolpaths against your fixtures in Fusion.'
-
 const WORKHOLDING_NOTES: Record<Workholding, string> = {
   syntheticVise:
     'Toolpath clamps the part in a vise for each setup and keeps cuts clear of its jaws.',
@@ -208,14 +283,10 @@ const WORKHOLDING_NOTES: Record<Workholding, string> = {
 export interface SettingsPageProps {
   values: SettingsValues
   actions: SettingsActions
-  /** The user's setups to tick going into theirs; null while they are read. */
-  setups: ReadonlyArray<FusionSetup> | null
-  /**
-   * Going into the user's setups before the part is analyzed: the bodies the ticked setups all
-   * machine, to choose among where there are several. Left out once the part is analyzed: its body
-   * is the part.
-   */
-  bodyChoices?: ReadonlyArray<ChosenBody>
+  /** Every setup in the document, by the part each machines; null while they are read. */
+  setups: ReadonlyArray<DocumentSetup> | null
+  /** In an open part's Settings: the part, and opening another instead (`SetupsTable`). */
+  open?: OpenPart
   /** The body's Fusion material; null while it is read, or with no body. */
   fusion: { material: string | null } | null
   fusionError: string | null
@@ -233,7 +304,7 @@ export const SettingsPage = ({
   values,
   actions,
   setups,
-  bodyChoices,
+  open,
   fusion,
   fusionError,
   disabled = false,
@@ -245,7 +316,9 @@ export const SettingsPage = ({
   const fromFusion = kernelMaterialOf(fusionMaterial)
   const theirs = setups ?? []
   const intoTheirs = values.setupMode === 'fusion'
-  const ticked = tickedSetups(theirs, values.leftOutSetups)
+  const { groups } = partGroups(theirs)
+  // Setups Toolpath can plan into: in an open part's Settings, that part's own.
+  const anyUsable = open ? groupOfCopy(groups, open.token) !== null : groups.length > 0
   // Fusion takes one body pick at a time: the other button is locked while one waits.
   const [picking, setPicking] = useState<'part' | 'stock' | null>(null)
   const partPicking = useCallback(
@@ -319,30 +392,15 @@ export const SettingsPage = ({
   const setupsNote =
     setups === null
       ? 'Reading your Fusion setups…'
-      : theirs.length === 0 || intoTheirs
+      : groups.length === 0 || intoTheirs
         ? null
         : 'Toolpath makes setups of its own beside yours.'
   // Why "Use my Fusion setups" can't be picked, on its tooltip; null where it can.
-  const noTheirs =
-    theirs.length > 0
-      ? null
-      : setups === null
-        ? 'Reading your Fusion setups…'
-        : 'You have no milling setups for this part in Fusion: Toolpath makes its own.'
-  const theirsNote =
-    ticked.length === 0 ? (
-      'Tick the setups Toolpath’s operations go into.'
-    ) : bodyChoices !== undefined && bodyChoices.length === 0 ? (
-      'The setups ticked machine no body in common.'
-    ) : values.body && (bodyChoices === undefined || bodyChoices.length === 1) ? (
-      <>
-        Part:{' '}
-        <span className="font-semibold text-gray-800 dark:text-zinc-100">{values.body.name}</span>,
-        the body every ticked setup machines. {KEPT}
-      </>
-    ) : (
-      KEPT
-    )
+  const noTheirs = anyUsable
+    ? null
+    : setups === null
+      ? 'Reading your Fusion setups…'
+      : 'You have no milling setups for this part in Fusion: Toolpath makes its own.'
   const cribWords =
     values.toolCrib.length === 0
       ? 'Toolpath default tools'
@@ -467,31 +525,13 @@ export const SettingsPage = ({
                   leftOut={values.leftOutSetups}
                   disabled={disabled}
                   onLeftOut={actions.onLeftOutSetups}
+                  open={open}
                 />
-                <p className="mt-1.5 text-xs text-gray-500 dark:text-zinc-300">{theirsNote}</p>
               </div>
             ) : null}
           </Section>
 
-          {intoTheirs ? (
-            bodyChoices && bodyChoices.length > 1 ? (
-              <Section
-                label="Part body"
-                note="The setups ticked all machine these bodies: choose the part."
-              >
-                <SelectField
-                  label="Part body"
-                  placeholder="Choose the part body…"
-                  choices={bodyChoices.map((body) => ({ value: body.token, label: body.name }))}
-                  value={values.body?.token ?? null}
-                  disabled={disabled}
-                  onChange={(token) =>
-                    actions.onBody(bodyChoices.find((body) => body.token === token) ?? null)
-                  }
-                />
-              </Section>
-            ) : null
-          ) : (
+          {intoTheirs ? null : (
             <>
               <Section label="Part body">
                 <BodySelect

@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import sys
+from unittest.mock import Mock
+
 from toolpathplanner_tests.mock_adsk import setup_adsk_modules
 
 setup_adsk_modules()
+# Listing the document's setups goes through the vendored importer, which needs adsk.cam.
+sys.modules.setdefault('adsk.cam', Mock())
 
 from toolpathplanner_lib.fusion_context import library_name, unique_ids  # noqa: E402
 
@@ -68,27 +73,84 @@ def test_a_location_is_listed_in_one_walk_names_and_folder_paths_only():
     }
 
 
-def test_the_documents_setups_are_listed_with_the_bodies_they_machine_each_once(monkeypatch):
-    from types import SimpleNamespace
+def _document(monkeypatch, setups, bodies_of):
+    """`document_setups` over `setups`, each machining `bodies_of[setup.name]`, every WCS +Z and,
+    read on a part, +Z unless the setup says `on_part`."""
+    import adsk.cam
 
     from toolpathplanner_lib import fusion_context
-    blade = SimpleNamespace(entityToken='t-blade', name='Blade')
-    vise = SimpleNamespace(entityToken='t-vise', name='Vise')
-    top = SimpleNamespace(name='Top', operationId=11)
-    side = SimpleNamespace(name='Side', operationId=12)
-    monkeypatch.setattr(fusion_context, '_user_setups', lambda design: [top, side])
-    # A body reached twice (as itself and through its occurrence) is one body.
-    monkeypatch.setattr(fusion_context, '_model_bodies', lambda setup: [blade, vise, blade] if setup is top else [blade])
+    from toolpathplanner_lib.tp_import import fusion
+
+    monkeypatch.setattr(fusion_context, '_listed_setups', lambda design: setups)
+    monkeypatch.setattr(fusion_context, '_model_bodies', lambda setup: bodies_of[setup.name])
+    monkeypatch.setattr(fusion, 'design_body', lambda body, design: body)
     monkeypatch.setattr(
         fusion_context, '_statement',
         lambda setup: {'id': setup.operationId, 'name': setup.name, 'direction': [0, 0, 1], 'wcs': None},
     )
-    assert fusion_context.document_setups(object()) == [
-        {'id': 11, 'name': 'Top', 'direction': [0, 0, 1],
-         'bodies': [{'token': 't-blade', 'name': 'Blade'}, {'token': 't-vise', 'name': 'Vise'}]},
-        {'id': 12, 'name': 'Side', 'direction': [0, 0, 1], 'bodies': [{'token': 't-blade', 'name': 'Blade'}]},
+    monkeypatch.setattr(
+        fusion, 'setup_statement',
+        lambda setup, part=None: {'direction': getattr(setup, 'on_part', [0, 0, 1]), 'reference': part},
+    )
+    return fusion_context, adsk.cam.OperationTypes
+
+
+def _setup(name, op_id, kind=None, suppressed=False, **more):
+    import adsk.cam
+    from types import SimpleNamespace
+
+    kind = adsk.cam.OperationTypes.MillingOperation if kind is None else kind
+    return SimpleNamespace(name=name, operationId=op_id, operationType=kind, isSuppressed=suppressed, **more)
+
+
+def _body(token, name, native=None):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(entityToken=token, name=name, nativeObject=native, assemblyContext=None)
+
+
+def test_each_setup_is_listed_with_the_part_it_machines_copies_of_one_body_as_one_part(monkeypatch):
+    """barrel_machiningV2: Op1 and Op2 machine copies of Body1, Soft Jaws the jaw. Op3 holds a vise
+    beside Body1: which is the part can't be told, so it can't be sent (Paul, 2026-12-11)."""
+    native = _body('t-body1', 'Body1')
+    one, two = _body('t-body1@1', 'Body1', native), _body('t-body1@2', 'Body1', native)
+    jaw, vise = _body('t-jaw', 'SoftJaw'), _body('t-vise', 'Vise')
+    op1, op2 = _setup('Op1', 1), _setup('Op2', 2, on_part=[0, 0, -1])
+    jaws, op3 = _setup('Soft Jaws', 3), _setup('Op3', 4)
+    fusion_context, _ = _document(
+        monkeypatch, [op1, op2, jaws, op3],
+        {'Op1': [one], 'Op2': [two], 'Soft Jaws': [jaw], 'Op3': [vise, one, one]},
+    )
+    rows = fusion_context.document_setups(object())
+    assert [(row['name'], row['part'] and row['part']['token'], row['reason']) for row in rows] == [
+        ('Op1', 't-body1@1', None), ('Op2', 't-body1@2', None),
+        ('Soft Jaws', 't-jaw', None), ('Op3', None, 'Setups can only contain one model body'),
+    ]
+    # Op2's flipped copy reads on the part as machining its bottom; its WCS in the document is +Z.
+    assert (rows[1]['direction'], rows[1]['partDirection']) == ([0, 0, 1], [0, 0, -1])
+    # A body reached twice (as itself and through its occurrence) is one body.
+    assert rows[3]['bodies'] == [
+        {'token': 't-vise', 'name': 'Vise', 'component': 't-vise', 'componentName': None},
+        {'token': 't-body1@1', 'name': 'Body1', 'component': 't-body1', 'componentName': None},
     ]
     assert fusion_context.document_setups(None) == []
+
+
+def test_a_setup_toolpath_can_t_plan_into_is_listed_with_why(monkeypatch):
+    import adsk.cam
+
+    blade = _body('t-blade', 'Blade')
+    turned = _setup('Lathe', 1, kind=adsk.cam.OperationTypes.TurningOperation)
+    asleep = _setup('Old', 2, suppressed=True)
+    empty = _setup('Empty', 3)
+    fusion_context, _ = _document(
+        monkeypatch, [turned, asleep, empty], {'Lathe': [blade], 'Old': [blade], 'Empty': []},
+    )
+    assert [(row['name'], row['reason']) for row in fusion_context.document_setups(object())] == [
+        ('Lathe', 'A turning setup: Toolpath plans milling'),
+        ('Old', 'Suppressed in Fusion'),
+        ('Empty', 'Machines no body: give it a model in Fusion'),
+    ]
 
 
 def test_local_libraries_are_named_from_their_files_as_fusion_names_them(tmp_path):
@@ -136,3 +198,45 @@ def test_hub_and_cloud_are_listed_through_fusion_only_when_asked_then_kept(tmp_p
     kept_library_index('Local', str(tmp_path), False, read, now=500.0)
     assert calls[-2:] == ['Local', 'Local']
     assert not (tmp_path / 'index-Local.json').exists()
+
+
+def test_each_copy_of_a_body_is_listed_with_the_component_body_every_copy_shares():
+    """Op 1 on Blade:1, Op 2 on Blade:2: Settings finds the part as the body both machine by it."""
+    from types import SimpleNamespace
+
+    from toolpathplanner_lib import fusion_context
+    native = SimpleNamespace(entityToken='t-blade', name='Blade')
+    one = SimpleNamespace(entityToken='t-blade@Blade:1', name='Blade', nativeObject=native)
+    two = SimpleNamespace(entityToken='t-blade@Blade:2', name='Blade', nativeObject=native)
+    assert fusion_context.unique_bodies([one, two]) == [
+        {'token': 't-blade@Blade:1', 'name': 'Blade', 'component': 't-blade', 'componentName': None},
+        {'token': 't-blade@Blade:2', 'name': 'Blade', 'component': 't-blade', 'componentName': None},
+    ]
+
+
+def test_a_body_is_named_with_its_component_to_tell_two_parts_bodies_of_one_name_apart():
+    """barrel_machiningV2 (2026-12-11): the piston's body and the soft jaw's are both "Body1"."""
+    from types import SimpleNamespace
+
+    from toolpathplanner_lib import fusion_context
+    jaw = SimpleNamespace(
+        entityToken='t-jaw', name='Body1', nativeObject=None,
+        parentComponent=SimpleNamespace(name='HWR+SoftJaw'),
+    )
+    assert fusion_context.unique_bodies([jaw])[0]['componentName'] == 'HWR+SoftJaw'
+
+
+def test_a_setup_holding_a_vise_beside_the_part_is_never_planned_into(monkeypatch):
+    """Its folder isn't seeded in Plan, and a load doesn't go into it (`one_model_body`)."""
+    from toolpathplanner_lib import fusion_context
+    from toolpathplanner_lib.tp_import import fusion
+
+    part, vise = _body('t-body1', 'Body1'), _body('t-vise', 'Vise')
+    op1, op3 = _setup('Op1', 1), _setup('Op3', 3)
+    models = {'Op1': [part, part], 'Op3': [vise, part]}
+    monkeypatch.setattr(fusion, 'body_setups', lambda body: [op1, op3])
+    monkeypatch.setattr(fusion, 'is_made', lambda setup: False)
+    monkeypatch.setattr(fusion, 'setup_statement', lambda setup, body=None: setup.name)
+    monkeypatch.setattr(fusion_context, '_model_bodies', lambda setup: models[setup.name])
+    assert fusion_context.setup_statements(part) == ['Op1']
+    assert [fusion_context.one_model_body(s) for s in (op1, op3)] == [True, False]

@@ -126,9 +126,27 @@ export interface FusionSetup {
   direction: [number, number, number]
 }
 
-/** One of the user's setups in the open design, before a body is chosen, and the bodies it machines. */
+/** A body as a setup machines it: its token, and `component`, which every copy of it shares. */
+export interface SetupBody {
+  token: string
+  name: string
+  component: string
+  /** Its component's name, to tell apart two parts whose bodies share a name; absent where unread. */
+  componentName?: string | null
+}
+
+/**
+ * One of the user's setups in the open design (`document_setups`), listed by the part it machines:
+ * the bodies its model holds, as the design sees them; `part`, its one body (null where it holds
+ * none or several, which Toolpath never plans into: `reason` says so); its WCS Z on that part, as
+ * the first setup machining any copy of it holds it (`partDirection`); and why Toolpath can't plan
+ * into it (`reason`), or null.
+ */
 export interface DocumentSetup extends FusionSetup {
-  bodies: Array<{ token: string; name: string }>
+  bodies: Array<SetupBody>
+  part: SetupBody | null
+  partDirection: [number, number, number]
+  reason: string | null
 }
 
 /** What Settings reads of Fusion for a body before it is analyzed (`body_context`). */
@@ -147,6 +165,8 @@ export interface FusionContext {
   /** Its Fusion material's name. */
   material: string | null
   setups: FusionSetup[]
+  /** Every setup of the document, the other parts' too (`document_setups`). */
+  documentSetups: DocumentSetup[]
 }
 
 export interface LibraryEntry {

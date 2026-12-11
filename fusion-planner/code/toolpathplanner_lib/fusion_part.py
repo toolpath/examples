@@ -362,8 +362,11 @@ def load_cam(
     document = adsk.core.Application.get().activeDocument.name
     # Ids as strings: Fusion's are numbers, the palette keeps them as it was given them.
     left_out = {str(each) for each in left_out_setups or []}
+    from .fusion_context import one_model_body
+    # A setup holding a vise or another body beside the part is never gone into (`ONE_BODY`).
     kept = [
-        s for s in fusion.body_setups(body) if not fusion.is_made(s) and str(s.operationId) not in left_out
+        s for s in fusion.body_setups(body)
+        if not fusion.is_made(s) and str(s.operationId) not in left_out and one_model_body(s)
     ] if use_setups else []
     if not kept:
         summary = fusion.populate(

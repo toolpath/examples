@@ -1,7 +1,7 @@
 import { matchDirection, type PlanDirection } from '@toolpath/plan'
 import { MAX_CRIB_LIBRARIES } from '@toolpath/quoting/inputs'
 
-import type { DocumentSetup, FusionSetup, LibraryIndex } from '../backend/types'
+import type { FusionSetup, LibraryIndex } from '../backend/types'
 import type { PartInputsHeld } from '../quoting/plan/plan-draft'
 import {
   DEFAULT_MATERIAL,
@@ -120,56 +120,20 @@ export const tickedSetups = <T extends Pick<FusionSetup, 'id'>>(
 ): Array<T> => setups.filter((setup) => !leftOut.includes(setupKey(setup)))
 
 /**
- * The bodies every ticked setup machines, in the first one's order: the part body, where there is
- * one. A fixture or vise modelled in one setup but not another drops out; two bodies in every setup
- * are both offered.
- */
-export const partBodiesOf = (
-  setups: ReadonlyArray<DocumentSetup>,
-  leftOut: ReadonlyArray<string>,
-): Array<ChosenBody> => {
-  const ticked = tickedSetups(setups, leftOut)
-  const [first, ...rest] = ticked
-  if (!first) {
-    return []
-  }
-  return first.bodies.filter((body) =>
-    rest.every((setup) => setup.bodies.some((other) => other.token === body.token)),
-  )
-}
-
-/**
- * The part body going into the user's setups: the one the ticked setups machine, the one chosen
- * among several where it is one of them, else none.
- */
-export const partBodyFromSetups = (
-  choices: ReadonlyArray<ChosenBody>,
-  chosen: ChosenBody | null,
-): ChosenBody | null =>
-  choices.length === 1
-    ? choices[0]!
-    : (choices.find((body) => body.token === chosen?.token) ?? null)
-
-/**
- * Why Next can't analyze the part yet, or null. Going into the user's setups (`theirs`: how many are
- * ticked, and the bodies they all machine), the body is theirs.
+ * Why Next can't analyze the part yet, or null. Going into the user's setups (`theirs`: how many of
+ * the sent part's are ticked), the part body is the one they machine.
  */
 export const nextBlocked = (
   settings: PartSettings,
-  theirs: { ticked: number; bodies: number } | null = null,
+  theirs: { ticked: number } | null = null,
 ): string | null => {
-  if (theirs && theirs.ticked === 0) {
-    return 'Tick a setup first'
-  }
-  if (theirs && theirs.bodies === 0) {
-    return 'The ticked setups machine no body in common'
+  if (theirs) {
+    return theirs.ticked === 0 ? 'Tick a setup first' : null
   }
   if (!settings.body) {
-    return theirs ? 'Choose which body is the part' : 'Select the part body first'
+    return 'Select the part body first'
   }
-  return !theirs && settings.stock?.token === settings.body.token
-    ? 'The stock can’t be the part body'
-    : null
+  return settings.stock?.token === settings.body.token ? 'The stock can’t be the part body' : null
 }
 
 /** The part's inputs with Settings' material and crib, or null where they already say so. */

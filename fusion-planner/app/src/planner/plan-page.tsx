@@ -109,9 +109,18 @@ export interface PlanPageProps {
   onFiles: (files: PartFiles) => void
   /** Another part body picked in Settings (null: cleared): analyzed only on Next, back in Settings. */
   onOtherBody: (body: ChosenBody | null, toolCrib: Crib) => void
+  /** Another part's setups ticked in Settings: back to Settings before analysis, on that part. */
+  onOtherPart: (leftOut: Array<string>, toolCrib: Crib) => void
 }
 
-export const PlanPage = ({ files, report, start, onFiles, onOtherBody }: PlanPageProps) => {
+export const PlanPage = ({
+  files,
+  report,
+  start,
+  onFiles,
+  onOtherBody,
+  onOtherPart,
+}: PlanPageProps) => {
   // The last plan of the user's draft: Toolpath's own plans, for Auto plan, are kept apart.
   const latest = userPlans(files.plans).at(-1) ?? null
   const [enginePlan, setEnginePlan] = useState<EnginePlan | null>(null)
@@ -777,7 +786,12 @@ export const PlanPage = ({ files, report, start, onFiles, onOtherBody }: PlanPag
                   draft.setRuleSetId(ruleSetId)
                 },
               }}
-              setups={context ? context.setups : contextError ? [] : null}
+              // Every part's setups stay listed: ticking another part's opens that one instead.
+              setups={context ? context.documentSetups : contextError ? [] : null}
+              open={{
+                token: files.token,
+                onOtherPart: (leftOut) => onOtherPart(leftOut, draft.draft.inputs.toolCrib),
+              }}
               fusion={context}
               fusionError={
                 contextError ??

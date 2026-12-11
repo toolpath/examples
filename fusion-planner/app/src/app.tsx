@@ -174,15 +174,28 @@ const Pages = () => {
     [],
   )
 
-  /** Another body picked in the open part's Settings: back to Settings before analysis, on it. */
-  const otherBody = useCallback((body: ChosenBody | null, toolCrib: Crib) => {
+  /** The open part closed, back to Settings before analysis, starting from `settings`. */
+  const backToSettings = useCallback((settings: PartSettings) => {
     setPart(null)
     setJob(null)
-    setStartFrom((was) => ({
-      settings: settingsForBody(body, toolCrib, null, rememberedRuleSet()),
-      at: (was?.at ?? 0) + 1,
-    }))
+    setStartFrom((was) => ({ settings, at: (was?.at ?? 0) + 1 }))
   }, [])
+  /** Another body picked in the open part's Settings: back to Settings, on it. */
+  const otherBody = useCallback(
+    (body: ChosenBody | null, toolCrib: Crib) =>
+      backToSettings(settingsForBody(body, toolCrib, null, rememberedRuleSet())),
+    [backToSettings],
+  )
+  /** Another part's setups ticked in the open part's Settings: back to Settings, on that part. */
+  const otherPart = useCallback(
+    (leftOut: Array<string>, toolCrib: Crib) =>
+      backToSettings({
+        ...settingsForBody(null, toolCrib, null, rememberedRuleSet()),
+        setupMode: 'fusion',
+        leftOutSetups: leftOut,
+      }),
+    [backToSettings],
+  )
 
   if (error) return <p className="p-6 text-sm">{error}</p>
   if (!state || !startFrom)
@@ -209,6 +222,7 @@ const Pages = () => {
         start={part.start}
         onFiles={takeFiles}
         onOtherBody={otherBody}
+        onOtherPart={otherPart}
       />
     )
 
