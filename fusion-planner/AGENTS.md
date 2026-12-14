@@ -208,6 +208,6 @@ webhook URLs. A secret that reaches a chat or git history can't be taken back.
 - **What this is:** Toolpath's Plan Part and Review Plan (from quoting.toolpath.com) in a Fusion palette; plans go to the Toolpath Engine and the CAM comes back into the open document.
 - **Workspaces:** Manufacture (toolbar); palette reads the active design.
 - **Reads vs mutates:** reads bodies and tool libraries; mutates only on Load CAM (setups/tools/operations tagged `Toolpath/made`).
-- **Persistence:** API key + environment in `~/.toolpath/planner.json` (0600); per-body cache under Application Support; never the add-in folder.
+- **Persistence:** the API key + account from Sign in with Toolpath (`sign_in.py`, Portal OIDC public client, loopback redirect), per Engine URL, in `~/.toolpath/planner.json` (0600); the Engine itself (`api_url`, `oauth_client_id`) is in `config.json`; per-body cache under Application Support; never the add-in folder.
 - **Ported code:** plan logic and UI come from Toolpath's quoting app: the `@toolpath/*` npm packages, plus the modules under `app/src/quoting/`, copied from it. Keep those close to the original so later quoting changes can be copied in again; the add-in's own code is in `app/src/planner/`.
 - **Vendored:** `code/toolpathplanner_lib/{engine,tp_import}` (see VENDORED.md). Don't edit in place.

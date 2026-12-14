@@ -13,10 +13,10 @@ Toolpath packages published from [toolpath/ui-packages](https://github.com/toolp
 
 ## Prerequisites
 
-- **A Toolpath API key** for `typescript/`, `python/`, `multi-body/` and `fusion-planner/`. See the
+- **A Toolpath API key** for `typescript/`, `python/` and `multi-body/`. See the
   [authentication guide](https://developers.toolpath.com/authentication). Keep it in your
   environment (`TOOLPATH_API_KEY`); each example's `.env.example` lists the variables it reads.
-  The Fusion add-in asks for it in its palette instead.
+  The Fusion add-in gets its own instead, when you sign in with Toolpath in its palette.
   Never commit a key.
 - **Node.js and pnpm** for `typescript/`, `react-viewer/`, `multi-body/` and `fusion-planner/`, at
   the versions in `.tool-versions`.

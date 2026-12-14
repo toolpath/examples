@@ -1,4 +1,6 @@
 {
   "debug": false,
-  "enable_tests": false
+  "enable_tests": false,
+  "api_url": "https://api.toolpath.com",
+  "oauth_client_id": "tpc_48b485d3d27bb920"
 }

@@ -19,11 +19,12 @@ import threading
 import time
 import traceback
 import uuid
+import webbrowser
 from typing import Any, Callable
 
 from toolpathplanner_lib.fusion360utils import event_utils as futil
 from toolpathplanner_lib.fusion360utils import general_utils as gutil
-from toolpathplanner_lib import engine_jobs, part_cache, settings as settings_mod
+from toolpathplanner_lib import engine_jobs, part_cache, settings as settings_mod, sign_in
 from toolpathplanner_lib.engine import api as engine_api
 from toolpathplanner_lib.file_server import FileServer
 from toolpathplanner_lib.jobs import JobRunner, describe_error
@@ -53,6 +54,14 @@ _waiters = main_thread.Waiters()
 # Fusion's light or dark, as the palette was last told it; the watch that tells it again on a change.
 _last_dark: bool | None = None
 _theme_stop = threading.Event()
+# The sign-in waiting for the browser to come back, if one is: cancelled by the palette, a new
+# sign-in, or the add-in stopping.
+_sign_in_wait: sign_in.Loopback | None = None
+# Settings are read, changed and saved from worker threads too (a sign-in, a key the Engine refused).
+_settings_lock = threading.Lock()
+# Keys the Engine refused and the add-in forgot, this session: a job refused one after that still
+# says the sign-in ended. Held in memory only, never written.
+_forgotten_keys: set[str] = set()
 
 
 def _log(msg: str) -> None:
@@ -68,6 +77,11 @@ def _log(msg: str) -> None:
 
 def _post_from_any_thread(event: dict) -> None:
     adsk.core.Application.get().fireCustomEvent(PUSH_EVENT_ID, json.dumps(event))
+
+
+def _push_from_any_thread(action: str, data: dict) -> None:
+    """Send the palette `action` from a worker thread, through the main thread as a job's events go."""
+    _post_from_any_thread({'pushAction': action, 'data': data})
 
 
 # How long each stage takes, for finding what is slow: timings.log beside the part cache.
@@ -135,6 +149,8 @@ def stop() -> None:
             pass
     _custom_events.clear()
     _files.stop()
+    if _sign_in_wait is not None:
+        _sign_in_wait.cancel()
     # A worker waiting on the main thread would wait forever: the event that runs its task is gone.
     _waiters.release_all()
     _main_tasks.clear()
@@ -278,7 +294,12 @@ def _on_document_activated(args: adsk.core.DocumentEventArgs) -> None:
 
 def _on_push_event(args: adsk.core.CustomEventArgs) -> None:
     try:
-        _send('job', json.loads(args.additionalInfo))
+        event = json.loads(args.additionalInfo)
+        # A push other than a job's event (`_push_from_any_thread`).
+        if 'pushAction' in event:
+            _send(event['pushAction'], event['data'])
+        else:
+            _send('job', event)
     except:
         _log(f'push error:\n{traceback.format_exc()}')
 
@@ -348,11 +369,50 @@ def _settings() -> settings_mod.Settings:
     return settings_mod.load()
 
 
+def _engine() -> settings_mod.Engine:
+    """The Engine config.json names (read each time: a tester may point it elsewhere)."""
+    return settings_mod.engine()
+
+
+def _public_settings(s: settings_mod.Settings | None = None) -> dict:
+    return (s or _settings()).public_view(_engine())
+
+
 def _client() -> engine_api.Client:
-    s = _settings()
-    if not s.api_key:
-        raise ValueError(f'Add a Toolpath API key for {s.environment} in Settings first')
-    return engine_api.Client(s.api_key, s.engine_url)
+    engine = _engine()
+    signed = _settings().sign_in_for(engine)
+    if not signed:
+        raise ValueError('Sign in to Toolpath in Connection first')
+    return engine_api.Client(signed.api_key, engine.api_url)
+
+
+def _engine_job(client: engine_api.Client, job: Callable[[Any], Any]) -> Callable[[Any], Any]:
+    """`job`, which calls the Engine with `client`: where the Engine refuses its key (401: the
+    person signed in on another computer, left the team, or an admin revoked the app), the key is
+    forgotten, the palette told (`signed_out`, back to Connection) and the job fails saying so."""
+    def run(progress):
+        try:
+            return job(progress)
+        except Exception as e:
+            # A key a newer sign-in already replaced: that one is still good, the error stands.
+            if not sign_in.unauthorized(e) or not _signed_out(client.api_key):
+                raise
+            raise sign_in.SignedOut() from None
+    return run
+
+
+def _signed_out(api_key: str) -> bool:
+    """Forget `api_key`, which the Engine refused, and tell the palette; whether it was still kept.
+    Another job refused it first: it was forgotten, and its palette told, then."""
+    with _settings_lock:
+        s, kept = settings_mod.forget_key(_settings(), api_key)
+        if not kept:
+            return api_key in _forgotten_keys
+        settings_mod.save(s)
+        _forgotten_keys.add(api_key)
+    _log('Toolpath refused the API key: signed out')
+    _push_from_any_thread('signed_out', {'settings': _public_settings(s), 'message': sign_in.SIGNED_OUT})
+    return True
 
 
 def _cache(key: str) -> PartCache:
@@ -401,7 +461,7 @@ def _plans_of(cache: PartCache) -> list:
 def _handle_get_state(data: dict) -> dict:
     from toolpathplanner_lib import fusion_part
     return {
-        'settings': _settings().public_view(),
+        'settings': _public_settings(),
         # Only the body Settings starts on: listing every body was slow in large assemblies.
         'bodies': fusion_part.preselected_body(),
         'selectedBody': fusion_part.selected_body_token(),
@@ -410,10 +470,51 @@ def _handle_get_state(data: dict) -> dict:
     }
 
 
-def _handle_save_settings(data: dict) -> dict:
-    s = settings_mod.apply_update(_settings(), data)
-    settings_mod.save(s)
-    return {'settings': s.public_view()}
+def _handle_sign_out(data: dict) -> dict:
+    """Forget the Engine's key and who signed in."""
+    with _settings_lock:
+        s = settings_mod.signed_out(_settings(), _engine())
+        settings_mod.save(s)
+    return {'settings': _public_settings(s)}
+
+
+def _handle_sign_in(data: dict) -> dict:
+    """Sign in with Toolpath (sign_in.py) to the Engine config.json names: a `sign_in` job that
+    opens the browser at its Portal and waits for it on a worker thread. Its result is the
+    settings with the new key, or `{'cancelled': True}`."""
+    global _sign_in_wait
+    engine = _engine()
+    if _sign_in_wait is not None:
+        _sign_in_wait.cancel()
+    wait = _sign_in_wait = sign_in.Loopback()
+
+    def job(progress):
+        global _sign_in_wait
+        try:
+            progress('Waiting for Toolpath’s sign-in in your browser…', None)
+            api_key, account = sign_in.sign_in(engine.portal_url, engine.client_id, webbrowser.open, wait)
+        except sign_in.SignInError as e:
+            if e.cancelled:
+                return {'cancelled': True}
+            raise
+        finally:
+            if _sign_in_wait is wait:
+                _sign_in_wait = None
+        with _settings_lock:
+            s = settings_mod.signed_in(_settings(), engine, api_key, account)
+            settings_mod.save(s)
+        _log(f'signed in to Toolpath ({engine.api_url}) for organization {account.org_id}')
+        return {'settings': _public_settings(s)}
+
+    # Each sign-in its own job: one started while another waits replaces it.
+    return {'job': _runner.start('sign_in', uuid.uuid4().hex[:12], job)}
+
+
+def _handle_cancel_sign_in(data: dict) -> dict:
+    """Stop waiting for the browser: the sign-in's job ends `{'cancelled': True}`."""
+    if _sign_in_wait is not None:
+        _sign_in_wait.cancel()
+    return {'ok': True}
 
 
 # The width the palette had on Plan or Review, which it goes back to when it leaves Settings again.
@@ -484,7 +585,7 @@ def _handle_open_part(data: dict) -> dict:
     """Export the body (main thread), then upload + analyze it (worker) unless cached."""
     from toolpathplanner_lib import fusion_part
     token = data['token']
-    env = _settings().environment
+    env = _engine().name
     client = _client()  # refuse before exporting when there's no key
 
     def export() -> PartCache:
@@ -494,7 +595,7 @@ def _handle_open_part(data: dict) -> dict:
         def job(progress):
             engine_jobs.prepare_part(client, cache, engine_api.download, progress)
             return _part_files(cache)
-        _runner.start('prepare', cache.key, job)
+        _runner.start('prepare', cache.key, _engine_job(client, job))
 
     return {'job': _main_task('export', token, export, then)}
 
@@ -545,7 +646,7 @@ def _handle_plan(data: dict) -> dict:
     `plan`: one of each runs at a time, so it never stands in for the user's Confirm plan."""
     cache, client = _cache(data['key']), _client()
     kind = 'autoplan' if data.get('auto') else 'plan'
-    store = os.path.join(_libraries_folder(), f'{_settings().environment}.json')
+    store = os.path.join(_libraries_folder(), f'{_engine().name}.json')
 
     def then(files: dict) -> None:
         def job(progress):
@@ -556,7 +657,7 @@ def _handle_plan(data: dict) -> dict:
             out = engine_jobs.plan_with_libraries(
                 client, cache, data['request'], files, store, progress, data.get('meta'), download, on_plan)
             return {**out, 'files': _part_files(cache)}
-        _runner.start(kind, cache.key, job)
+        _runner.start(kind, cache.key, _engine_job(client, job))
 
     return {'job': _main_task(kind, cache.key, lambda: _write_libraries(data.get('libraries') or []), then)}
 
@@ -567,7 +668,7 @@ def _handle_add_directions(data: dict) -> dict:
     def job(progress):
         engine_jobs.add_directions(client, cache, data['directions'], engine_api.download, progress)
         return _part_files(cache)
-    return {'job': _runner.start('directions', cache.key, job)}
+    return {'job': _runner.start('directions', cache.key, _engine_job(client, job))}
 
 
 def _on_main_and_wait(fn: Callable[[], Any]) -> Any:
@@ -593,7 +694,7 @@ def _handle_body_context(data: dict) -> dict:
     return {
         **fusion_context.body_context(fusion_part.body_by_token(token)),
         # Opened before: the draft kept for it, so Settings starts from what it said.
-        'draft': fusion_part.kept_draft(token, _cache_root, _settings().environment),
+        'draft': fusion_part.kept_draft(token, _cache_root, _engine().name),
     }
 
 
@@ -672,7 +773,7 @@ def _handle_generate(data: dict) -> dict:
     crib's Fusion libraries out (main thread) and sending them."""
     from toolpathplanner_lib import fusion_part
     cache, client = _cache(data['key']), _client()
-    store = os.path.join(_libraries_folder(), f'{_settings().environment}.json')
+    store = os.path.join(_libraries_folder(), f'{_engine().name}.json')
     use_setups = bool(data.get('useSetups'))
     layout = data.get('layout')
     plan_id = data.get('planId')
@@ -694,7 +795,7 @@ def _handle_generate(data: dict) -> dict:
                 progress, data.get('meta'), plan_id,
             )
             return {**out, 'files': _part_files(cache)}
-        _runner.start('generate', cache.key, job)
+        _runner.start('generate', cache.key, _engine_job(client, job))
 
     return {'job': _main_task('generate', cache.key, write, then)}
 
@@ -760,7 +861,9 @@ _handlers: dict[str, Callable[[dict], Any]] = {
     'log': _handle_log,
     'snapshot_result': _handle_snapshot_result,
     'get_state': _handle_get_state,
-    'save_settings': _handle_save_settings,
+    'sign_out': _handle_sign_out,
+    'sign_in': _handle_sign_in,
+    'cancel_sign_in': _handle_cancel_sign_in,
     'list_bodies': _handle_list_bodies,
     'navigation': _handle_navigation,
     'palette_width': _handle_palette_width,

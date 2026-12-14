@@ -18,7 +18,12 @@ const fusion = vi.hoisted(() => ({
 
 const stateOf = (document: string): BackendState =>
   ({
-    settings: { environment: 'staging', hasKey: { staging: true, production: false } },
+    settings: {
+      engineUrl: 'https://api.toolpath.com',
+      hasKey: true,
+      account: null,
+      canSignIn: true,
+    },
     bodies: {
       document,
       bodies: [
@@ -147,5 +152,36 @@ describe('the palette following Fusion’s theme', () => {
     expect(document.documentElement).toHaveClass('dark')
     act(() => fusion.push.get('theme')?.({ dark: false }))
     expect(document.documentElement).not.toHaveClass('dark')
+  })
+})
+
+describe('a key the Engine refused', () => {
+  const signedOut = () =>
+    act(async () =>
+      fusion.push.get('signed_out')?.({
+        settings: {
+          engineUrl: 'https://api.toolpath.com',
+          hasKey: false,
+          account: null,
+          canSignIn: true,
+        },
+        message: 'Your Toolpath sign-in has ended. Sign in again.',
+      }),
+    )
+
+  beforeEach(() => {
+    fusion.document = 'Bladev4'
+  })
+
+  it('leaves Plan for Connection, saying why, to sign in again', async () => {
+    render(<App />)
+    await screen.findByText('Bladev4 body')
+    act(() => screen.getByRole('button', { name: 'Next: Plan' }).click())
+    await finishAnalysis('tok-Bladev4', 'Bladev4 body')
+    await screen.findByText('Plan of Bladev4 body')
+    await signedOut()
+    expect(screen.queryByText('Plan of Bladev4 body')).toBeNull()
+    expect(screen.getByText('Your Toolpath sign-in has ended. Sign in again.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sign in with Toolpath' })).toBeEnabled()
   })
 })

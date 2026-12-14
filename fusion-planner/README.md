@@ -12,8 +12,24 @@ It is a Python add-in with a React palette built on
 
 ## Run it
 
-You need Autodesk Fusion (Windows or macOS) and a Toolpath API key. See the
-[authentication guide](https://developers.toolpath.com/authentication).
+You need Autodesk Fusion (Windows or macOS) and a Toolpath account on a team whose admin has
+authorized Toolpath for Fusion. The add-in signs in with Toolpath (OpenID Connect, as a public
+client with PKCE) and gets an API key of your own from the sign-in: there is no key to paste.
+
+[`config.json`](config.json) names the Engine the add-in uses:
+
+| Key               | Default                    | What it is                                                                    |
+| ----------------- | -------------------------- | ----------------------------------------------------------------------------- |
+| `api_url`         | `https://api.toolpath.com` | The Toolpath Engine API.                                                      |
+| `oauth_client_id` | `tpc_48b485d3d27bb920`     | The add-in's client id in that Engine's Portal. Not a secret.                 |
+| `portal_url`      | from `api_url`             | Optional: Portal, where `api_url` isn't `https://api.…` (`portal.…` is used). |
+
+To test against staging, set `api_url` to `https://api.staging.toolpath.com` and
+`oauth_client_id` to the staging Portal's client id. Sign-ins are kept per Engine, so going back
+keeps the Production one. Toolpath staff register the app in each Portal as a **Desktop /
+mobile** (public) client with the loopback redirect URL `http://127.0.0.1/oauth/callback` (the
+add-in listens on a port the OS picks), as described in the services repository's
+`docs/oauth-apps.md`.
 
 ```bash
 pnpm install --frozen-lockfile
@@ -27,8 +43,10 @@ Fusion loads the built palette from `app/dist/`. Then, in Fusion:
 2. Select **ToolpathPlanner** and click **Run**.
 3. Open the **Manufacture** workspace: the Toolpath button is in **Milling → Setup**.
 
-The first time, the palette asks for your API key. It is saved in your home folder
-(`~/.toolpath/planner.json`, readable only by you), never in the add-in folder.
+The first time, the palette asks you to **Sign in with Toolpath**: your browser opens Toolpath's
+sign-in, where you choose your team, and comes back to the add-in. The API key it gives is saved
+in your home folder (`~/.toolpath/planner.json`, readable only by you), never in the add-in
+folder. Signing in on another computer replaces that key, and this one has to sign in again.
 
 After changing anything under `app/src/`, build again and reopen the palette. After changing the
 Python, stop and run the add-in again: Fusion keeps the old modules loaded.

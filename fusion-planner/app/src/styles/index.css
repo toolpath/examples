@@ -29,6 +29,16 @@ html.dark {
 }
 
 /*
+ * The whole palette a little less saturated: beside Fusion's muted interface, Toolpath's colours at
+ * full strength look too loud. The same 0.85 as the legacy Toolpath add-in (toolpath repo,
+ * apps/addin/src/styles/global.css). On `body`, not the app's root, so menus, dialogs and tooltips
+ * portalled outside the root are toned down with everything else.
+ */
+body {
+  filter: saturate(0.85);
+}
+
+/*
  * What in the plan's workflow wants a look: a Note's mark, the leave rule's outline. A mark only,
  * never text: amber dark enough for an icon on white, the theme's warning yellow on dark. Red stays
  * DFM's and Not machined's, on icons only. `text-attention` and `border-attention` follow the theme.
