@@ -17,6 +17,7 @@ import {
   ticksOnArrival,
   seededFolderIds,
   settingsForBody,
+  settingsForPickedBody,
   settingsWithKept,
   setupKey,
   setupModeOf,
@@ -193,6 +194,17 @@ describe('settingsForBody', () => {
 
   it('carries the rule set from the last part, as it carries the crib', () => {
     expect(settingsForBody(BLADE, [MILLS], null, 'shop').ruleSetId).toBe('shop')
+  })
+})
+
+describe('settingsForPickedBody', () => {
+  it('stays on setups of its own where the document has setups, keeping the body picked', () => {
+    const picked = settingsForPickedBody(BLADE, [MILLS], 'shop')
+    expect(setupModeOf(picked.setupMode, [setup('Op1', [0, 0, 1])])).toBe('create')
+    expect(picked).toEqual({
+      ...settingsForBody(BLADE, [MILLS], null, 'shop'),
+      setupMode: 'create',
+    })
   })
 })
 

@@ -79,6 +79,17 @@ export const settingsForBody = (
 })
 
 /**
+ * Settings for another body picked in an open part's Settings. Only setups of its own pick a body
+ * (going into the user's setups, their part is the body), so those it keeps: settings with none
+ * chosen would go into the user's setups where the document has any, and drop the body picked.
+ */
+export const settingsForPickedBody = (
+  body: ChosenBody | null,
+  toolCrib: Crib,
+  ruleSetId: string | null = null,
+): PartSettings => ({ ...settingsForBody(body, toolCrib, null, ruleSetId), setupMode: 'create' })
+
+/**
  * Settings for a body opened before, as its kept draft says (its edits where it has any): material,
  * crib, its stock body, workholding and rule set (None included), so Next doesn't plan it on other
  * settings than it had. Where CAM goes, and which of the user's setups, stay as chosen: they are

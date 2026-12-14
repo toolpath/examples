@@ -5,7 +5,13 @@ import { setDark } from './backend/fusion-theme'
 import type { BackendState, JobEvent, PartFiles } from './backend/types'
 
 import { PlanPage } from './planner/plan-page'
-import { type ChosenBody, type Crib, type PartSettings, settingsForBody } from './planner/settings'
+import {
+  type ChosenBody,
+  type Crib,
+  type PartSettings,
+  settingsForBody,
+  settingsForPickedBody,
+} from './planner/settings'
 import { rememberedCrib, rememberedRuleSet } from './planner/settings-page'
 import { ClosePaletteButton } from './shell/close-palette-button'
 import { SettingsPanel } from './shell/settings-panel'
@@ -180,10 +186,10 @@ const Pages = () => {
     setJob(null)
     setStartFrom((was) => ({ settings, at: (was?.at ?? 0) + 1 }))
   }, [])
-  /** Another body picked in the open part's Settings: back to Settings, on it. */
+  /** Another body picked in the open part's Settings: back to Settings, on it, with setups of its own. */
   const otherBody = useCallback(
     (body: ChosenBody | null, toolCrib: Crib) =>
-      backToSettings(settingsForBody(body, toolCrib, null, rememberedRuleSet())),
+      backToSettings(settingsForPickedBody(body, toolCrib, rememberedRuleSet())),
     [backToSettings],
   )
   /** Another part's setups ticked in the open part's Settings: back to Settings, on that part. */
