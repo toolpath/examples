@@ -184,6 +184,12 @@ def _on_command_created(args: adsk.core.CommandCreatedEventArgs) -> None:
             gutil.log(f'palette sizing: {e}')
         _restore_if_squashed(palette)
     else:
+        # Built since it was opened on the page saying how: the app now, without restarting.
+        from toolpathplanner_lib import palette_page
+        if palette_page.showing_not_built(palette.htmlFileURL):
+            url = _get_palette_url()
+            if not palette_page.showing_not_built(url):
+                palette.htmlFileURL = url
         palette.isVisible = True
         _restore_if_squashed(palette)
     args.command.isAutoExecute = True
@@ -203,11 +209,11 @@ def _restore_if_squashed(palette: adsk.core.Palette) -> None:
 
 
 def _get_palette_url() -> str:
-    dist_path = os.path.abspath(os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'app', 'dist', 'index.html'))
-    # Fusion's theme from the first paint (`index.html` reads it): no light page turning dark.
-    theme = 'dark' if _fusion_dark() else 'light'
-    return 'file:///' + dist_path.replace('\\', '/').lstrip('/') + f'?theme={theme}'
+    """The built palette, or until it is built (a fresh clone), the page saying how
+    (`palette_page`). Fusion's theme from the first paint: no light page turning dark."""
+    from toolpathplanner_lib import palette_page
+    addin_root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'))
+    return palette_page.palette_url(addin_root, 'dark' if _fusion_dark() else 'light')
 
 
 # --- Fusion's theme -----------------------------------------------------------
