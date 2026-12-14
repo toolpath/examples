@@ -63,7 +63,8 @@ class FakeClient:
         return {'jobId': 'job-t', 'planId': plan_id}
 
     def toolpaths(self, plan_id):
-        return {'planId': plan_id, 'camExportUrl': 'https://x/cam.zip', 'initialStockUrl': 'https://x/stock',
+        return {'planId': plan_id, 'camExports': [{'url': 'https://x/cam.zip', 'setups': [0]}],
+                'initialStockUrl': 'https://x/stock',
                 'setups': [{'idx': 0, 'actions': [
                     {'idx': 0, 'machiningTime': 12.5, 'toolpathUrl': 'https://x/tp-0-0', 'stockAfterUrl': 'https://x/s'},
                     {'idx': 1, 'machiningTime': 0, 'empty': True, 'toolpathUrl': None},
@@ -204,6 +205,26 @@ class TestPlanAndToolpaths:
         engine_jobs.prepare_part(FakeClient(), cache, fake_download)
         engine_jobs.make_toolpaths(FakeClient(), cache, 'plan-1', fake_download)
         assert open(cache.path('plans', 'plan-1', 'cam-export.zip')).read() == 'https://x/cam.zip'
+
+
+class TestCamExportUrl:
+    # Engine API 1.53 replaced `camExportUrl` with `camExports`, one per planning job.
+    def test_reads_the_one_export_of_a_plan_of_one_planning_job(self):
+        url = engine_jobs.cam_export_url({'camExports': [{'url': 'https://x/a.zip', 'setups': [0, 1]}]})
+        assert url == 'https://x/a.zip'
+
+    def test_reads_camExportUrl_from_an_api_before_1_53(self):
+        assert engine_jobs.cam_export_url({'camExportUrl': 'https://x/old.zip'}) == 'https://x/old.zip'
+
+    @pytest.mark.parametrize('toolpaths', [{'camExports': []}, {}, {'camExportUrl': None}])
+    def test_refuses_a_plan_with_no_export(self, toolpaths):
+        with pytest.raises(RuntimeError, match='no CAM export'):
+            engine_jobs.cam_export_url(toolpaths)
+
+    def test_refuses_a_plan_of_several_planning_jobs_it_cant_load_as_one(self):
+        exports = [{'url': 'https://x/a.zip', 'setups': [0]}, {'url': 'https://x/b.zip', 'setups': [1]}]
+        with pytest.raises(RuntimeError, match='made in 2 planning jobs'):
+            engine_jobs.cam_export_url({'camExports': exports})
 
 
 class TestJobRunner:

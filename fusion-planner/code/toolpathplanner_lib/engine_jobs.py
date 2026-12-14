@@ -285,6 +285,26 @@ def make_toolpaths(
     return fetch_toolpaths(client, cache, plan_id, download, progress)
 
 
+def cam_export_url(toolpaths: Json) -> str:
+    """The link to a plan's CAM export. Engine API 1.53 serves `camExports`, one per planning job;
+    the add-in states no per-setup settings, so its plans are one job with one export. Before 1.53,
+    `camExportUrl`."""
+    exports = toolpaths.get('camExports')
+    if exports is None:
+        url = toolpaths.get('camExportUrl')
+        if not url:
+            raise RuntimeError('Toolpath gave no CAM export for this plan')
+        return url
+    if not exports:
+        raise RuntimeError('Toolpath gave no CAM export for this plan')
+    if len(exports) > 1:
+        raise RuntimeError(
+            f'This plan was made in {len(exports)} planning jobs, each with its own CAM export: '
+            'the add-in loads plans made in one'
+        )
+    return exports[0]['url']
+
+
 def fetch_toolpaths(
     client: Any, cache: PartCache, plan_id: str, download: Download, progress: Progress = _no_progress,
     plan_kept: bool = False,
@@ -297,9 +317,7 @@ def fetch_toolpaths(
     if not plan_kept:
         cache.write_json(client.plan(plan_id), 'plans', plan_id, 'plan.json')
     toolpaths = client.toolpaths(plan_id)
-    url = toolpaths.get('camExportUrl')
-    if not url:
-        raise RuntimeError('Toolpath gave no CAM export for this plan')
+    url = cam_export_url(toolpaths)
     # The CAM export comes down beside the toolpaths, not after them.
     export = None if calculated else (lambda: download(url, cache.path('plans', plan_id, 'cam-export.zip')))
     keep_toolpaths(cache, plan_id, toolpaths, download, progress, also=export)
@@ -335,7 +353,8 @@ def keep_toolpaths(cache: PartCache, plan_id: str, toolpaths: Json, download: Do
         kept.append({'idx': setup['idx'], 'actions': rows})
     progress('Downloading toolpaths', 0)
     _all_at_once(work, lambda n: progress('Downloading toolpaths', n / max(1, len(work))))
-    summary = {k: v for k, v in toolpaths.items() if not k.endswith('Url') and k != 'setups'}
+    # No links: they expire. `camExports` holds the CAM export's (Engine API 1.53).
+    summary = {k: v for k, v in toolpaths.items() if not k.endswith('Url') and k not in ('setups', 'camExports')}
     cache.write_json({**summary, 'setups': kept}, 'plans', plan_id, 'toolpaths.json')
 
 
