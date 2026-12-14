@@ -1,0 +1,13 @@
+{
+    "autodeskProduct": "Fusion360",
+    "type": "addin",
+    "id": "dc6df0ce-423c-46c0-8585-8073702aa152",
+    "author": "Toolpath",
+    "description": {
+        "": "Plan parts with Toolpath in Fusion: folders, features and regions, then load the CAM."
+    },
+    "version": "0.4.3",
+    "runOnStartup": true,
+    "supportedOS": "windows|mac",
+    "editEnabled": true
+}
