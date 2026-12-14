@@ -9,7 +9,7 @@ from typing import Optional
 import pytest
 
 from toolpathplanner_lib import engine_jobs, jobs
-from toolpathplanner_lib.engine.api import ApiError
+from toolpathplanner_lib.engine.api import ApiError, JobFailed
 from toolpathplanner_lib.part_cache import PartCache
 
 
@@ -225,6 +225,56 @@ class TestCamExportUrl:
         exports = [{'url': 'https://x/a.zip', 'setups': [0]}, {'url': 'https://x/b.zip', 'setups': [1]}]
         with pytest.raises(RuntimeError, match='made in 2 planning jobs'):
             engine_jobs.cam_export_url({'camExports': exports})
+
+
+class StaleClient(FakeClient):
+    """An Engine whose kernel release is later than the one the part was analyzed by."""
+
+    error = 'stale_regions: the plan spec\'s regions are those of preparation a'
+
+    def wait_for_job(self, job_id, on_update=lambda j: None):
+        if job_id in ('job-p', 'job-t'):
+            raise JobFailed({'jobUuid': job_id, 'status': 'failed', 'error': self.error})
+        return super().wait_for_job(job_id, on_update)
+
+
+class TestStaleAnalysis:
+    @pytest.mark.parametrize('download', [None, fake_download])
+    def test_a_stale_plan_says_what_to_do_and_the_next_open_analyzes_again(self, cache, download):
+        engine_jobs.prepare_part(FakeClient(), cache, fake_download)
+        with pytest.raises(RuntimeError, match='press Next'):
+            engine_jobs.make_plan(StaleClient(), cache, {}, download=download)
+        client = FakeClient()
+        out = engine_jobs.prepare_part(client, cache, fake_download)
+        assert out['cached'] is False
+        assert [c[0] for c in client.calls] == ['analyze', 'wait', 'part']  # the part sent already
+        # Once: the new analysis is kept.
+        assert engine_jobs.prepare_part(FakeClient(), cache, fake_download)['cached'] is True
+
+    def test_toolpaths_of_a_stale_plan_too(self, cache):
+        engine_jobs.prepare_part(FakeClient(), cache, fake_download)
+        with pytest.raises(RuntimeError, match='press Next'):
+            engine_jobs.make_toolpaths(StaleClient(), cache, 'plan-1', fake_download)
+        assert not engine_jobs.report_ready(cache)
+
+    def test_its_plans_are_set_aside_not_deleted(self, cache):
+        engine_jobs.prepare_part(FakeClient(), cache, fake_download)
+        engine_jobs.make_plan(FakeClient(), cache, {'material': 'Aluminum'})
+        with pytest.raises(RuntimeError):
+            engine_jobs.make_plan(StaleClient(), cache, {})
+        assert cache.plan_ids() == ['plan-1']  # still there for the palette that is open
+        engine_jobs.prepare_part(FakeClient(), cache, fake_download)
+        assert cache.plan_ids() == []
+        aside = [n for n in os.listdir(cache.dir) if n.startswith('plans-stale-')]
+        assert len(aside) == 1 and os.path.exists(os.path.join(cache.dir, aside[0], 'plan-1', 'plan.json'))
+
+    def test_another_failure_keeps_the_analysis_and_the_engines_words(self, cache):
+        engine_jobs.prepare_part(FakeClient(), cache, fake_download)
+        client = StaleClient()
+        client.error = 'refused_plan_spec: setup 0'
+        with pytest.raises(JobFailed, match='refused_plan_spec'):
+            engine_jobs.make_plan(client, cache, {})
+        assert engine_jobs.report_ready(cache)
 
 
 class TestJobRunner:
