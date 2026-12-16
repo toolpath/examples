@@ -4,11 +4,6 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-overrides:
-  '@toolpath/ui@2>@toolpath/dfm': file:fusion-planner/app/vendor/toolpath-dfm-2.0.0.tgz
-  '@toolpath/ui@2>@toolpath/rules': file:fusion-planner/app/vendor/toolpath-rules-0.1.0.tgz
-  '@toolpath/dfm@2>@toolpath/rules': file:fusion-planner/app/vendor/toolpath-rules-0.1.0.tgz
-
 importers:
 
   .:
@@ -56,11 +51,11 @@ importers:
         specifier: ^9.7.0
         version: 9.7.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1)
       '@toolpath/dfm':
-        specifier: file:vendor/toolpath-dfm-2.0.0.tgz
-        version: file:fusion-planner/app/vendor/toolpath-dfm-2.0.0.tgz
+        specifier: 2.0.0
+        version: 2.0.0
       '@toolpath/icons':
-        specifier: file:vendor/toolpath-icons-0.1.0.tgz
-        version: file:fusion-planner/app/vendor/toolpath-icons-0.1.0.tgz(react@19.2.8)
+        specifier: 0.1.0
+        version: 0.1.0(react@19.2.8)
       '@toolpath/plan':
         specifier: 1.8.0
         version: 1.8.0
@@ -68,8 +63,8 @@ importers:
         specifier: ^2.4.0
         version: 2.4.0
       '@toolpath/rules':
-        specifier: file:vendor/toolpath-rules-0.1.0.tgz
-        version: file:fusion-planner/app/vendor/toolpath-rules-0.1.0.tgz
+        specifier: 0.1.0
+        version: 0.1.0
       '@toolpath/tool-drawing':
         specifier: 2.0.0
         version: 2.0.0(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
@@ -77,11 +72,11 @@ importers:
         specifier: 1.1.0
         version: 1.1.0
       '@toolpath/ui':
-        specifier: file:vendor/toolpath-ui-2.0.0.tgz
-        version: file:fusion-planner/app/vendor/toolpath-ui-2.0.0.tgz(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.8))(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(tailwindcss@4.3.3)
+        specifier: 2.0.0
+        version: 2.0.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.8))(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(tailwindcss@4.3.3)
       '@toolpath/viewer':
-        specifier: 3.14.1
-        version: 3.14.1(@react-three/drei@10.7.8(@react-three/fiber@9.7.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(@types/react@19.3.0)(@types/three@0.185.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(@react-three/fiber@9.7.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1)
+        specifier: 3.16.0
+        version: 3.16.0(@react-three/drei@10.7.8(@react-three/fiber@9.7.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(@types/react@19.3.0)(@types/three@0.185.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(@react-three/fiber@9.7.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1)
       react:
         specifier: 19.2.8
         version: 19.2.8
@@ -994,14 +989,12 @@ packages:
     resolution: {integrity: sha512-2W62uTpRjGY8NOsFLB4dNz7BjdltDjnHv24cwoisDraf12UEGJovKZU0CzVdmourNcPJn82VxMKfSF/a4G1j3w==}
     engines: {node: '>=20'}
 
-  '@toolpath/dfm@file:fusion-planner/app/vendor/toolpath-dfm-2.0.0.tgz':
-    resolution: {integrity: sha512-DHLBka4640xwdZ2Wv0UY3meh5ek7qxDdW32SgQJwmZHMPv8qS3GfIKgMGyLZS0cbWutCd1X0OkOFHnqm81kC1Q==, tarball: file:fusion-planner/app/vendor/toolpath-dfm-2.0.0.tgz}
-    version: 2.0.0
+  '@toolpath/dfm@2.0.0':
+    resolution: {integrity: sha512-GljEiiHN+lZ1Boz6rXYt79X44CZrPmW1kXFSxsJV52popuXzimyvtI/XqbFPxMJmlTdAxJbIExEj3gybYmIQGg==}
     engines: {node: '>=20'}
 
-  '@toolpath/icons@file:fusion-planner/app/vendor/toolpath-icons-0.1.0.tgz':
-    resolution: {integrity: sha512-uiEvVxSHeQ/+HC+duV5wZ+KcjLqiH8srxD0/KdofCDhj6C1wjkhtLojTd/utKP8g/KlWoYH118QY+r3O0tVo3A==, tarball: file:fusion-planner/app/vendor/toolpath-icons-0.1.0.tgz}
-    version: 0.1.0
+  '@toolpath/icons@0.1.0':
+    resolution: {integrity: sha512-PNji+npxJlMMGcKqiQYzPKKNnMTgy9FT6zW4rexHF/T6Aa16mFXwavwgDedbF2t2TxJ7K+IV7ypThU/JJKuU/w==}
     engines: {node: '>=20'}
     peerDependencies:
       react: ^19.0.0
@@ -1014,9 +1007,8 @@ packages:
     resolution: {integrity: sha512-+W8fKjAPxxH6mThMGtGXn7qT9sgp9nRR1eDyzYGo8tloMRgr1l/ViG5ujtWrWyVBXBbT7/Ib+V11d1ek5XrBSA==}
     engines: {node: '>=20'}
 
-  '@toolpath/rules@file:fusion-planner/app/vendor/toolpath-rules-0.1.0.tgz':
-    resolution: {integrity: sha512-PO7kfUo7qH2+Xd63HxBUOrsKDS1KfSMBrAfq56kqMEQMsvHrX1ZpsG94/Q0z/0MsGaBo4lINiGk32xUh9IUGiw==, tarball: file:fusion-planner/app/vendor/toolpath-rules-0.1.0.tgz}
-    version: 0.1.0
+  '@toolpath/rules@0.1.0':
+    resolution: {integrity: sha512-mnnuqmKxR6DuBMnRDcCe+qFBsafVCOX6SxurCu0DUoSiLh3FRlSr4XGotbhryh/lAflqhKigmA90qQjjohfhAA==}
     engines: {node: '>=20'}
 
   '@toolpath/tool-drawing@2.0.0':
@@ -1042,17 +1034,16 @@ packages:
       react-dom: ^19.2.0
       tailwindcss: ^4.0.0
 
-  '@toolpath/ui@file:fusion-planner/app/vendor/toolpath-ui-2.0.0.tgz':
-    resolution: {integrity: sha512-tYsrd7G/IWrXEKx4d3yiLgwOw+Sg3RraUGWWR0+qqekgDpoD1onhJpNKLBPwNzM4o1EYk9jcWHuzQmVDQ93GvQ==, tarball: file:fusion-planner/app/vendor/toolpath-ui-2.0.0.tgz}
-    version: 2.0.0
+  '@toolpath/ui@2.0.0':
+    resolution: {integrity: sha512-AsKhpakITMUH94BT5vhtIdu8QHB7+rQwypfg0BdZCig99n0dEma+GRfiBD/Oo6H2M6G+97MXCiPYxeAmCacsFw==}
     engines: {node: '>=20'}
     peerDependencies:
       react: ^19.2.0
       react-dom: ^19.2.0
       tailwindcss: ^4.0.0
 
-  '@toolpath/viewer@3.14.1':
-    resolution: {integrity: sha512-u1B2yxCw70Y7oFFPgx0RqcPxJC88KTMeDy2MgAe+kRROLTvqJT2Ee5Ejp8hXJACWskz3+PdD3M4ASNLdAown7g==}
+  '@toolpath/viewer@3.16.0':
+    resolution: {integrity: sha512-0mFofL6kKJUlT5Ms3rz74bwMTfdX1PGAGbLqWVC2bkvRolVeZj99bAeu6Ec1Hwu5RXIcqtL+UNg6ywJOvQUWXw==}
     engines: {node: '>=20'}
     peerDependencies:
       '@react-three/drei': ^10.7.8
@@ -3826,12 +3817,12 @@ snapshots:
     dependencies:
       '@toolpath/tool-support': 0.6.0
 
-  '@toolpath/dfm@file:fusion-planner/app/vendor/toolpath-dfm-2.0.0.tgz':
+  '@toolpath/dfm@2.0.0':
     dependencies:
-      '@toolpath/rules': file:fusion-planner/app/vendor/toolpath-rules-0.1.0.tgz
+      '@toolpath/rules': 0.1.0
       '@toolpath/tool-support': 1.1.0
 
-  '@toolpath/icons@file:fusion-planner/app/vendor/toolpath-icons-0.1.0.tgz(react@19.2.8)':
+  '@toolpath/icons@0.1.0(react@19.2.8)':
     dependencies:
       react: 19.2.8
 
@@ -3844,7 +3835,7 @@ snapshots:
       '@toolpath/plan': 1.8.0
       '@toolpath/tool-support': 1.1.0
 
-  '@toolpath/rules@file:fusion-planner/app/vendor/toolpath-rules-0.1.0.tgz':
+  '@toolpath/rules@0.1.0':
     dependencies:
       '@toolpath/tool-support': 1.1.0
 
@@ -3878,13 +3869,13 @@ snapshots:
       - '@emotion/react'
       - '@types/react'
 
-  '@toolpath/ui@file:fusion-planner/app/vendor/toolpath-ui-2.0.0.tgz(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.8))(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(tailwindcss@4.3.3)':
+  '@toolpath/ui@2.0.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.8))(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(tailwindcss@4.3.3)':
     dependencies:
       '@base-ui/react': 1.2.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       '@phosphor-icons/react': 2.1.10(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       '@table-library/react-table-library': 4.1.15(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.8))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
-      '@toolpath/dfm': file:fusion-planner/app/vendor/toolpath-dfm-2.0.0.tgz
-      '@toolpath/rules': file:fusion-planner/app/vendor/toolpath-rules-0.1.0.tgz
+      '@toolpath/dfm': 2.0.0
+      '@toolpath/rules': 0.1.0
       clsx: 2.1.1
       lodash-es: 4.18.1
       react: 19.2.8
@@ -3896,7 +3887,7 @@ snapshots:
       - '@emotion/react'
       - '@types/react'
 
-  '@toolpath/viewer@3.14.1(@react-three/drei@10.7.8(@react-three/fiber@9.7.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(@types/react@19.3.0)(@types/three@0.185.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(@react-three/fiber@9.7.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1)':
+  '@toolpath/viewer@3.16.0(@react-three/drei@10.7.8(@react-three/fiber@9.7.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(@types/react@19.3.0)(@types/three@0.185.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(@react-three/fiber@9.7.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1)':
     dependencies:
       '@react-three/drei': 10.7.8(@react-three/fiber@9.7.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(@types/react@19.3.0)(@types/three@0.185.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1)
       '@react-three/fiber': 9.7.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1)
