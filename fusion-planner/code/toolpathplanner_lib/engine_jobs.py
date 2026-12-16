@@ -18,7 +18,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Optional
 
-from .engine.api import ApiError
+from .engine.api import ApiError, JobFailed
 from .part_cache import PartCache
 
 Json = Any
@@ -61,8 +61,48 @@ def _waiter(progress: Progress, label: str) -> Callable[[Json], None]:
     return on_update
 
 
+# In `engine.json`: the Engine refused a plan of this analysis as an older kernel release's.
+STALE = 'stale'
+STALE_WORDS = ('Toolpath was updated since this part was analyzed. '
+               'Go back to Settings and press Next to analyze it again.')
+
+
 def report_ready(cache: PartCache) -> bool:
-    return cache.has(PartCache.REPORT) and cache.has(PartCache.MESH) and cache.has(PartCache.ENGINE)
+    if not (cache.has(PartCache.REPORT) and cache.has(PartCache.MESH) and cache.has(PartCache.ENGINE)):
+        return False
+    return not (cache.read_json(PartCache.ENGINE) or {}).get(STALE)
+
+
+def reached(cache: Optional[PartCache]) -> Json:
+    """How far the part got before, for Settings' Plan and Review tabs: `{analyzed, planVersion}`,
+    whether its analysis is kept and current, and the draft version the latest plan of the user's is
+    of (None for none). Toolpath's own plans, for Auto plan (`meta.auto`), aren't the user's."""
+    if cache is None:
+        return {'analyzed': False, 'planVersion': None}
+    metas = [cache.read_json('plans', plan_id, 'meta.json') or {} for plan_id in cache.plan_ids()]
+    theirs = [meta for meta in metas if meta.get('auto') is not True]
+    return {'analyzed': report_ready(cache), 'planVersion': theirs[-1].get('draftVersion') if theirs else None}
+
+
+def _wait(client: Any, cache: PartCache, job_id: str, on_update: Callable[[Json], None]) -> Json:
+    """Wait for a planning job. Each kernel release numbers a part's regions its own way, and the
+    Engine refuses a plan of another's (`stale_regions:`): the kept analysis is then marked, for the
+    next `prepare_part` to make again. Not here: the palette's draft names the old regions."""
+    try:
+        return client.wait_for_job(job_id, on_update)
+    except JobFailed as e:
+        if not str(e.job.get('error') or '').startswith('stale_regions:'):
+            raise
+        cache.write_json({**(cache.read_json(PartCache.ENGINE) or {}), STALE: True}, PartCache.ENGINE)
+        raise RuntimeError(STALE_WORDS) from e
+
+
+def _set_plans_aside(cache: PartCache) -> None:
+    """Move the part's plans out of `plans`, to a folder beside it: they name regions an older
+    analysis numbered, and Toolpath's own plan is found again by its settings alone."""
+    plans = cache.path('plans')
+    if os.path.isdir(plans):
+        os.rename(plans, cache.path(f'plans-stale-{uuid.uuid4().hex[:8]}'))
 
 
 def _read_analysis(client: Any, cache: PartCache, part_id: str, job_id: Optional[str], download: Download) -> Json:
@@ -83,6 +123,7 @@ def _read_analysis(client: Any, cache: PartCache, part_id: str, job_id: Optional
         os.remove(cache.path(PartCache.SHEETS))
     engine = cache.read_json(PartCache.ENGINE) or {}
     engine.update({'partId': part_id, 'jobId': job_id, 'preparationId': report.get('preparationId')})
+    engine.pop(STALE, None)
     cache.write_json(engine, PartCache.ENGINE)
     return report
 
@@ -136,6 +177,8 @@ def prepare_part(client: Any, cache: PartCache, download: Download, progress: Pr
         with_sheets(client, cache, progress)
         return {'partId': engine['partId'], 'preparationId': engine.get('preparationId'), 'cached': True}
     engine = cache.read_json(PartCache.ENGINE) or {}
+    if engine.get(STALE):
+        _set_plans_aside(cache)
     part_id = engine.get('partId')
     if not part_id:
         progress('Uploading', None)
@@ -242,7 +285,7 @@ def make_plan(
             _waiter(progress, stage)(job)
 
     if not download:
-        client.wait_for_job(queued['jobId'], on_update)
+        _wait(client, cache, queued['jobId'], on_update)
         cache.write_json(client.plan(plan_id), 'plans', plan_id, 'plan.json')
         return {'planId': plan_id}
 
@@ -262,7 +305,7 @@ def make_plan(
                               name='tss-plan-made', daemon=True)
     asking.start()
     try:
-        client.wait_for_job(queued['jobId'], on_update)
+        _wait(client, cache, queued['jobId'], on_update)
     finally:
         stop.set()
         asking.join()
@@ -281,7 +324,7 @@ def make_toolpaths(
         # are read again, not paid for again.
         progress(CALCULATING, None)
         queued = client.calculate_plan_toolpaths(plan_id, idempotency_key=str(uuid.uuid4()))
-        client.wait_for_job(queued['jobId'], _waiter(progress, CALCULATING))
+        _wait(client, cache, queued['jobId'], _waiter(progress, CALCULATING))
     return fetch_toolpaths(client, cache, plan_id, download, progress)
 
 

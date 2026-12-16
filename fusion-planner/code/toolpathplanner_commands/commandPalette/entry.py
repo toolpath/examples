@@ -192,6 +192,12 @@ def _on_command_created(args: adsk.core.CommandCreatedEventArgs) -> None:
                 palette.htmlFileURL = url
         palette.isVisible = True
         _restore_if_squashed(palette)
+        # The button pressed again: setups and bodies may have changed in Fusion meanwhile, saved or
+        # not. The page reads them again (`useFusionAgain`).
+        try:
+            _send('shown', {})
+        except Exception:  # noqa: BLE001 — showing the palette must never fail over it
+            _log(f'shown push error:\n{traceback.format_exc()}')
     args.command.isAutoExecute = True
 
 
@@ -687,20 +693,26 @@ def _on_main_and_wait(fn: Callable[[], Any]) -> Any:
 
 
 def _handle_fusion_context(data: dict) -> dict:
-    """What Settings shows but the tool libraries: the body's material and setups, the machines."""
-    from toolpathplanner_lib import fusion_context
-    return fusion_context.part_context(_cache(data['key']))
+    """What Settings shows but the tool libraries: the body's material and setups, the machines,
+    and every setup in the document, the other parts' too, which stay listed once a part is open."""
+    from toolpathplanner_lib import fusion_context, fusion_part
+    return {
+        **fusion_context.part_context(_cache(data['key'])),
+        'documentSetups': fusion_context.document_setups(fusion_part._design()),
+    }
 
 
 def _handle_body_context(data: dict) -> dict:
     """A body chosen in Settings, before it is analyzed: its Fusion material, the setups holding it,
     and the draft kept for it where it was opened before."""
     from toolpathplanner_lib import fusion_context, fusion_part
-    token = data['token']
+    body = fusion_part.body_by_token(data['token'])
+    cache = fusion_part.kept_cache(body, _cache_root, _engine().name)
     return {
-        **fusion_context.body_context(fusion_part.body_by_token(token)),
+        **fusion_context.body_context(body),
         # Opened before: the draft kept for it, so Settings starts from what it said.
-        'draft': fusion_part.kept_draft(token, _cache_root, _engine().name),
+        'draft': cache.read_json(PartCache.DRAFT) if cache else None,
+        'reached': engine_jobs.reached(cache),
     }
 
 

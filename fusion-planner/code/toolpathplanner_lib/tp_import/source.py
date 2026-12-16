@@ -82,9 +82,12 @@ def body_of(entities):
 
 
 def describe(body):
-    """The source a calculation of `body` records: its document and the body as the root
-    assembly sees it."""
-    doc = body.parentComponent.parentDesign.parentDocument
+    """The source a calculation of `body`, a body in the open document, records: that document
+    and the body as the root assembly sees it. Not the body's component's document: a component
+    inserted from another document (an xref) answers that one, where `find` never looks."""
+    from adsk.core import Application
+
+    doc = Application.get().activeDocument
     return {
         # Every tab of a document, at whatever version, shares its creation id; the fingerprint
         # tells whether the body in one of them is still the one calculated.

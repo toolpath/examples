@@ -5,7 +5,13 @@ import { setDark } from './backend/fusion-theme'
 import type { BackendState, JobEvent, PartFiles, SignedOutPush } from './backend/types'
 
 import { PlanPage } from './planner/plan-page'
-import { type ChosenBody, type Crib, type PartSettings, settingsForBody } from './planner/settings'
+import {
+  type ChosenBody,
+  type Crib,
+  type PartSettings,
+  settingsForBody,
+  settingsForPickedBody,
+} from './planner/settings'
 import { rememberedCrib, rememberedRuleSet } from './planner/settings-page'
 import { ClosePaletteButton } from './shell/close-palette-button'
 import { SettingsPanel } from './shell/settings-panel'
@@ -186,15 +192,28 @@ const Pages = () => {
     [],
   )
 
-  /** Another body picked in the open part's Settings: back to Settings before analysis, on it. */
-  const otherBody = useCallback((body: ChosenBody | null, toolCrib: Crib) => {
+  /** The open part closed, back to Settings before analysis, starting from `settings`. */
+  const backToSettings = useCallback((settings: PartSettings) => {
     setPart(null)
     setJob(null)
-    setStartFrom((was) => ({
-      settings: settingsForBody(body, toolCrib, null, rememberedRuleSet()),
-      at: (was?.at ?? 0) + 1,
-    }))
+    setStartFrom((was) => ({ settings, at: (was?.at ?? 0) + 1 }))
   }, [])
+  /** Another body picked in the open part's Settings: back to Settings, on it, with setups of its own. */
+  const otherBody = useCallback(
+    (body: ChosenBody | null, toolCrib: Crib) =>
+      backToSettings(settingsForPickedBody(body, toolCrib, rememberedRuleSet())),
+    [backToSettings],
+  )
+  /** Another part's setups ticked in the open part's Settings: back to Settings, on that part. */
+  const otherPart = useCallback(
+    (leftOut: Array<string>, toolCrib: Crib) =>
+      backToSettings({
+        ...settingsForBody(null, toolCrib, null, rememberedRuleSet()),
+        setupMode: 'fusion',
+        leftOutSetups: leftOut,
+      }),
+    [backToSettings],
+  )
 
   if (error) return <p className="p-6 text-sm">{error}</p>
   if (!state || !startFrom)
@@ -223,6 +242,7 @@ const Pages = () => {
         start={part.start}
         onFiles={takeFiles}
         onOtherBody={otherBody}
+        onOtherPart={otherPart}
       />
     )
 

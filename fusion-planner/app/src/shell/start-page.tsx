@@ -1,23 +1,28 @@
 import { Button } from '@toolpath/ui'
-import { useEffect, useRef, useState } from 'react'
+import { sameJson } from '@toolpath/plan'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { backend } from '../backend/backend'
+import { useFusionAgain } from '../backend/fusion-again'
 import { usePaletteWidth } from '../backend/palette-width'
 import type { BodyContext, DocumentSetup, JobEvent } from '../backend/types'
 import { parseStoredDraft } from '../planner/local-draft'
+import { leftOutBut, partGroups, sentGroup } from '../planner/document-parts'
 import {
+  inputsWithSettings,
   nextBlocked,
-  partBodiesOf,
-  partBodyFromSetups,
   type PartSettings,
   settingsForBody,
   settingsWithKept,
+  resumesKept,
+  setupKey,
   setupModeOf,
   tickedSetups,
+  ticksOnArrival,
 } from '../planner/settings'
 import { rememberCrib, rememberRuleSet, SettingsPage } from '../planner/settings-page'
-import { StepHeader } from '../planner/step-header'
-import { openingWords } from './start-state'
+import { type Step, StepHeader } from '../planner/step-header'
+import { openingWords, settingsTabBlocked } from './start-state'
 
 export interface StartPageProps {
   document: string | null
@@ -51,14 +56,10 @@ export const StartPage = ({
   const [fusionError, setFusionError] = useState<string | null>(null)
 
   // The user's setups in the open design, read before any body: going into them, they say the body.
-  // Read again whenever the palette is clicked into: setups made or deleted in Fusion meanwhile show.
+  // Read again whenever the palette is shown again or clicked into (`useFusionAgain`): setups made,
+  // changed or deleted in Fusion meanwhile show, saved or not.
   const [setups, setSetups] = useState<Array<DocumentSetup> | null>(null)
-  const [setupsRead, setSetupsRead] = useState(0)
-  useEffect(() => {
-    const again = () => setSetupsRead((count) => count + 1)
-    window.addEventListener('focus', again)
-    return () => window.removeEventListener('focus', again)
-  }, [])
+  const setupsRead = useFusionAgain()
   useEffect(() => {
     if (document === null) {
       setSetups([])
@@ -68,8 +69,7 @@ export const StartPage = ({
     backend.documentSetups().then(
       (read) =>
         // The same setups as before keep the list as it is (and the ticks' body with it).
-        !cancelled &&
-        setSetups((was) => (JSON.stringify(was) === JSON.stringify(read) ? was : read)),
+        !cancelled && setSetups((was) => (sameJson(was, read) ? was : read)),
       (e: Error) => {
         if (!cancelled) {
           setSetups([])
@@ -82,19 +82,48 @@ export const StartPage = ({
     }
   }, [document, setupsRead])
 
+  // The setups by part: only those Toolpath can plan into; those it can't are listed, never used.
+  const { groups } = partGroups(setups ?? [])
   // Until the setups are read, going into them is assumed where it was chosen or never chosen, so the
   // body pickers don't show for a moment before the setups do.
   const setupMode =
-    setups === null ? (settings.setupMode ?? 'fusion') : setupModeOf(settings.setupMode, setups)
+    setups === null
+      ? (settings.setupMode ?? 'fusion')
+      : setupModeOf(
+          settings.setupMode,
+          groups.flatMap((group) => group.setups),
+        )
   const intoTheirs = setupMode === 'fusion'
-  const ticked = tickedSetups(setups ?? [], settings.leftOutSetups)
-  const bodyChoices = intoTheirs ? partBodiesOf(setups ?? [], settings.leftOutSetups) : []
-  const body = intoTheirs ? partBodyFromSetups(bodyChoices, settings.body) : settings.body
+  // Going into the user's setups, one part is sent: the one whose setups are ticked (the first
+  // part's, before any is unticked), planned on the copy its first ticked setup machines; every other
+  // part's setups are left out (`leftOutBut`).
+  // The part last chosen stays sent while it has a tick (`sentGroup`): the first sent, then each
+  // part ticked.
+  const [sentPart, setSentPart] = useState<string | null>(null)
+  const sent = sentGroup(groups, settings.leftOutSetups, sentPart)
+  useEffect(() => {
+    if (sentPart === null && sent) {
+      setSentPart(sent.part.component)
+    }
+  }, [sentPart, sent])
+  const leftOutSetups = leftOutBut(groups, settings.leftOutSetups, sent)
+  const ticked = sent ? tickedSetups(sent.setups, leftOutSetups) : []
+  const copy = ticked[0]?.part ?? null
+  const body = intoTheirs ? copy && { token: copy.token, name: copy.name } : settings.body
 
   // A body newly picked takes its kept draft's settings, or its Fusion material, unless the material
   // was chosen since.
   const materialChosen = useRef(false)
   const token = body?.token ?? null
+  // The part's kept draft, as its body's context read it: Next reopens it where the part is sent as
+  // before (`resumesKept`). Arriving from another part (going into the user's setups), the part's
+  // setups it was last sent with are ticked too, once, beside those ticked on the way.
+  const kept = useMemo(() => (fusion?.draft ? parseStoredDraft(fusion.draft) : null), [fusion])
+  const restoreTicks = useRef(initial.setupMode === 'fusion')
+  const sentIds = intoTheirs && sent ? sent.setups.map(setupKey) : []
+  // For the body's context as it is read, which may come after the ticks moved.
+  const sentIdsNow = useRef(sentIds)
+  sentIdsNow.current = sentIds
   useEffect(() => {
     setFusion(null)
     if (!token) {
@@ -107,6 +136,15 @@ export const StartPage = ({
           return
         }
         setFusion(read)
+        const keptDraft = read.draft ? parseStoredDraft(read.draft) : null
+        const own = sentIdsNow.current
+        if (restoreTicks.current && keptDraft?.setupMode === 'fusion' && own.length > 0) {
+          setSettings((was) => ({
+            ...was,
+            leftOutSetups: ticksOnArrival(was.leftOutSetups, own, keptDraft.leftOutSetups ?? []),
+          }))
+        }
+        restoreTicks.current = false
         if (materialChosen.current) {
           return
         }
@@ -116,9 +154,7 @@ export const StartPage = ({
             ...was,
             materialId: settingsForBody(null, [], read.material).materialId,
           }
-          return read.draft
-            ? settingsWithKept(fromFusion, parseStoredDraft(read.draft))
-            : fromFusion
+          return keptDraft ? settingsWithKept(fromFusion, keptDraft) : fromFusion
         })
       },
       (e: Error) => !cancelled && setFusionError(e.message),
@@ -129,25 +165,38 @@ export const StartPage = ({
   }, [token])
 
   const analyzing = job?.state === 'running' && (job.kind === 'export' || job.kind === 'prepare')
-  const chosen: PartSettings = { ...settings, body, setupMode }
+  const chosen: PartSettings = { ...settings, body, setupMode, leftOutSetups }
   const blocked =
     setups === null && intoTheirs
       ? 'Reading your Fusion setups…'
-      : nextBlocked(
-          chosen,
-          intoTheirs ? { ticked: ticked.length, bodies: bodyChoices.length } : null,
-        )
+      : nextBlocked(chosen, intoTheirs ? { ticked: ticked.length } : null)
   // No tips at the bottom: only an analysis that failed. Why Next can't go yet
   // is its tooltip.
   const status = job?.state === 'failed' ? openingWords(job) : null
   const whyNotNext = document === null ? 'Open a design in Fusion first.' : blocked
 
+  // How far the part got before, for the tabs: Plan opens on a part analyzed, Review on one whose
+  // latest plan is of its kept draft, sent as it was (`resumesKept`) with no edits unplanned.
+  const resume = resumesKept(kept, chosen, sentIds, fusion?.reached?.analyzed === true)
+  const settingsChanged = kept !== null && inputsWithSettings(kept.saved.inputs, chosen) !== null
+  const tabBlocked = (step: Step): string | null =>
+    settingsTabBlocked(step, {
+      whyNotNext,
+      analyzing,
+      reached: fusion?.reached ?? null,
+      resume,
+      kept,
+      settingsChanged,
+    })
+  /** Open the part: on Plan, or on Review (`review`), where it was opened before as it is sent. */
+  const open = (openOn?: 'review') => onNext({ ...chosen, resume, openOn })
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <StepHeader
         step="settings"
-        onStep={() => {}}
-        blocked={(step) => (step === 'settings' ? null : 'Click Next to analyze the part first')}
+        onStep={(step) => step !== 'settings' && open(step === 'review' ? 'review' : undefined)}
+        blocked={tabBlocked}
       />
       <div className="min-h-0 flex-1">
         <SettingsPage
@@ -157,7 +206,7 @@ export const StartPage = ({
             materialId: settings.materialId,
             toolCrib: settings.toolCrib,
             setupMode,
-            leftOutSetups: settings.leftOutSetups,
+            leftOutSetups,
             workholding: settings.workholding,
             ruleSetId: settings.ruleSetId,
           }}
@@ -192,7 +241,6 @@ export const StartPage = ({
             },
           }}
           setups={setups}
-          bodyChoices={bodyChoices}
           fusion={body ? fusion : null}
           fusionError={fusionError}
           disabled={analyzing || document === null}
@@ -209,7 +257,7 @@ export const StartPage = ({
                 size="md"
                 isLoading={analyzing}
                 disabled={analyzing || whyNotNext !== null}
-                onClick={() => onNext(chosen)}
+                onClick={() => open()}
               >
                 Next: Plan
               </Button>
