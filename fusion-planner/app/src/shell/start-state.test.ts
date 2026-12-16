@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { openingWords, preselectedBody } from './start-state'
+import { openingWords, preselectedBody, settingsTabBlocked } from './start-state'
+import { emptyDraft } from '../planner/local-draft'
 import type { BackendState, JobEvent } from '../backend/types'
 
 const job = (extra: Partial<JobEvent>): JobEvent => ({
@@ -56,5 +57,52 @@ describe('preselectedBody', () => {
     expect(preselectedBody(state(2))).toBeNull()
     expect(preselectedBody(state(2, 'gone'))).toBeNull()
     expect(preselectedBody(state(0))).toBeNull()
+  })
+})
+
+describe('the Plan and Review tabs on Settings', () => {
+  const kept = { saved: { ...emptyDraft(), version: 4 }, edits: null, setupMode: 'fusion' as const }
+  const part = {
+    whyNotNext: null,
+    analyzing: false,
+    reached: { analyzed: true, planVersion: 4 },
+    resume: true,
+    kept,
+    settingsChanged: false,
+  }
+
+  it('open a part analyzed on Plan, and on Review where its last plan is of its kept draft', () => {
+    expect(settingsTabBlocked('directions', part)).toBeNull()
+    expect(settingsTabBlocked('review', part)).toBeNull()
+  })
+
+  it('keep Review shut where there is no plan of the draft, or it is sent differently', () => {
+    expect(
+      settingsTabBlocked('review', { ...part, reached: { analyzed: true, planVersion: 3 } }),
+    ).toMatch(/No plan of the part as it stands/)
+    expect(settingsTabBlocked('review', { ...part, kept: { ...kept, edits: kept.saved } })).toMatch(
+      /No plan/,
+    )
+    expect(settingsTabBlocked('review', { ...part, resume: false })).toMatch(/Sent differently/)
+    // Plan would put the new material or libraries on as an edit: its plan is no longer the draft's.
+    expect(settingsTabBlocked('review', { ...part, settingsChanged: true })).toMatch(
+      /Material or tool libraries changed/,
+    )
+    expect(settingsTabBlocked('directions', { ...part, settingsChanged: true })).toBeNull()
+    // Sent differently, Plan still opens: fresh.
+    expect(settingsTabBlocked('directions', { ...part, resume: false })).toBeNull()
+  })
+
+  it('keep both shut before the part is analyzed, while it is, and while Next can’t go', () => {
+    const never = { ...part, reached: { analyzed: false, planVersion: null } }
+    expect(settingsTabBlocked('directions', never)).toBe('Click Next to analyze the part first')
+    expect(settingsTabBlocked('directions', { ...part, reached: null })).toBe(
+      'Click Next to analyze the part first',
+    )
+    expect(settingsTabBlocked('review', { ...part, analyzing: true })).toMatch(/being analyzed/)
+    expect(settingsTabBlocked('directions', { ...part, whyNotNext: 'Tick a setup first' })).toBe(
+      'Tick a setup first',
+    )
+    expect(settingsTabBlocked('settings', never)).toBeNull()
   })
 })

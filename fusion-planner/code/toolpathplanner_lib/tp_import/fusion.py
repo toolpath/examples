@@ -20,7 +20,7 @@ import adsk.cam
 import adsk.core
 import adsk.fusion
 
-from . import cld, operations, plan, step, turning
+from . import cld, operations, placement, plan, step, turning
 
 CM_PER_MM = 0.1
 # How far from a face point its face may be found.
@@ -202,10 +202,15 @@ def populate(
     for group in plan.fusion_setups(job.job["setups"], holds):
         geometry = None
         members = []
+        moved = None
         for index in group["members"]:
-            setup, setup_spec, elsewhere = place_setup(specs[index], stated or [])
+            setup, setup_spec, elsewhere = place_setup(specs[index], stated or [], part)
             if geometry is None:
-                geometry = geometry_component(design, group["name"] or setup_spec["name"])
+                # A setup of the user's machining another copy of the part has its geometry
+                # drawn in part coordinates and moved there (`copy_of`).
+                copy = copy_of(setup, part) if setup is not None else None
+                moved = (copy, to_copy(part, copy)) if copy is not None else None
+                geometry = geometry_component(design, group["name"] or setup_spec["name"], moved and moved[1])
             oriented = index in group["oriented"] and editable != "off"
             drawn_passes = [
                 drawn(
@@ -218,11 +223,13 @@ def populate(
             if oriented:
                 lines = axis_lines(geometry, setup_spec["wcs"], f"{setup_spec['name']} tool orientation")
             members.append((index, setup_spec, elsewhere, drawn_passes, lines))
-        drawn_milling.append((setup, group, geometry, members))
+        drawn_milling.append((setup, group, geometry, members, moved))
 
     app.userInterface.workspaces.itemById("CAMEnvironment").activate()
     cam = cam_of(design)
     sheets = Sheets(design, job)
+    # The sheets each copy of the part a setup machines selects, moved there.
+    moved_sheets = {}
     summary = []
     # (operation, its summary row), to suppress or generate once all are made.
     created = []
@@ -252,7 +259,7 @@ def populate(
     # the job. Each is then moved behind its pass's editable operations, which take their stock
     # as what the operations before them leave, and would find tp-rs's pass already cut.
     built = []
-    for index, (setup, fusion_setup, geometry, members) in enumerate(drawn_milling):
+    for index, (setup, fusion_setup, geometry, members, moved) in enumerate(drawn_milling):
         if setup is None:
             stock = initial_stock(job) if index == 0 and not lathe else None
             spec = members[0][1] if fusion_setup["wcs"] is None else fusion_setup
@@ -280,19 +287,26 @@ def populate(
                         note_failed(setup, p, row)
                 if cld == "on":
                     import_cld(cam, setup, p, setup_spec["wcs"], tools, row, created)
-                group = preview_toolpath(design.rootComponent, setup, p)
+                group = preview_toolpath(design.rootComponent, setup, p, moved and moved[1])
                 setup_previews.append(group)
                 imported = [op for op, _ in created[before:]]
                 for op in imported:
                     previews[op.operationId] = [group]
                 passes.append((p, prepared, row, group, imported))
             orientation = None if lines is None else (*lines, geometry)
-            built.append((setup_spec, setup, passes, heading_rows, export_index, fusion_setup["hold"], orientation))
+            built.append(
+                (setup_spec, setup, passes, heading_rows, export_index, fusion_setup["hold"], orientation, moved)
+            )
     if stated:
         keep_in_order([setup for _, setup, *_ in built])
     # One row per export setup, in the export's order.
     rows_of = {}
-    for setup_spec, setup, passes, heading_rows, export_index, hold, orientation in built:
+    for setup_spec, setup, passes, heading_rows, export_index, hold, orientation, moved in built:
+        if moved is None:
+            machined, setup_sheets, at = part, sheets, None
+        else:
+            machined, at = moved
+            setup_sheets = moved_sheets.setdefault(at, Sheets(design, job, at))
         # The setup's last operation in pass order so far: each pass's own, or the note left in
         # their place, go to the end, and its imported ones behind them.
         last = None
@@ -302,7 +316,7 @@ def populate(
                 continue
             before, count = len(created), setup.operations.count
             create_operations(
-                setup, p, prepared, tools, part, sheets, created, row,
+                setup, p, prepared, tools, machined, setup_sheets, created, row,
                 preset_of=lambda tool, strategy: preset(tool, p, strategy), orientation=orientation,
             )
             for op, _ in created[before:]:
@@ -362,16 +376,17 @@ class Progress:
             self.report(self.done, self.total, message)
 
 
-def place_setup(setup_spec, stated):
+def place_setup(setup_spec, stated, part=None):
     """Where an export's milling setup goes: `(setup, spec, elsewhere)`, the user's Fusion setup
     it fills, or None for one to make, the spec as it reads there, and why it goes elsewhere than
-    the user stated, or None. See `populate`."""
+    the user stated, or None. A Fusion setup machining another copy of the `part` body is read
+    in part coordinates (`setup_frame`). See `populate`."""
     mine = next((s for s in stated if plan.same_axis(s["planned"], setup_spec["direction"])), None)
     if mine is None:
         return None, setup_spec, None
     if mine["setup"] is None:
         return None, dict(plan.reframe(setup_spec, mine["wcs"]), name=mine["name"]), None
-    wcs = setup_frame(mine["setup"])
+    wcs = setup_frame(mine["setup"], part)
     if plan.same_axis(wcs["z_axis"], setup_spec["direction"]):
         return mine["setup"], dict(plan.reframe(setup_spec, wcs), name=mine["setup"].name), None
     elsewhere = (
@@ -501,11 +516,13 @@ def frame_matrix(frame):
 
 class Sheets:
     """The export's sheets of faces, each imported once into a hidden occurrence of its own, in
-    part coordinates like the part."""
+    part coordinates like the part; given `moved` (`placement.rows`), moved with it to another
+    copy of the part, inside a hidden occurrence standing there."""
 
-    def __init__(self, design, job):
+    def __init__(self, design, job, moved=None):
         self.design = design
         self.job = job
+        self.moved = moved
         self.imported = {}
 
     def faces(self, entry):
@@ -514,7 +531,12 @@ class Sheets:
             path = os.path.join(tempfile.mkdtemp(prefix="tp-sheet-"), os.path.basename(entry))
             with open(path, "wb") as f:
                 f.write(self.job.entry(entry))
-            occ = step.import_file(self.design.rootComponent, path)
+            root = self.design.rootComponent
+            if self.moved is None:
+                occ = step.import_file(root, path)
+            else:
+                holder = hidden_occurrence(self.design, f"{FACES_PREFIX}{entry} (copy)", self.moved)
+                occ = step.import_file(holder.component, path).createForAssemblyContext(holder)
             occ.component.name = f"{FACES_PREFIX}{entry}"
             occ.isLightBulbOn = False
             self.imported[entry] = [f for body in step.occurrence_bodies(occ) for f in body.faces]
@@ -528,8 +550,10 @@ def part_bodies(part):
 
 
 def part_design(part):
-    body = adsk.fusion.BRepBody.cast(part)
-    return body.parentComponent.parentDesign if body else part.component.parentDesign
+    """The design `part`, a body or an occurrence, is machined in: the open document's. Not its
+    component's own: a component inserted from another document (an xref) answers that
+    document's design, which holds no setups of the user's and takes no helper geometry."""
+    return adsk.fusion.Design.cast(app.activeDocument.products.itemByProductType("DesignProductType"))
 
 
 def is_part_design(design):
@@ -538,24 +562,36 @@ def is_part_design(design):
     return design.designIntent == adsk.fusion.DesignIntentTypes.PartDesignIntentType
 
 
-def part_faces(part, p, tolerance=FACE_TOL_MM):
+def part_faces(part, p, tolerance=FACE_TOL_MM, moved=None):
     """The faces of `part` within `tolerance` of the point `p` (both mm), as the root assembly
-    sees them."""
-    tokens = {b.entityToken for b in part_bodies(part)}
-    found = part_design(part).rootComponent.findBRepUsingPoint(
-        point(p), adsk.fusion.BRepEntityTypes.BRepFaceEntityType, tolerance * CM_PER_MM, False
+    sees them; `p` in part coordinates moved by `moved` (`placement.rows`) where `part` is another
+    copy of the part. Told apart by `body_key`, which reads the same through Manufacture's
+    occurrences as through the root."""
+    design = part_design(part)
+    keys = {body_key(b, design) for b in part_bodies(part)}
+    at = p if moved is None else placement.move_point(moved, p)
+    found = design.rootComponent.findBRepUsingPoint(
+        point(at), adsk.fusion.BRepEntityTypes.BRepFaceEntityType, tolerance * CM_PER_MM, False
     )
-    return [f for f in found if f.body.entityToken in tokens]
+    return [f for f in found if body_key(f.body, design) in keys]
 
 
-def geometry_component(design, setup_name):
-    """A hidden occurrence holding one setup's helper geometry, in part coordinates.
+def geometry_component(design, setup_name, moved=None):
+    """A hidden occurrence holding one setup's helper geometry, in part coordinates; standing
+    where `moved` (`placement.rows`) takes the part, for a setup machining another copy of it.
 
     Its entities are selected through `in_context`, since a CAM selection wants
     them as the root assembly sees them.
     """
-    occ = design.rootComponent.occurrences.addNewComponent(adsk.core.Matrix3D.create())
-    occ.component.name = f"{GEOMETRY_PREFIX}{setup_name}"
+    return hidden_occurrence(design, f"{GEOMETRY_PREFIX}{setup_name}", moved)
+
+
+def hidden_occurrence(design, name, moved=None):
+    """A new hidden occurrence named `name` in the design's root, standing where `moved`
+    (`placement.rows`) takes part coordinates, or at the origin."""
+    where = adsk.core.Matrix3D.create() if moved is None else matrix(moved)
+    occ = design.rootComponent.occurrences.addNewComponent(where)
+    occ.component.name = name
     occ.isLightBulbOn = False
     return occ
 
@@ -780,17 +816,22 @@ def create_lathe_setup(cam, spec, job, part, geometry, first):
     return setup
 
 
-def setup_frame(setup):
+def setup_frame(setup, part=None):
     """A setup's WCS as it stands, `{origin, x_axis, z_axis}` in part mm, as the root assembly
     sees it. Fusion's CAM states it in mm, not the design's cm, whatever units the document
     shows (2706.1.17: a 40 × 30 × 20 mm block's default WCS origin reads 20, 15, 21 in a document
-    showing inches)."""
+    showing inches). Given the `part` body, a setup machining another copy of it (`copy_of`) has
+    its WCS moved from that copy onto the part, as it stands to the copy."""
     origin, x, _, z = setup.workCoordinateSystem.getAsCoordinateSystem()
-    return {
+    frame = {
         "origin": [origin.x, origin.y, origin.z],
         "x_axis": unit(x),
         "z_axis": unit(z),
     }
+    copy = copy_of(setup, part) if part is not None else None
+    if copy is None:
+        return frame
+    return placement.move_frame(frame, placement.invert(to_copy(part, copy)))
 
 
 def unit(v):
@@ -809,25 +850,26 @@ def cam_of(design):
 
 def body_setups(body):
     """The setups a user may state for a calculation of `body`: the milling setups whose model
-    holds it, in the order the browser lists them, but for those suppressed."""
-    design = body.parentComponent.parentDesign
+    holds it, or another copy of it (`same_body`), in the order the browser lists them, but for
+    those suppressed."""
+    design = part_design(body)
     cam = cam_of(design)
     if cam is None:
         return []
-    wanted = body_key(body, design)
     return [
         setup
         for setup in cam.setups
         if setup.operationType == adsk.cam.OperationTypes.MillingOperation
         and not setup.isSuppressed
-        and any(holds(model, wanted, design) for model in items(setup.models))
+        and any(same_body(b, body) for b in setup_bodies(setup))
     ]
 
 
-def setup_statement(setup):
+def setup_statement(setup, part=None):
     """A setup as a calculation states it (`calculations.Calculations.start`): its id and name,
-    its direction, which is its WCS's z, and its WCS."""
-    wcs = setup_frame(setup)
+    its direction, which is its WCS's z, and its WCS; given the `part` body, in part coordinates
+    where the setup machines another copy of it (`setup_frame`)."""
+    wcs = setup_frame(setup, part)
     return {"id": setup.operationId, "name": setup.name, "direction": wcs["z_axis"], "wcs": wcs}
 
 
@@ -848,7 +890,12 @@ def find_setup(design, statement):
 def body_key(body, design):
     """What tells a body apart in the design: its token in its component, and the occurrences it
     is seen through from the design's root (`design_path`), as two of one component's are."""
-    return (body.nativeObject or body).entityToken, design_path(body.assemblyContext, design)
+    return component_key(body), design_path(body.assemblyContext, design)
+
+
+def component_key(body):
+    """`body`'s token in its component, which every copy of it (each occurrence) shares."""
+    return (body.nativeObject or body).entityToken
 
 
 def design_path(occurrence, design):
@@ -863,16 +910,86 @@ def design_path(occurrence, design):
     return tuple(parts)
 
 
-def holds(model, wanted, design):
-    """Whether a setup's model, a body or an occurrence, holds the body `body_key` gave `wanted`."""
-    body = adsk.fusion.BRepBody.cast(model)
-    if body:
-        return body_key(body, design) == wanted
-    occ = adsk.fusion.Occurrence.cast(model)
-    if occ:
-        # Its bodies are seen through it, so their keys carry its path.
-        return any(body_key(b, design) == wanted for b in step.occurrence_bodies(occ))
-    return False
+def same_body(a, b):
+    """Whether `a` and `b` are one body of one component, seen through the same occurrence or
+    through two: copies of the part, as a document machining it once per setup holds them."""
+    return component_key(a) == component_key(b)
+
+
+def setup_bodies(setup):
+    """The bodies a setup's models hold: each a body, or the bodies under an occurrence, seen
+    through it."""
+    bodies = []
+    for model in items(setup.models):
+        body = adsk.fusion.BRepBody.cast(model)
+        occ = adsk.fusion.Occurrence.cast(model)
+        bodies += [body] if body else (step.occurrence_bodies(occ) if occ else [])
+    return bodies
+
+
+def copy_of(setup, part):
+    """The copy of the `part` body `setup` machines, where that is another than `part` itself:
+    the same body of its component seen through another occurrence. None where the setup
+    machines `part`, or no copy of it. A setup holding several copies but not `part` takes its
+    first."""
+    body = adsk.fusion.BRepBody.cast(part)
+    if body is None:
+        return None
+    design = part_design(body)
+    own = body_key(body, design)
+    copies = [b for b in setup_bodies(setup) if same_body(b, body)]
+    if not copies or any(body_key(b, design) == own for b in copies):
+        return None
+    return copies[0]
+
+
+def design_occurrence(body, design):
+    """The occurrence `body` is seen through, as the design's root sees it, found by its path
+    (`design_path`), Manufacture's own occurrences left out; None for a body in the root."""
+    path = design_path(body.assemblyContext, design) if body.assemblyContext else ()
+    if not path:
+        return None
+    full = "+".join(path)
+    occs = design.rootComponent.allOccurrences
+    for i in range(occs.count):
+        occ = occs.item(i)
+        if occ.fullPathName == full:
+            return occ
+    raise ValueError(f"no occurrence {full} in the design")
+
+
+def design_body(body, design):
+    """`body` as the design's root sees it. A setup's models, and a body clicked in Manufacture,
+    come through Manufacture's own occurrences ("CAM Component:1", one named for the document),
+    and the design finds no body by the token of one seen through them ('That body is no longer
+    in this document'). As it came where the design holds no such occurrence."""
+    native = body.nativeObject or body
+    try:
+        occ = design_occurrence(body, design)
+    except ValueError:
+        return body
+    return native if occ is None else native.createForAssemblyContext(occ)
+
+
+def design_matrix(body, design):
+    """Where `body` stands in the design (`placement.rows`): its occurrence's transform as the
+    root sees it (`design_occurrence`); none for a body in the root."""
+    occ = design_occurrence(body, design)
+    return placement.IDENTITY if occ is None else placement.rows(occ.transform2.asArray())
+
+
+def to_copy(part, copy):
+    """The matrix (`placement.rows`) taking part coordinates, where the `part` body stands, to
+    where `copy`, another copy of it, does."""
+    design = part_design(part)
+    return placement.to_copy(design_matrix(part, design), design_matrix(copy, design))
+
+
+def matrix(m):
+    """A Fusion `Matrix3D` of `placement.rows`."""
+    made = adsk.core.Matrix3D.create()
+    made.setWithArray(placement.cells(m))
+    return made
 
 
 def items(collection):
@@ -1080,7 +1197,8 @@ def create_operations(setup, spec, prepared, tools, part, sheets, created, row, 
     its row. `preset_of(tool, strategy)`, where given, makes the preset carrying their feeds; a
     turning action states them as the operation's own parameters instead. `orientation`, where
     given, is `orient`'s lines and their geometry, each operation's tool orientation, said in its
-    row's note with whatever of it Fusion would not take."""
+    row's note with whatever of it Fusion would not take. Where `part` is another copy of the part
+    than the export's, `sheets` stand on it (`Sheets.moved`)."""
     if "failed" in spec:
         note_failed(setup, spec, row)
         if not spec.get("is_planned"):
@@ -1292,7 +1410,8 @@ def import_cld(cam, setup, spec, wcs, tools, row, created):
 
 def select(op, selection, drawn, part, sheets):
     """Select on `op` what `selection` names: the curves or points `draw` drew for it (`drawn`),
-    a sheet's faces, or the part's own."""
+    a sheet's faces, or the part's own; on the copy of the part `sheets` stand on
+    (`Sheets.moved`)."""
     param = op.parameters.itemByName(selection["param"])
     if selection["kind"] == "curves":
         curves = param.value.getCurveSelections()
@@ -1320,7 +1439,7 @@ def select(op, selection, drawn, part, sheets):
         for p in selection["points"]:
             faces.extend(
                 f
-                for f in part_faces(part, p, tolerance)
+                for f in part_faces(part, p, tolerance, sheets.moved)
                 if f.geometry.surfaceType == adsk.core.SurfaceTypes.CylinderSurfaceType and f not in faces
             )
         if not faces:
@@ -1344,8 +1463,9 @@ def preview_prefix(setup):
     return f"{PREVIEW_PREFIX}{setup.operationId}: "
 
 
-def preview_toolpath(component, setup, spec):
-    """Draw the pass's calculated toolpath as custom graphics.
+def preview_toolpath(component, setup, spec, moved=None):
+    """Draw the pass's calculated toolpath as custom graphics; moved by `moved`
+    (`placement.rows`), where given, to the copy of the part the setup machines.
 
     Custom graphics are not saved with the document; they are a preview to hold
     Fusion's toolpath against while the session lasts. It starts hidden; `follow_selection`
@@ -1358,6 +1478,8 @@ def preview_toolpath(component, setup, spec):
         pts = run["points"]
         if len(pts) < 2:
             continue
+        if moved is not None:
+            pts = [placement.move_point(moved, p) for p in pts]
         coords = [c * CM_PER_MM for p in pts for c in p]
         cg_coords = adsk.fusion.CustomGraphicsCoordinates.create(coords)
         lines = group.addLines(cg_coords, [], True)

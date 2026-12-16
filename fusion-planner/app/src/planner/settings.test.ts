@@ -13,10 +13,11 @@ import {
   nextBlocked,
   parseRememberedCrib,
   parseRememberedRuleSet,
-  partBodiesOf,
-  partBodyFromSetups,
+  resumesKept,
+  ticksOnArrival,
   seededFolderIds,
   settingsForBody,
+  settingsForPickedBody,
   settingsWithKept,
   setupKey,
   setupModeOf,
@@ -196,6 +197,17 @@ describe('settingsForBody', () => {
   })
 })
 
+describe('settingsForPickedBody', () => {
+  it('stays on setups of its own where the document has setups, keeping the body picked', () => {
+    const picked = settingsForPickedBody(BLADE, [MILLS], 'shop')
+    expect(setupModeOf(picked.setupMode, [setup('Op1', [0, 0, 1])])).toBe('create')
+    expect(picked).toEqual({
+      ...settingsForBody(BLADE, [MILLS], null, 'shop'),
+      setupMode: 'create',
+    })
+  })
+})
+
 describe('the setups ticked going into the user’s own', () => {
   const VISE = { token: 'tok-vise', name: 'Vise' }
   const top = {
@@ -216,30 +228,10 @@ describe('the setups ticked going into the user’s own', () => {
     expect(setupKey(top)).toBe('11')
   })
 
-  it('finds the part as the body every ticked setup machines: a vise in one setup only drops out', () => {
-    expect(partBodiesOf([top, side], [])).toEqual([BLADE])
-    expect(partBodiesOf([top, side], ['12'])).toEqual([BLADE, VISE])
-    expect(partBodiesOf([top, side], ['11', '12'])).toEqual([])
-  })
-
-  it('takes the one body, or the one chosen among several, else none', () => {
-    expect(partBodyFromSetups([BLADE], null)).toEqual(BLADE)
-    expect(partBodyFromSetups([BLADE, VISE], VISE)).toEqual(VISE)
-    expect(partBodyFromSetups([BLADE, VISE], null)).toBeNull()
-    expect(partBodyFromSetups([], BLADE)).toBeNull()
-  })
-
-  it('analyzes nothing until a setup is ticked and its body known', () => {
-    const settings = settingsForBody(null, [])
-    expect(nextBlocked(settings, { ticked: 0, bodies: 0 })).toBe('Tick a setup first')
-    expect(nextBlocked(settings, { ticked: 2, bodies: 0 })).toBe(
-      'The ticked setups machine no body in common',
-    )
-    expect(nextBlocked(settings, { ticked: 1, bodies: 2 })).toBe('Choose which body is the part')
+  it('analyzes nothing until a setup is ticked', () => {
+    expect(nextBlocked(settingsForBody(null, []), { ticked: 0 })).toBe('Tick a setup first')
     // Going into the user's setups the stock is theirs: a stock body picked before doesn't block.
-    expect(
-      nextBlocked({ ...settingsForBody(BLADE, []), stock: BLADE }, { ticked: 1, bodies: 1 }),
-    ).toBeNull()
+    expect(nextBlocked({ ...settingsForBody(BLADE, []), stock: BLADE }, { ticked: 1 })).toBeNull()
   })
 })
 
@@ -446,5 +438,64 @@ describe('settingsWithKept', () => {
     expect(settingsWithKept(fresh, { saved: emptyDraft(), edits: null, setupMode: null })).toBe(
       fresh,
     )
+  })
+})
+
+describe('resumesKept (back to a part where it got to)', () => {
+  // Op1 (1) and Op2 (2) machine the part; both were sent, its folders worked on.
+  const kept = {
+    saved: { ...emptyDraft(), version: 3 },
+    edits: null,
+    setupMode: 'fusion' as const,
+    stock: null,
+    leftOutSetups: ['7'],
+    workholding: null,
+  }
+  const sent = {
+    setupMode: 'fusion' as const,
+    leftOutSetups: ['9'],
+    stock: null,
+    workholding: 'syntheticVise' as const,
+  }
+
+  it('reopens the draft where the part is sent into the same setups of its own', () => {
+    // Other parts' setups left out or not: only the part's own count.
+    expect(resumesKept(kept, sent, ['1', '2'], true)).toBe(true)
+  })
+
+  it('starts fresh where its setups ticked, where CAM goes or the stock changed', () => {
+    expect(resumesKept(kept, { ...sent, leftOutSetups: ['2'] }, ['1', '2'], true)).toBe(false)
+    expect(resumesKept(kept, { ...sent, setupMode: 'create' }, ['1', '2'], true)).toBe(false)
+    expect(
+      resumesKept(kept, { ...sent, stock: { token: 's', name: 'Stock' } }, ['1', '2'], true),
+    ).toBe(false)
+  })
+
+  it('starts fresh for a part never worked on, or kept before where CAM goes was kept', () => {
+    expect(resumesKept(null, sent, ['1', '2'], true)).toBe(false)
+    expect(resumesKept({ ...kept, saved: emptyDraft() }, sent, ['1', '2'], true)).toBe(false)
+    expect(resumesKept({ ...kept, setupMode: null }, sent, ['1', '2'], true)).toBe(false)
+  })
+
+  it('starts fresh where the part was analyzed again since: its draft names the old regions', () => {
+    expect(resumesKept(kept, sent, ['1', '2'], false)).toBe(false)
+  })
+
+  it('creating setups, reopens it held the same way only', () => {
+    const creating = { ...kept, setupMode: 'create' as const, workholding: 'vacuumTable' as const }
+    const again = { ...sent, setupMode: 'create' as const, workholding: 'vacuumTable' as const }
+    expect(resumesKept(creating, again, [], true)).toBe(true)
+    expect(resumesKept(creating, { ...again, workholding: 'syntheticVise' }, [], true)).toBe(false)
+  })
+})
+
+describe('ticksOnArrival (a part opened from another part’s Settings)', () => {
+  it('ticks the setups it was last sent with beside the one just clicked', () => {
+    // Its setups 1, 2, 3: 3 just clicked (1, 2 left out); last sent with 1 alone. 9 is another part's.
+    expect(ticksOnArrival(['1', '2', '9'], ['1', '2', '3'], ['2', '3'])).toEqual(['2', '9'])
+  })
+
+  it('changes nothing where every setup of the part was ticked on the way', () => {
+    expect(ticksOnArrival(['9'], ['1', '2'], ['2'])).toEqual(['9'])
   })
 })

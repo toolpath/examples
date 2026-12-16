@@ -1,7 +1,7 @@
 import { matchDirection, type PlanDirection } from '@toolpath/plan'
 import { MAX_CRIB_LIBRARIES } from '@toolpath/quoting/inputs'
 
-import type { DocumentSetup, FusionSetup, LibraryIndex } from '../backend/types'
+import type { FusionSetup, LibraryIndex } from '../backend/types'
 import type { PartInputsHeld } from '../quoting/plan/plan-draft'
 import {
   DEFAULT_MATERIAL,
@@ -49,6 +49,13 @@ export interface PartSettings {
   workholding: Workholding
   /** The rule set Review checks the plan against (`rule-sets.ts`); null for none, the default. */
   ruleSetId: string | null
+  /**
+   * Plan reopens the part's kept draft and its last step, rather than starting fresh: Next sets it
+   * where the part is sent as it was before (`resumesKept`).
+   */
+  resume?: boolean
+  /** Opened from Settings' Review tab: Plan opens on Review where its plan is the draft's. */
+  openOn?: 'review'
 }
 
 /**
@@ -70,6 +77,17 @@ export const settingsForBody = (
   workholding: DEFAULT_WORKHOLDING,
   ruleSetId,
 })
+
+/**
+ * Settings for another body picked in an open part's Settings. Only setups of its own pick a body
+ * (going into the user's setups, their part is the body), so those it keeps: settings with none
+ * chosen would go into the user's setups where the document has any, and drop the body picked.
+ */
+export const settingsForPickedBody = (
+  body: ChosenBody | null,
+  toolCrib: Crib,
+  ruleSetId: string | null = null,
+): PartSettings => ({ ...settingsForBody(body, toolCrib, null, ruleSetId), setupMode: 'create' })
 
 /**
  * Settings for a body opened before, as its kept draft says (its edits where it has any): material,
@@ -103,6 +121,54 @@ export const settingsWithKept = (settings: PartSettings, kept: StoredDraft): Par
 }
 
 /**
+ * Whether the part's kept draft is reopened as Next sends `settings` (Paul, 2026-12-11: start a
+ * part, plan another, come back to the first where it got to): a draft worked on before, sent into
+ * the same setups of the part (`own`, its setups' ids) or creating them as before, with the same
+ * stock body, and creating them, held the same way. Material and libraries changed are edits on it.
+ */
+export const resumesKept = (
+  kept: StoredDraft | null,
+  settings: Pick<PartSettings, 'setupMode' | 'leftOutSetups' | 'stock' | 'workholding'>,
+  own: ReadonlyArray<string>,
+  analyzed: boolean,
+): boolean => {
+  // Analyzed again since (a Toolpath update marked it stale): the draft names the old regions.
+  if (!analyzed || !kept || (kept.saved.version === 0 && !kept.edits) || !kept.setupMode) {
+    return false
+  }
+  if (kept.setupMode !== settings.setupMode) {
+    return false
+  }
+  // `own` in its own order either way, so the two join alike where the same are ticked.
+  const ticks = (leftOut: ReadonlyArray<string>) =>
+    own.filter((id) => !leftOut.includes(id)).join(' ')
+  if (
+    settings.setupMode === 'fusion' &&
+    ticks(kept.leftOutSetups ?? []) !== ticks(settings.leftOutSetups)
+  ) {
+    return false
+  }
+  if ((kept.stock?.token ?? null) !== (settings.stock?.token ?? null)) {
+    return false
+  }
+  return (
+    settings.setupMode === 'fusion' ||
+    (kept.workholding ?? DEFAULT_WORKHOLDING) === settings.workholding
+  )
+}
+
+/**
+ * The setups left out as a part arrives in Settings from another (`own`: its setups' ids), with
+ * those it was last sent with (`keptLeftOut`) ticked beside those ticked on the way: a setup is
+ * left out only where it was last time and is now, so the one just clicked stays ticked.
+ */
+export const ticksOnArrival = (
+  leftOut: ReadonlyArray<string>,
+  own: ReadonlyArray<string>,
+  keptLeftOut: ReadonlyArray<string>,
+): Array<string> => leftOut.filter((id) => !own.includes(id) || keptLeftOut.includes(id))
+
+/**
  * How the part is held as Toolpath plans it. Creating setups, as chosen in Settings. Going into the
  * user's setups, as they hold it: the Engine takes no fixture body, so it plans with none (`thinAir`) rather than
  * a vise of its own; the fixtures stay in the user's setups.
@@ -120,56 +186,20 @@ export const tickedSetups = <T extends Pick<FusionSetup, 'id'>>(
 ): Array<T> => setups.filter((setup) => !leftOut.includes(setupKey(setup)))
 
 /**
- * The bodies every ticked setup machines, in the first one's order: the part body, where there is
- * one. A fixture or vise modelled in one setup but not another drops out; two bodies in every setup
- * are both offered.
- */
-export const partBodiesOf = (
-  setups: ReadonlyArray<DocumentSetup>,
-  leftOut: ReadonlyArray<string>,
-): Array<ChosenBody> => {
-  const ticked = tickedSetups(setups, leftOut)
-  const [first, ...rest] = ticked
-  if (!first) {
-    return []
-  }
-  return first.bodies.filter((body) =>
-    rest.every((setup) => setup.bodies.some((other) => other.token === body.token)),
-  )
-}
-
-/**
- * The part body going into the user's setups: the one the ticked setups machine, the one chosen
- * among several where it is one of them, else none.
- */
-export const partBodyFromSetups = (
-  choices: ReadonlyArray<ChosenBody>,
-  chosen: ChosenBody | null,
-): ChosenBody | null =>
-  choices.length === 1
-    ? choices[0]!
-    : (choices.find((body) => body.token === chosen?.token) ?? null)
-
-/**
- * Why Next can't analyze the part yet, or null. Going into the user's setups (`theirs`: how many are
- * ticked, and the bodies they all machine), the body is theirs.
+ * Why Next can't analyze the part yet, or null. Going into the user's setups (`theirs`: how many of
+ * the sent part's are ticked), the part body is the one they machine.
  */
 export const nextBlocked = (
   settings: PartSettings,
-  theirs: { ticked: number; bodies: number } | null = null,
+  theirs: { ticked: number } | null = null,
 ): string | null => {
-  if (theirs && theirs.ticked === 0) {
-    return 'Tick a setup first'
-  }
-  if (theirs && theirs.bodies === 0) {
-    return 'The ticked setups machine no body in common'
+  if (theirs) {
+    return theirs.ticked === 0 ? 'Tick a setup first' : null
   }
   if (!settings.body) {
-    return theirs ? 'Choose which body is the part' : 'Select the part body first'
+    return 'Select the part body first'
   }
-  return !theirs && settings.stock?.token === settings.body.token
-    ? 'The stock can’t be the part body'
-    : null
+  return settings.stock?.token === settings.body.token ? 'The stock can’t be the part body' : null
 }
 
 /** The part's inputs with Settings' material and crib, or null where they already say so. */

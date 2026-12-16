@@ -1,11 +1,12 @@
 import type { FeatureSheets } from '@toolpath/dfm/model'
-import type { EnginePlan } from '@toolpath/plan'
+import { type EnginePlan, sameJson } from '@toolpath/plan'
 import { ArrowUUpLeftIcon, ArrowUUpRightIcon } from '@phosphor-icons/react'
 import { Button } from '@toolpath/ui'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 
 import { backend, fetchJson } from '../backend/backend'
 import { timed, timing } from '../backend/diagnostics'
+import { useFusionAgain } from '../backend/fusion-again'
 import { usePaletteWidth } from '../backend/palette-width'
 import type { FusionContext, JobEvent, JobKind, PartFiles } from '../backend/types'
 import { useUnits } from '../quoting/common/units-context'
@@ -109,9 +110,18 @@ export interface PlanPageProps {
   onFiles: (files: PartFiles) => void
   /** Another part body picked in Settings (null: cleared): analyzed only on Next, back in Settings. */
   onOtherBody: (body: ChosenBody | null, toolCrib: Crib) => void
+  /** Another part's setups ticked in Settings: back to Settings before analysis, on that part. */
+  onOtherPart: (leftOut: Array<string>, toolCrib: Crib) => void
 }
 
-export const PlanPage = ({ files, report, start, onFiles, onOtherBody }: PlanPageProps) => {
+export const PlanPage = ({
+  files,
+  report,
+  start,
+  onFiles,
+  onOtherBody,
+  onOtherPart,
+}: PlanPageProps) => {
   // The last plan of the user's draft: Toolpath's own plans, for Auto plan, are kept apart.
   const latest = userPlans(files.plans).at(-1) ?? null
   const [enginePlan, setEnginePlan] = useState<EnginePlan | null>(null)
@@ -203,16 +213,25 @@ export const PlanPage = ({ files, report, start, onFiles, onOtherBody }: PlanPag
 
   const [context, setContext] = useState<FusionContext | null>(null)
   const [contextError, setContextError] = useState<string | null>(null)
+  // Read again whenever the palette is shown again or clicked into (`useFusionAgain`): the setups
+  // Settings lists are the document's as they stand, saved or not. The same read keeps the one
+  // object, so nothing that follows it moves.
+  const fusionAgain = useFusionAgain()
   useEffect(() => {
     let cancelled = false
     backend.fusionContext(files.key).then(
-      (read) => !cancelled && setContext(read),
+      (read) => {
+        if (!cancelled) {
+          setContext((was) => (sameJson(was, read) ? was : read))
+          setContextError(null)
+        }
+      },
       (e: Error) => !cancelled && setContextError(e.message),
     )
     return () => {
       cancelled = true
     }
-  }, [files.key])
+  }, [files.key, fusionAgain])
 
   const [faceGraph, setFaceGraph] = useState<FaceGraph | null>(null)
   const { units } = useUnits()
@@ -223,8 +242,15 @@ export const PlanPage = ({ files, report, start, onFiles, onOtherBody }: PlanPag
       ),
     [report, enginePlan, autoPlan, faceGraph, sheets, units],
   )
-  // Next starts fresh (`freshDraft`): the draft kept for the part isn't reopened, only its inputs.
-  const [opened] = useState(() => freshDraft(parseStoredDraft(files.draft)))
+  // Next starts fresh (`freshDraft`): the draft kept for the part isn't reopened, only its inputs;
+  // unless the part is sent as it was before (`start.resume`, `resumesKept`): then its kept draft
+  // reopens as it was, folders and edits, on Plan, or on Review where Settings' Review tab opened it
+  // (`start.openOn`) and its plan is still the draft's.
+  const resumed = start.resume === true
+  const [opened] = useState(() => {
+    const kept = parseStoredDraft(files.draft)
+    return resumed ? kept : freshDraft(kept)
+  })
   const draft = useLocalDraft(files.key, opened, inputs?.rules ?? null)
   const { job, planMade } = usePartJob(files.key, PLAN_JOBS, onFiles)
   const { job: autoJob } = usePartJob(files.key, AUTO_JOBS, onFiles)
@@ -327,7 +353,10 @@ export const PlanPage = ({ files, report, start, onFiles, onOtherBody }: PlanPag
   useEffect(() => {
     if ((context || contextError) && inputs && startApplied && !seededOnRead.current) {
       seededOnRead.current = true
-      seedFromSetups(setupMode)
+      // Reopened as kept: its folders are as the user left them, seeded then.
+      if (!resumed) {
+        seedFromSetups(setupMode)
+      }
       setSeeded(true)
     }
   })
@@ -361,6 +390,7 @@ export const PlanPage = ({ files, report, start, onFiles, onOtherBody }: PlanPag
     seedFromSetups('fusion', tickedSetups(all, leftOut))
   }
   const goTo = (next: Step) => {
+    backToKept.current = false
     if (next === 'directions') {
       seedFromSetups(setupMode)
     }
@@ -373,6 +403,20 @@ export const PlanPage = ({ files, report, start, onFiles, onOtherBody }: PlanPag
     // Plans from before workholding was chosen were all made in a vise.
     (latest.meta.workholding ?? DEFAULT_WORKHOLDING) === workholding &&
     enginePlan?.planId === latest?.planId
+
+  // Opened from Settings' Review tab: on Review once its plan, still the draft's, is read (it may
+  // still be planning, its job carrying on while the part was closed). Not once the user moves on,
+  // nor once the draft is edited: an Undo back to the planned draft never jumps there unasked.
+  const backToKept = useRef(resumed && start.openOn === 'review')
+  useEffect(() => {
+    if (draft.unsaved) {
+      backToKept.current = false
+    }
+    if (backToKept.current && step === 'directions' && planIsOfSaved) {
+      backToKept.current = false
+      setStep('review')
+    }
+  }, [step, planIsOfSaved, draft.unsaved])
 
   const busy = job?.state === 'running'
   // Confirm plan's job has made its plan, the last one, and is calculating its toolpaths.
@@ -777,7 +821,12 @@ export const PlanPage = ({ files, report, start, onFiles, onOtherBody }: PlanPag
                   draft.setRuleSetId(ruleSetId)
                 },
               }}
-              setups={context ? context.setups : contextError ? [] : null}
+              // Every part's setups stay listed: ticking another part's opens that one instead.
+              setups={context ? context.documentSetups : contextError ? [] : null}
+              open={{
+                setups: (context?.setups ?? []).map(setupKey),
+                onOtherPart: (leftOut) => onOtherPart(leftOut, draft.draft.inputs.toolCrib),
+              }}
               fusion={context}
               fusionError={
                 contextError ??
