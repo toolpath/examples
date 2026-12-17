@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import stat
 import urllib.error
@@ -10,33 +11,91 @@ import urllib.request
 import pytest
 
 from toolpathplanner_lib import file_server, part_cache, settings
+from toolpathplanner_lib.sign_in import Account
+
+ACME = Account('a@example.com', 'Ada', 'org-1', 'Acme')
 
 
 # ── settings ───────────────────────────────────────────────────────
 
-class TestSettings:
-    def test_defaults_to_staging_with_no_key(self, tmp_path):
-        s = settings.load(str(tmp_path / 'missing.json'))
-        assert s.environment == 'staging'
-        assert s.engine_url == 'https://api.staging.toolpath.com'
-        assert s.api_key is None
+PROD = settings.engine({})
+STAGING = settings.engine({'api_url': 'https://api.staging.toolpath.com', 'oauth_client_id': 'tpc_stage'})
 
-    def test_round_trip_keeps_a_key_per_environment(self, tmp_path):
+
+class TestEngine:
+    def test_defaults_to_production_and_its_client(self):
+        assert PROD == settings.Engine('https://api.toolpath.com', 'https://portal.toolpath.com',
+                                       'tpc_48b485d3d27bb920')
+        assert PROD.name == 'production'
+
+    def test_config_points_it_elsewhere_with_portal_beside_the_api(self):
+        assert STAGING == settings.Engine('https://api.staging.toolpath.com',
+                                          'https://portal.staging.toolpath.com', 'tpc_stage')
+        assert STAGING.name == 'staging'
+
+    def test_portal_url_named_outright_and_trailing_slashes_dropped(self):
+        e = settings.engine({'api_url': 'http://localhost:4000/', 'portal_url': 'http://localhost:3000/'})
+        assert (e.api_url, e.portal_url) == ('http://localhost:4000', 'http://localhost:3000')
+        assert e.name == 'localhost_4000'
+
+    def test_an_api_url_portal_cant_be_found_from_says_so(self):
+        with pytest.raises(ValueError, match='portal_url'):
+            settings.engine({'api_url': 'http://localhost:4000'})
+
+    def test_empty_client_id_cannot_sign_in(self):
+        e = settings.engine({'oauth_client_id': ''})
+        assert settings.Settings().public_view(e)['canSignIn'] is False
+
+    def test_reads_config_json(self, monkeypatch):
+        monkeypatch.setattr(settings, 'load_config', lambda: {'oauth_client_id': 'tpc_x'})
+        assert settings.engine().client_id == 'tpc_x'
+
+
+class TestSettings:
+    def test_no_file_is_signed_out(self, tmp_path):
+        s = settings.load(str(tmp_path / 'missing.json'))
+        assert s.sign_in_for(PROD) is None
+        assert s.public_view(PROD) == {'engineUrl': 'https://api.toolpath.com', 'hasKey': False,
+                                       'account': None, 'canSignIn': True}
+
+    def test_round_trip_keeps_a_sign_in_per_engine(self, tmp_path):
         path = str(tmp_path / 'sub' / 's.json')
-        s = settings.apply_update(settings.Settings(), {'environment': 'staging', 'apiKey': 'tp_stage'})
-        s = settings.apply_update(s, {'environment': 'production', 'apiKey': 'tp_prod'})
+        s = settings.signed_in(settings.Settings(), PROD, 'tp_prod', ACME)
+        s = settings.signed_in(s, STAGING, 'tp_stage', Account(None, None, 'org-2', None))
         settings.save(s, path)
         back = settings.load(path)
-        assert back.environment == 'production'
-        assert back.api_key == 'tp_prod'
-        assert back.api_keys == {'staging': 'tp_stage', 'production': 'tp_prod'}
+        assert back.sign_in_for(PROD) == settings.SignIn('tp_prod', ACME)
+        assert back.sign_in_for(STAGING) == settings.SignIn('tp_stage', Account(None, None, 'org-2', None))
+
+    def test_signing_in_again_replaces_the_key(self):
+        s = settings.signed_in(settings.Settings(), PROD, 'tp_old', ACME)
+        s = settings.signed_in(s, PROD, 'tp_new', ACME)
+        assert s.sign_in_for(PROD).api_key == 'tp_new'
+
+    def test_sign_out_forgets_only_that_engine(self):
+        s = settings.signed_in(settings.signed_in(settings.Settings(), PROD, 'a', ACME), STAGING, 'b', ACME)
+        out = settings.signed_out(s, PROD)
+        assert out.sign_in_for(PROD) is None
+        assert out.sign_in_for(STAGING).api_key == 'b'
+
+    def test_sign_ins_from_before_config_named_the_engine_still_load(self, tmp_path):
+        p = tmp_path / 's.json'
+        p.write_text(json.dumps({
+            'environment': 'staging',
+            'apiKeys': {'staging': 'tp_stage', 'production': 'tp_prod', 'moon': 'x'},
+            'accounts': {'production': ACME.to_json()},
+        }))
+        s = settings.load(str(p))
+        assert s.sign_in_for(PROD) == settings.SignIn('tp_prod', ACME)
+        assert s.sign_in_for(STAGING) == settings.SignIn('tp_stage', None)
+        assert len(s.sign_ins) == 2
 
     def test_reads_the_pre_rename_file_until_saved_under_the_new_name(self, tmp_path):
         old, new = str(tmp_path / 'old.json'), str(tmp_path / 'new.json')
-        settings.save(settings.Settings(api_keys={'staging': 'tp_old'}), old)
-        assert settings.load(new, legacy=old).api_key == 'tp_old'
-        settings.save(settings.Settings(api_keys={'staging': 'tp_new'}), new)
-        assert settings.load(new, legacy=old).api_key == 'tp_new'
+        settings.save(settings.signed_in(settings.Settings(), PROD, 'tp_old', ACME), old)
+        assert settings.load(new, legacy=old).sign_in_for(PROD).api_key == 'tp_old'
+        settings.save(settings.signed_in(settings.Settings(), PROD, 'tp_new', ACME), new)
+        assert settings.load(new, legacy=old).sign_in_for(PROD).api_key == 'tp_new'
 
     def test_default_paths_are_renamed(self):
         assert os.path.basename(settings.default_path()) == 'planner.json'
@@ -44,34 +103,19 @@ class TestSettings:
 
     def test_file_is_owner_only(self, tmp_path):
         path = str(tmp_path / 's.json')
-        settings.save(settings.Settings(api_keys={'staging': 'tp_x'}), path)
+        settings.save(settings.signed_in(settings.Settings(), PROD, 'tp_x', ACME), path)
         assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
 
     def test_public_view_never_contains_the_key(self):
-        s = settings.Settings(api_keys={'staging': 'tp_secret_value'})
-        view = s.public_view()
+        s = settings.signed_in(settings.Settings(), PROD, 'tp_secret_value', ACME)
+        view = s.public_view(PROD)
         assert 'tp_secret_value' not in repr(view)
-        assert view['hasKey'] == {'staging': True, 'production': False}
+        assert view['hasKey'] is True
+        assert view['account'] == {'email': 'a@example.com', 'name': 'Ada', 'orgId': 'org-1', 'orgName': 'Acme'}
 
-    def test_blank_key_keeps_the_stored_one(self):
-        s = settings.Settings(api_keys={'staging': 'tp_keep'})
-        assert settings.apply_update(s, {'apiKey': '   '}).api_key == 'tp_keep'
-
-    def test_clear_key_removes_only_that_environment(self):
-        s = settings.Settings(api_keys={'staging': 'a', 'production': 'b'})
-        out = settings.apply_update(s, {'environment': 'staging', 'clearKey': True})
-        assert out.api_keys == {'production': 'b'}
-
-    def test_unknown_environment_is_refused(self):
-        with pytest.raises(ValueError):
-            settings.apply_update(settings.Settings(), {'environment': 'dev'})
-
-    def test_unknown_environment_in_file_falls_back_to_staging(self, tmp_path):
-        p = tmp_path / 's.json'
-        p.write_text('{"environment": "moon", "apiKeys": {"moon": "x", "staging": "y"}}')
-        s = settings.load(str(p))
-        assert s.environment == 'staging'
-        assert s.api_keys == {'staging': 'y'}
+    def test_another_engines_sign_in_is_not_this_ones(self):
+        s = settings.signed_in(settings.Settings(), STAGING, 'tp_stage', ACME)
+        assert s.public_view(PROD)['hasKey'] is False
 
 
 # ── part cache ─────────────────────────────────────────────────────

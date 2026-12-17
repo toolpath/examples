@@ -11,7 +11,8 @@ Install
 
 Use
 - Open the Manufacture workspace. The Toolpath logo is in Milling > Setup.
-- The first time, it asks for your Toolpath API key. Staging is the default.
+- The first time, click Sign in with Toolpath: your browser opens, you choose your team,
+  and the add-in gets an API key of your own.
   The key is saved in your home folder (.toolpath/planner.json), not in the add-in.
 
 Update

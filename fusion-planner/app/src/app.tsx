@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { backend, fetchJson, onJob, onPush } from './backend/backend'
 import { timing } from './backend/diagnostics'
 import { setDark } from './backend/fusion-theme'
-import type { BackendState, JobEvent, PartFiles } from './backend/types'
+import type { BackendState, JobEvent, PartFiles, SignedOutPush } from './backend/types'
 
 import { PlanPage } from './planner/plan-page'
 import {
@@ -50,6 +50,8 @@ const Pages = () => {
   const [state, setState] = useState<BackendState | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [showConnection, setShowConnection] = useState(false)
+  // Why Connection is showing, where the Engine refused the key and Python forgot it.
+  const [signedOut, setSignedOut] = useState<string | null>(null)
   const [job, setJob] = useState<JobEvent | null>(null)
   const [part, setPart] = useState<OpenPart | null>(null)
   /** What Settings starts with before a part is analyzed; a new value starts it afresh. */
@@ -77,6 +79,16 @@ const Pages = () => {
     )
   }, [])
   useEffect(refresh, [refresh])
+  // The Engine refused the key (401): Python has forgotten it, and Connection asks to sign in again.
+  useEffect(
+    () =>
+      onPush('signed_out', (data) => {
+        const { settings, message } = data as SignedOutPush
+        setState((was) => (was ? { ...was, settings } : was))
+        if (!settings.hasKey) setSignedOut(message)
+      }),
+    [],
+  )
   // Light or dark as Fusion is: told again whenever its theme changes.
   useEffect(
     () => onPush('theme', (data) => setDark((data as { dark?: unknown }).dark === true)),
@@ -206,14 +218,16 @@ const Pages = () => {
   if (error) return <p className="p-6 text-sm">{error}</p>
   if (!state || !startFrom)
     return <p className="p-6 text-sm text-gray-500 dark:text-zinc-300">Connecting to Fusion…</p>
-  const needsKey = !state.settings.hasKey[state.settings.environment]
+  const needsKey = !state.settings.hasKey
   if (needsKey || showConnection)
     return (
       <SettingsPanel
         settings={state.settings}
+        notice={needsKey ? signedOut : null}
         onSaved={(settings) => {
           setState({ ...state, settings })
           setShowConnection(false)
+          setSignedOut(null)
         }}
         onClose={needsKey ? undefined : () => setShowConnection(false)}
       />
@@ -240,7 +254,7 @@ const Pages = () => {
       document={state.bodies.document}
       initial={startFrom.settings}
       job={job}
-      environment={state.settings.environment}
+      connection={state.settings.account?.orgName ?? 'Toolpath'}
       onConnection={() => setShowConnection(true)}
       onNext={(settings) => {
         opening.current = settings

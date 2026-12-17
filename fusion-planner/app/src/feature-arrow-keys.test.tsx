@@ -93,7 +93,12 @@ vi.mock('./api/fusion-bridge', () => ({
     switch (action) {
       case 'get_state':
         return {
-          settings: { environment: 'staging', hasKey: { staging: true, production: false } },
+          settings: {
+            engineUrl: 'https://api.toolpath.com',
+            hasKey: true,
+            account: null,
+            canSignIn: true,
+          },
           bodies: {
             document: 'Bracket',
             bodies: [{ token: 'tok-bracket', name: 'Bracket', path: 'Bracket', visible: true }],

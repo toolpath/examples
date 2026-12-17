@@ -3,12 +3,28 @@
 
 import type { Workholding } from '../planner/engine-defaults'
 
-export type Environment = 'staging' | 'production'
+/** Who signed in with Toolpath, for Connection to show. */
+export interface Account {
+  email: string | null
+  name: string | null
+  orgId: string
+  orgName: string | null
+}
 
+/** Python's `signed_out` push: the Engine refused the key, which is forgotten. */
+export interface SignedOutPush {
+  settings: PublicSettings
+  message: string
+}
+
+/** The Engine config.json names, and whether this computer is signed in to it. */
 export interface PublicSettings {
-  environment: Environment
   engineUrl: string
-  hasKey: Record<Environment, boolean>
+  hasKey: boolean
+  /** Who signed in; null when signed out, or for a key pasted before sign-in existed. */
+  account: Account | null
+  /** Whether config.json has an `oauth_client_id` to sign in with. */
+  canSignIn: boolean
 }
 
 export interface BodyRow {
@@ -90,6 +106,7 @@ export type JobKind =
   | 'generate'
   | 'pick'
   | 'library_index'
+  | 'sign_in'
 export type JobState = 'running' | 'done' | 'failed'
 
 export interface JobEvent {

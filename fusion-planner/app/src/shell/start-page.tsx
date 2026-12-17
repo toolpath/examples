@@ -32,7 +32,8 @@ export interface StartPageProps {
   job: JobEvent | null
   onNext: (settings: PartSettings) => void
   onConnection: () => void
-  environment: string
+  /** What the Connection button names: the team signed in for. */
+  connection: string
 }
 
 /**
@@ -47,7 +48,7 @@ export const StartPage = ({
   job,
   onNext,
   onConnection,
-  environment,
+  connection,
 }: StartPageProps) => {
   usePaletteWidth('narrow')
   const [settings, setSettings] = useState<PartSettings>(initial)
@@ -246,7 +247,7 @@ export const StartPage = ({
           status={status}
           statusAction={
             <Button variant="muted" size="sm" className="shrink-0" onClick={onConnection}>
-              Connection · {environment}
+              Connection · {connection}
             </Button>
           }
           stepActions={

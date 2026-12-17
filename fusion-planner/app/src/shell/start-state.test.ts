@@ -30,7 +30,12 @@ describe('openingWords', () => {
 
 const state = (bodies: number, selectedBody: string | null = null): BackendState =>
   ({
-    settings: { environment: 'staging', hasKey: { staging: true } },
+    settings: {
+      engineUrl: 'https://api.toolpath.com',
+      hasKey: true,
+      account: null,
+      canSignIn: true,
+    },
     bodies: {
       document: 'Bladev2',
       bodies: Array.from({ length: bodies }, (_, i) => ({

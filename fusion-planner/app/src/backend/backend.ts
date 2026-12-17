@@ -7,7 +7,6 @@ import {
   type BodiesInfo,
   type BodyContext,
   type DocumentSetup,
-  type Environment,
   type FusionContext,
   isRefusal,
   type JobEvent,
@@ -50,8 +49,17 @@ type Started = { job: string }
 
 export const backend = {
   state: () => call<BackendState>('get_state'),
-  saveSettings: (update: { environment?: Environment; apiKey?: string; clearKey?: boolean }) =>
-    call<{ settings: PublicSettings }>('save_settings', update),
+  /** Forget the key and who signed in. */
+  signOut: () => call<{ settings: PublicSettings }>('sign_out'),
+  /**
+   * Sign in with Toolpath in the browser: the settings with the new key once the browser comes
+   * back, or `cancelled` (in the browser, or `cancelSignIn`).
+   */
+  signIn: () =>
+    call<Started>('sign_in').then((started) =>
+      jobResult<{ settings: PublicSettings } | { cancelled: true }>(started.job, SIGN_IN_WAIT_MS),
+    ),
+  cancelSignIn: () => call<{ ok: true }>('cancel_sign_in'),
   bodies: () => call<{ bodies: BodiesInfo; selectedBody: string | null }>('list_bodies'),
   /** How the user moves the view in Fusion (Preferences > General). */
   navigation: () => call<{ navigation: Navigation }>('navigation'),
@@ -181,8 +189,11 @@ const ended = (e: JobEvent) => {
  */
 export const JOB_WAIT_MS = 60_000
 
+/** A sign-in waits on the person in the browser: Python gives up after 5 minutes, this a little later. */
+const SIGN_IN_WAIT_MS = 330_000
+
 /** What the job `id` answered once done; its error once failed. */
-function jobResult<T>(id: string): Promise<T> {
+function jobResult<T>(id: string, waitMs = JOB_WAIT_MS): Promise<T> {
   return new Promise<JobEvent>((resolve, reject) => {
     const end = endedJobs.get(id)
     if (end) {
@@ -193,7 +204,7 @@ function jobResult<T>(id: string): Promise<T> {
     const timer = setTimeout(() => {
       endWaiting.delete(id)
       reject(new BackendError('Fusion didn’t answer: try again'))
-    }, JOB_WAIT_MS)
+    }, waitMs)
     endWaiting.set(id, (e) => {
       clearTimeout(timer)
       resolve(e)

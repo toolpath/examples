@@ -1,0 +1,498 @@
+<!doctype html>
+<!--
+  What the palette shows until its React app is built: a fresh clone has no app/dist/ (gitignored).
+  Chosen by code/toolpathplanner_lib/palette_page.py, which passes ?theme=light|dark (Fusion's)
+  and ?folder= (where the build runs). Styled as the palette's Connection page: Toolpath's grey,
+  a white bar with its own × (Fusion's Close is off), and the palette's 85% saturation.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Toolpath Planner</title>
+    <script>
+      // Fusion's theme before first paint, as app/index.html does.
+      try {
+        if (new URLSearchParams(location.search).get('theme') === 'dark') {
+          document.documentElement.classList.add('dark')
+        }
+      } catch (_) {}
+    </script>
+    <style>
+      :root {
+        color-scheme: light;
+        --page: #f3f4f6;
+        --bar: #ffffff;
+        --line: #c4c7d4;
+        --card: #ffffff;
+        --card-line: #dcdee5;
+        --title: #2b2e3a;
+        --text: #4d5168;
+        --quiet: #71768d;
+        /* Commands read as a terminal: dark with light text, in either theme. */
+        --code-bg: #1a1c23;
+        --code: #eeeeee;
+        --code-quiet: #959bb1;
+        --code-hover: #2b2e3a;
+        --step: #68b688;
+        /* The palette's attention amber (app/src/styles/index.css): its warnings' colour. */
+        --attention: #a87200;
+        --button: #ffffff;
+        --button-line: #c4c7d4;
+        --button-text: #3c4051;
+      }
+      html.dark {
+        color-scheme: dark;
+        --page: #1e1e1e;
+        --bar: #2f2f2f;
+        --line: #3d3d3d;
+        --card: #282828;
+        --card-line: #3d3d3d;
+        --title: #eeeeee;
+        --text: #c6c6c6;
+        --quiet: #aeaeae;
+        --code-bg: #141414;
+        --code: #eeeeee;
+        --code-quiet: #939393;
+        --code-hover: #2f2f2f;
+        --attention: #ffe066;
+        --button: #2f2f2f;
+        --button-line: #4b4b4b;
+        --button-text: #e1e1e1;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        background: var(--page);
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        font:
+          14px/1.5 'Open Sans',
+          ui-sans-serif,
+          system-ui,
+          -apple-system,
+          'Segoe UI',
+          sans-serif;
+        color: var(--text);
+        -webkit-font-smoothing: antialiased;
+        filter: saturate(0.85);
+      }
+      header {
+        display: flex;
+        align-items: center;
+        height: 40px;
+        flex: none;
+        padding: 0 8px 0 16px;
+        background: var(--bar);
+        border-bottom: 1px solid var(--line);
+      }
+      header h2 {
+        flex: 1;
+        margin: 0;
+        font-size: 14px;
+        font-weight: 500;
+        color: var(--title);
+      }
+      .close {
+        display: grid;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border: 0;
+        border-radius: 6px;
+        background: none;
+        color: var(--quiet);
+        cursor: pointer;
+      }
+      .close:hover {
+        background: var(--page);
+        color: var(--title);
+      }
+      .close svg {
+        width: 16px;
+        height: 16px;
+      }
+      main {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        display: flex;
+        padding: 32px 20px;
+      }
+      .content {
+        margin: auto;
+        width: 100%;
+        max-width: 340px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 20px;
+      }
+      .mark {
+        display: grid;
+        place-items: center;
+        width: 56px;
+        height: 56px;
+        border-radius: 50%;
+        background: color-mix(in srgb, var(--attention) 14%, transparent);
+        color: var(--attention);
+      }
+      .mark svg {
+        width: 32px;
+        height: 32px;
+      }
+      .intro {
+        text-align: center;
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: 18px;
+        font-weight: 700;
+        color: var(--title);
+      }
+      .intro p {
+        margin: 0;
+      }
+      ol {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      li {
+        display: flex;
+        gap: 12px;
+        padding: 12px;
+        border-radius: 8px;
+        background: var(--card);
+        border: 1px solid var(--card-line);
+      }
+      .num {
+        flex: none;
+        display: grid;
+        place-items: center;
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        background: color-mix(in srgb, var(--step) 18%, transparent);
+        color: var(--step);
+        font-size: 12px;
+        font-weight: 700;
+      }
+      .step {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .step p {
+        margin: 1px 0 0;
+        color: var(--title);
+        font-weight: 600;
+      }
+      .code {
+        position: relative;
+      }
+      code {
+        display: block;
+        padding: 9px 38px 9px 11px;
+        border-radius: 6px;
+        background: var(--code-bg);
+        color: var(--code);
+        font:
+          12px/1.5 'Roboto Mono',
+          ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          Consolas,
+          monospace;
+        user-select: all;
+        -webkit-user-select: all;
+      }
+      /* Lines break between words only, never at a flag's hyphen; a word too long for the line (the
+     folder's path) breaks anywhere. Set by the script below. */
+      code .word {
+        white-space: nowrap;
+      }
+      code .word.long {
+        white-space: normal;
+        word-break: break-all;
+      }
+      .copy {
+        position: absolute;
+        top: 4px;
+        right: 4px;
+        display: grid;
+        place-items: center;
+        width: 26px;
+        height: 26px;
+        padding: 0;
+        border-radius: 5px;
+        border: 0;
+        background: none;
+        color: var(--code-quiet);
+        cursor: pointer;
+      }
+      .copy:hover {
+        background: var(--code-hover);
+        color: var(--code);
+      }
+      .copy svg {
+        width: 15px;
+        height: 15px;
+      }
+      .copy .check {
+        display: none;
+      }
+      .copy.done {
+        color: var(--step);
+      }
+      .copy.done .clip {
+        display: none;
+      }
+      .copy.done .check {
+        display: block;
+      }
+      .note {
+        margin: 0;
+        text-align: center;
+        font-size: 12px;
+        color: var(--quiet);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h2>Toolpath Planner</h2>
+      <button class="close" type="button" aria-label="Close" title="Close" onclick="closePalette()">
+        <svg
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+        >
+          <path d="M4 4l8 8M12 4l-8 8" />
+        </svg>
+      </button>
+    </header>
+    <main>
+      <div class="content">
+        <div class="mark">
+          <!-- Phosphor WarningCircle (fill), MIT licensed. -->
+          <svg viewBox="0 0 256 256" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm-8,56a8,8,0,0,1,16,0v56a8,8,0,0,1-16,0Zm8,104a12,12,0,1,1,12-12A12,12,0,0,1,128,184Z"
+            />
+          </svg>
+        </div>
+        <div class="intro">
+          <h1>Toolpath Planner isn&rsquo;t set up yet</h1>
+          <p>Run these once in a terminal:</p>
+        </div>
+        <ol>
+          <li>
+            <span class="num">1</span>
+            <div class="step">
+              <p>Go to the project</p>
+              <div class="code">
+                <code id="cd"></code
+                ><button class="copy" type="button" data-for="cd" aria-label="Copy" title="Copy">
+                  <svg
+                    class="clip"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.4"
+                    stroke-linejoin="round"
+                  >
+                    <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+                    <path
+                      d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"
+                    /></svg
+                  ><svg
+                    class="check"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M3.5 8.5l3 3 6-7" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </li>
+          <li>
+            <span class="num">2</span>
+            <div class="step">
+              <p>Install</p>
+              <div class="code">
+                <code id="install">pnpm install --frozen-lockfile</code
+                ><button
+                  class="copy"
+                  type="button"
+                  data-for="install"
+                  aria-label="Copy"
+                  title="Copy"
+                >
+                  <svg
+                    class="clip"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.4"
+                    stroke-linejoin="round"
+                  >
+                    <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+                    <path
+                      d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"
+                    /></svg
+                  ><svg
+                    class="check"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M3.5 8.5l3 3 6-7" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </li>
+          <li>
+            <span class="num">3</span>
+            <div class="step">
+              <p>Build</p>
+              <div class="code">
+                <code id="build">pnpm --filter @toolpath/example-fusion-planner build</code
+                ><button class="copy" type="button" data-for="build" aria-label="Copy" title="Copy">
+                  <svg
+                    class="clip"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.4"
+                    stroke-linejoin="round"
+                  >
+                    <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+                    <path
+                      d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"
+                    /></svg
+                  ><svg
+                    class="check"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M3.5 8.5l3 3 6-7" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </li>
+        </ol>
+        <p class="note">Then reopen this panel. Needs Node.js and pnpm.</p>
+      </div>
+    </main>
+    <script>
+      // The folder the add-in found the build should run in (palette_page.py), quoted for the shell.
+      var folder = new URLSearchParams(location.search).get('folder') || 'path/to/toolpath-examples'
+      document.getElementById('cd').textContent = 'cd "' + folder + '"'
+
+      // Each command's words in their own spans (`.word`), so lines break only between them. The
+      // copied text is the code's textContent: the words and the spaces between them, unchanged.
+      // Longer than a line holds (about 35 characters): only a folder's path, in practice.
+      var LONG_WORD = 34
+      document.querySelectorAll('code').forEach(function (code) {
+        var words = code.textContent.split(' ')
+        code.textContent = ''
+        words.forEach(function (word, index) {
+          if (index > 0) code.appendChild(document.createTextNode(' '))
+          var span = document.createElement('span')
+          span.className = word.length > LONG_WORD ? 'word long' : 'word'
+          span.textContent = word
+          code.appendChild(span)
+        })
+      })
+
+      // Pushes from the add-in (palette.sendInfoToHTML), as the app takes them (app/src/api/fusion-bridge.ts):
+      // `theme` when Fusion's light or dark changes, so this page follows it as the app does.
+      window.fusionJavaScriptHandler = {
+        handle: function (action, data) {
+          if (action === 'theme') {
+            try {
+              document.documentElement.classList.toggle('dark', JSON.parse(data).dark === true)
+            } catch (_) {}
+          }
+          return 'OK'
+        },
+      }
+
+      function closePalette() {
+        if (typeof adsk !== 'undefined') adsk.fusionSendData('close_palette', '{}')
+      }
+
+      // Fusion's palette is a file:// page, where the async clipboard can be refused: fall back to a
+      // selected textarea and execCommand.
+      function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          return navigator.clipboard.writeText(text).catch(function () {
+            return legacyCopy(text)
+          })
+        }
+        return legacyCopy(text)
+      }
+      function legacyCopy(text) {
+        var area = document.createElement('textarea')
+        area.value = text
+        area.style.position = 'fixed'
+        area.style.opacity = '0'
+        document.body.appendChild(area)
+        area.select()
+        var ok = document.execCommand('copy')
+        area.remove()
+        return ok ? Promise.resolve() : Promise.reject(new Error('copy refused'))
+      }
+      document.querySelectorAll('.copy').forEach(function (button) {
+        button.addEventListener('click', function () {
+          copyText(document.getElementById(button.dataset.for).textContent).then(
+            function () {
+              button.classList.add('done')
+              button.title = 'Copied'
+              setTimeout(function () {
+                button.classList.remove('done')
+                button.title = 'Copy'
+              }, 1500)
+            },
+            function () {
+              // Copying refused: the command is selected whole on a click (user-select: all) instead.
+              button.title = 'Click the command to select it, then copy'
+            },
+          )
+        })
+      })
+    </script>
+  </body>
+</html>
