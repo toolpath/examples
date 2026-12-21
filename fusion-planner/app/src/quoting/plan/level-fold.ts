@@ -35,7 +35,7 @@ interface LevelFoldChoices {
  * a flag and the report may spell a tag differently.
  */
 export const featureKey = (feature: Pick<SelectedFeature, 'tag' | 'region'> | null) =>
-  feature ? (feature.tag !== null ? tagKey(feature.tag) : `face:${feature.region}`) : null
+  feature ? (feature.tag !== null ? tagKey(feature.tag) : `face:${String(feature.region)}`) : null
 
 /**
  * Whether the top box is open at a level (`PART_ROW` or a folder's id) with a feature selected or
@@ -85,7 +85,8 @@ export const useLevelFold = ({
   // say over a folder goes as the folder closes: opened again, it opens as any folder does.
   const over = choices.openOver
   const featureMoved = over !== null && over.feature !== key
-  const sameClick = over !== null && over.region !== null && over.region === region
+  // The same face clicked again: a face, not none on both sides.
+  const sameClick = region !== null && over?.region === region
   const folderGone =
     choices.atLevel !== null &&
     choices.atLevel.level !== PART_ROW &&

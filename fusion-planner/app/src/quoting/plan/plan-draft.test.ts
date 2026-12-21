@@ -2,13 +2,16 @@ import { applyDraftAction, type PlanRules } from '@toolpath/plan'
 import { describe, expect, it } from 'vitest'
 
 import type { PlanDraft } from './plan-draft'
+import { setupIdsOf } from './draft-test-support'
+import { NO_DEFAULTS } from './part-rules'
 
 const up = { x: 0, y: 0, z: 1 }
 
-const rules: PlanRules = { regionsOf: () => [], kernel: '0.17.0' }
+const rules: PlanRules = { regionsOf: () => [], kernel: '0.17.0', defaults: NO_DEFAULTS }
 
 const saved: PlanDraft = {
   setups: [],
+  mayAddSetups: true,
   done: [],
   doneKernel: null,
   holeSplits: [],
@@ -35,7 +38,7 @@ describe('the Plan page’s draft in plan mode', () => {
     // The answer is the app's draft type, not the bare constraints: no cast is needed to keep it.
     // `pnpm check-types` checks this line, because the tests are in the tsconfig; vitest does not.
     const draft: PlanDraft = result.draft
-    expect(draft.setups.map((setup) => setup.id)).toEqual(['top'])
+    expect(setupIdsOf(draft.setups)).toEqual(['top'])
     expect({ ...draft, setups: saved.setups }).toEqual(saved)
   })
 })

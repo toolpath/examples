@@ -32,7 +32,7 @@ export const layOutRows = (bands: Record<string, number>, carried: string) =>
     const id = overlay
       ? carried
       : (this.getAttribute('data-setup-row') ?? this.getAttribute('data-folder-row') ?? '')
-    const top = id in bands ? bands[id] : -1000
+    const top = id in bands ? bands[id]! : -1000
     const [width, height] = id in bands ? [200, 30] : [0, 0]
     return {
       x: 0,
@@ -47,24 +47,23 @@ export const layOutRows = (bands: Record<string, number>, carried: string) =>
     }
   })
 
+/** Fire an event in an asynchronous `act`, so what it starts settles before the next step. */
+const fireSettled = (fire: () => unknown) =>
+  act(() => {
+    fire()
+    return Promise.resolve()
+  })
+
 /**
  * Press on an element at a height, carry it past the few pixels that make a drag, on to a point,
  * and let go.
  */
 export const dragTo = async (from: Element, startY: number, to: { x?: number; y: number }) => {
   const x = 10 + (to.x ?? 0)
-  await act(async () => {
-    fireEvent.mouseDown(from, { button: 0, clientX: 10, clientY: startY })
-  })
-  await act(async () => {
-    fireEvent.mouseMove(document, { clientX: 10, clientY: startY + 8 })
-  })
-  await act(async () => {
-    fireEvent.mouseMove(document, { clientX: x, clientY: to.y })
-  })
-  await act(async () => {
-    fireEvent.mouseUp(document, { clientX: x, clientY: to.y })
-  })
+  await fireSettled(() => fireEvent.mouseDown(from, { button: 0, clientX: 10, clientY: startY }))
+  await fireSettled(() => fireEvent.mouseMove(document, { clientX: 10, clientY: startY + 8 }))
+  await fireSettled(() => fireEvent.mouseMove(document, { clientX: x, clientY: to.y }))
+  await fireSettled(() => fireEvent.mouseUp(document, { clientX: x, clientY: to.y }))
   await waitOutClickBlock()
 }
 

@@ -1,25 +1,26 @@
 import {
-  ArrowsDownUpIcon,
   CaretDownIcon,
-  CaretRightIcon,
-  FolderOpenIcon,
+  type Icon,
   MinusCircleIcon,
   PencilSimpleIcon,
   PlusCircleIcon,
 } from '@phosphor-icons/react'
-import { moveInList } from '../../planner/list-keys'
 import { Button, cn, IconButton, Menu, Toggle, Tooltip } from '@toolpath/ui'
 import { useEffect, useMemo, type FC, type ReactNode } from 'react'
 import type { TapPoint } from '@toolpath/viewer'
 import { Analyzing } from '../common/analyzing'
 import { Note } from '../common/note'
 import { useUnits } from '../common/units-context'
+import { AddFrames, type AddFramesView } from './add-frames'
+import { CardHeader } from './card-header'
 import { CloseButton } from './close-button'
 import { EffectNotes } from './effect-notes'
-import { DirectionRows, GLASS } from './folder-details'
+import { DirectionRows, FlipButton, GLASS, TiltStatus, type TiltState } from './folder-details'
+import { GroupChips } from './group-chips'
 import { OnOverlap } from './on-overlap'
 import { SplitMark } from './right-column-split-mark'
 import { SelectedCount } from './selected-count'
+import { LABEL, StagingBox } from './staging-box'
 import {
   ThreadFields,
   ThreadPicker,
@@ -28,6 +29,7 @@ import {
   type ThreadView,
 } from './threads'
 import {
+  isSelectionMode,
   plural,
   type ConfirmEffects,
   type Footer,
@@ -44,68 +46,10 @@ import {
   footer, Discard and Confirm named for its action. What it means is `region-session.ts`.
 */
 
-const LABEL = 'text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-zinc-400'
-
-interface Props {
-  name: string
-  subtitle?: string
-  color: string | undefined
-  closeLabel: string
-  onClose: () => void
-}
-
-/** A folder's header: its icon in its colour, its name, what it is in, and its ✕. */
-const FolderHeader: FC<Props> = ({ name, subtitle, color, closeLabel, onClose }) => (
-  <header className="flex items-start gap-2 p-3">
-    <FolderOpenIcon
-      weight="fill"
-      className="mt-0.5 size-5 shrink-0 text-gray-400 dark:text-zinc-400"
-      style={color ? { color } : undefined}
-      aria-hidden
-    />
-    <div className="min-w-0 flex-1">
-      <h2 className="truncate text-base font-bold text-gray-600 dark:text-zinc-50">{name}</h2>
-      {subtitle ? (
-        <p className="truncate text-sm text-gray-400 dark:text-zinc-400">{subtitle}</p>
-      ) : null}
-    </div>
-    <CloseButton label={closeLabel} onClick={onClose} />
-  </header>
-)
-
-export interface StagingBoxProps {
-  nudging: boolean
-  label: string
-  /** Its name as a tour's anchor (`data-tour`). */
-  tour?: string
-  children: ReactNode
-}
-
-/** A staging box: teal, or the attention colour for a moment with "Confirm or Discard first.". */
-const StagingBox: FC<StagingBoxProps> = ({ nudging, label, tour, children }) => (
-  <div
-    role="group"
-    aria-label={label}
-    data-tour={tour}
-    data-nudging={nudging || undefined}
-    className={cn(
-      'mx-3 mb-3 flex flex-col gap-2 rounded-lg p-3 text-sm',
-      nudging ? 'border-2 border-attention' : 'border border-info/60',
-    )}
-  >
-    {nudging ? (
-      <Note kind="attention" className="font-semibold">
-        Confirm or Discard first.
-      </Note>
-    ) : null}
-    {children}
-  </div>
-)
-
 export interface RegionChipsProps {
   regions: ReadonlyArray<number>
-  struck?: ReadonlyArray<number>
-  splits?: ReadonlyArray<Split>
+  struck?: ReadonlyArray<number> | undefined
+  splits?: ReadonlyArray<Split> | undefined
   onLight: (regions: Array<number>) => void
 }
 
@@ -119,15 +63,20 @@ const RegionChips: FC<RegionChipsProps> = ({ regions, struck = [], splits = [], 
       {regions.map((region) => (
         <li
           key={region}
-          onMouseEnter={() => onLight([region])}
-          onMouseLeave={() => onLight([])}
           className={cn(
-            'flex cursor-default items-center gap-1 rounded border border-info/40 bg-white px-1.5 py-0.5 tabular-nums text-gray-700 dark:bg-zinc-900 dark:text-zinc-200',
+            'flex cursor-default rounded border border-info/40 bg-white tabular-nums text-gray-700 dark:bg-zinc-900 dark:text-zinc-200',
             struck.includes(region) && 'text-gray-400 line-through dark:text-zinc-400',
           )}
         >
-          Region {region}
-          <SplitMark splits={splits} regions={[region]} />
+          {/* Lit while the pointer is on it: hover only, the list item keeping its role. */}
+          <span
+            onMouseEnter={() => onLight([region])}
+            onMouseLeave={() => onLight([])}
+            className="flex items-center gap-1 px-1.5 py-0.5"
+          >
+            Region {region}
+            <SplitMark splits={splits} regions={[region]} />
+          </span>
         </li>
       ))}
     </ul>
@@ -150,11 +99,13 @@ const BoxFooter: FC<BoxFooterProps> = ({ footer, onDiscard, onConfirm }) => (
   <div className={FOOTER}>
     <Tooltip
       tip={
-        footer.live ? 'Drop what is staged here; the plan stays as it was.' : 'Nothing is staged.'
+        (footer.discard ?? footer.live)
+          ? 'Drop what is staged here; the plan stays as it was.'
+          : 'Nothing is staged.'
       }
     >
       <span>
-        <Button variant="secondary" disabled={!footer.live} onClick={onDiscard}>
+        <Button variant="secondary" disabled={!(footer.discard ?? footer.live)} onClick={onDiscard}>
           Discard
         </Button>
       </span>
@@ -169,7 +120,7 @@ const BoxFooter: FC<BoxFooterProps> = ({ footer, onDiscard, onConfirm }) => (
   </div>
 )
 
-/** The feature box (spec "Right column"): its actions act at once. */
+/** The feature box: its actions act at once. */
 export interface FeatureBoxView {
   back: string | null
   title: string
@@ -212,6 +163,7 @@ export interface FeatureBoxProps {
 
 export const FeatureBox: FC<FeatureBoxProps> = ({ view, onBack, onLight }) => {
   const { units } = useUnits()
+  const { actions } = view
   return (
     <section aria-label="Feature" className={GLASS}>
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -255,10 +207,10 @@ export const FeatureBox: FC<FeatureBoxProps> = ({ view, onBack, onLight }) => {
         <div className="flex flex-col gap-2 px-3 pb-3">
           <span className={LABEL}>Plan</span>
           <p className="text-sm font-medium text-gray-700 dark:text-zinc-100">{view.status}</p>
-          {view.actions ? (
+          {actions ? (
             <div className="flex flex-wrap gap-1.5">
               <Menu>
-                <Tooltip tip="Pin it to a folder facing its direction, taking it from other folders.">
+                <Tooltip tip="Pin it to a frame facing its direction, taking it from other frames.">
                   <Menu.Trigger
                     nativeButton
                     render={
@@ -270,14 +222,14 @@ export const FeatureBox: FC<FeatureBoxProps> = ({ view, onBack, onLight }) => {
                   />
                 </Tooltip>
                 <Menu.Popover className="min-w-64">
-                  {view.actions.pinTo.map((item) =>
+                  {actions.pinTo.map((item) =>
                     item.kind === 'folder' ? (
-                      <Menu.Item key={item.folderId} onClick={() => view.actions!.onPin(item)}>
+                      <Menu.Item key={item.folderId} onClick={() => actions.onPin(item)}>
                         <span className="flex w-full items-center gap-2">
                           <span
                             aria-hidden
                             className="size-2.5 shrink-0 rounded-full"
-                            style={{ backgroundColor: view.actions!.pinColor(item.folderId) }}
+                            style={{ backgroundColor: actions.pinColor(item.folderId) }}
                           />
                           {item.label}
                           <span className="ml-auto text-gray-400 dark:text-zinc-400">
@@ -286,7 +238,7 @@ export const FeatureBox: FC<FeatureBoxProps> = ({ view, onBack, onLight }) => {
                         </span>
                       </Menu.Item>
                     ) : (
-                      <Menu.Item key="none" disabled>
+                      <Menu.Item key={`none:${item.label}`} disabled>
                         <span className="flex w-full items-center gap-2">
                           {item.label}
                           <span className="ml-auto text-gray-400 dark:text-zinc-400">
@@ -300,17 +252,17 @@ export const FeatureBox: FC<FeatureBoxProps> = ({ view, onBack, onLight }) => {
               </Menu>
               <Tooltip
                 tip={
-                  view.actions.leaveOpenDisabled
+                  actions.leaveOpenDisabled
                     ? 'Left to Toolpath already'
-                    : 'Take it out of every folder and Ignore, leaving it to Toolpath.'
+                    : 'Take it out of every frame and Ignore, leaving it to Toolpath.'
                 }
               >
                 {/* Wrapped: a disabled button fires no pointer events for the tooltip to open on. */}
                 <span className="inline-flex">
                   <Button
                     variant="secondary"
-                    disabled={view.actions.leaveOpenDisabled}
-                    onClick={view.actions.onLeaveOpen}
+                    disabled={actions.leaveOpenDisabled}
+                    onClick={actions.onLeaveOpen}
                   >
                     Leave to Toolpath
                   </Button>
@@ -318,13 +270,13 @@ export const FeatureBox: FC<FeatureBoxProps> = ({ view, onBack, onLight }) => {
               </Tooltip>
               <Tooltip
                 tip={
-                  view.actions.ignoreLabel === 'Ignore'
+                  actions.ignoreLabel === 'Ignore'
                     ? 'Mark it already at its final surface, so no setup cuts it.'
                     : 'Stop ignoring it, leaving it to Toolpath.'
                 }
               >
-                <Button variant="secondary" onClick={view.actions.onIgnore}>
-                  {view.actions.ignoreLabel}
+                <Button variant="secondary" onClick={actions.onIgnore}>
+                  {actions.ignoreLabel}
                 </Button>
               </Tooltip>
             </div>
@@ -401,13 +353,17 @@ export const FeatureBox: FC<FeatureBoxProps> = ({ view, onBack, onLight }) => {
   )
 }
 
-/** A hole group's edit: its holes as chips, those staged out struck through. */
-export interface GroupEditView {
+/** A group's holes as they are staged in its edit: those staged out struck through. */
+export interface GroupChipsView {
   title: string
   holes: ReadonlyArray<{ tag: string; label: string; regions: ReadonlyArray<number>; out: boolean }>
+  onToggle: (regions: ReadonlyArray<number>) => void
+}
+
+/** A hole group's edit in a box of its own. */
+export interface GroupEditView extends GroupChipsView {
   nudging: boolean
   footer: Footer
-  onToggle: (regions: ReadonlyArray<number>) => void
   onDiscard: () => void
   onConfirm: () => void
 }
@@ -417,65 +373,29 @@ export interface GroupEditBoxProps {
   onLight: (regions: Array<number>) => void
 }
 
-/**
- * A hole group's editing box, laid out as a feature's edit is: its holes as chips, lit on the part
- * from the pointer, a click on one — or on the hole on the part — staging it out or back.
- */
-export const GroupEditBox: FC<GroupEditBoxProps> = ({ view, onLight }) => {
-  const out = view.holes.filter((hole) => hole.out).length
-  return (
-    <section aria-label="Editing hole group" className={GLASS}>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <header className="flex items-start gap-2 p-3 pb-2">
-          <h2 className="min-w-0 flex-1 break-words text-base font-bold text-gray-600 dark:text-zinc-50">
-            {view.title}
-          </h2>
-          <CloseButton label="Discard the edit" onClick={view.onDiscard} />
-        </header>
-        <StagingBox nudging={view.nudging} label="Editing">
-          <span className={cn(LABEL, 'break-words text-gray-700 dark:text-zinc-200')}>
-            Editing {view.title}
-          </span>
-          <span className="text-gray dark:text-zinc-300">
-            {out > 0 ? `${plural(out, 'hole')} to take out` : 'No holes taken out yet.'}
-          </span>
-          {/* A row of chips: ← → as well as ↑ ↓ move between them. */}
-          <ul
-            aria-label="Holes in this group"
-            className="flex max-h-32 flex-wrap gap-1 overflow-y-auto"
-            onKeyDown={(e) => moveInList(e, { across: true })}
-          >
-            {view.holes.map((hole) => (
-              <li key={hole.tag}>
-                <button
-                  type="button"
-                  data-row
-                  aria-pressed={hole.out}
-                  onClick={() => view.onToggle(hole.regions)}
-                  onMouseEnter={() => onLight([...hole.regions])}
-                  onMouseLeave={() => onLight([])}
-                  className={cn(
-                    'rounded border border-info/40 bg-white px-1.5 py-0.5 tabular-nums text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-info/75 dark:bg-zinc-900 dark:text-zinc-200',
-                    hole.out && 'text-gray-400 line-through dark:text-zinc-400',
-                  )}
-                >
-                  {hole.label}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </StagingBox>
-      </div>
-      <BoxFooter footer={view.footer} onDiscard={view.onDiscard} onConfirm={view.onConfirm} />
-    </section>
-  )
-}
+/** A hole group pinned nowhere: its edit in a box of its own, laid out as a feature's edit is. */
+export const GroupEditBox: FC<GroupEditBoxProps> = ({ view, onLight }) => (
+  <section aria-label="Editing hole group" className={GLASS}>
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <header className="flex items-start gap-2 p-3 pb-2">
+        <h2 className="min-w-0 flex-1 break-words text-base font-bold text-gray-600 dark:text-zinc-50">
+          {view.title}
+        </h2>
+        <CloseButton label="Discard the edit" onClick={view.onDiscard} />
+      </header>
+      <GroupChips group={view} nudging={view.nudging} onLight={onLight} />
+    </div>
+    <BoxFooter footer={view.footer} onDiscard={view.onDiscard} onConfirm={view.onConfirm} />
+  </section>
+)
 
 /** An overlap On overlap lists, with the colour of the folder it comes from. */
 export type ColoredOverlap = OverlapLine & { color: string }
 
-/** What the folder card's staging box shows (spec "Right column"). */
-type FolderStaging =
+/** What the folder card's staging box shows. */
+export type FolderStaging =
+  /** A hole group of the setup's, edited from its pencil. */
+  | ({ kind: 'group' } & GroupChipsView)
   | {
       kind: 'editing'
       label: string
@@ -493,6 +413,11 @@ type FolderStaging =
       effects: ConfirmEffects
       overlaps: ReadonlyArray<ColoredOverlap>
       miss: string | null
+      /**
+       * A 3+2 setup's: the features of the directions its machine tilts to, on their way
+       * (`analyzing`) or failed, with the last refusal and Retry; absent once they are in.
+       */
+      tilt?: TiltState | undefined
     }
   | {
       kind: 'create'
@@ -503,27 +428,39 @@ type FolderStaging =
 
 export interface FolderCardProps {
   name: string
+  icon: Icon
   subtitle: string | undefined
   color: string | undefined
   onClose: () => void
-  folded: { open: boolean; summary: string; onToggle: () => void; settings: ReactNode }
+  /** A frame's: back to its setup's card. */
+  back?: { label: string; onBack: () => void } | undefined
+  /** Its settings, at the top. */
+  settings: ReactNode
   /**
-   * Toolpath analyzing the folder's direction, in its tools' place: what it says, or null.
-   * Its features are what Adopt and Create/Edit work on, so they wait for it.
+   * Toolpath analyzing the direction, in its tools' place: what it says, or null. Its
+   * features are what Adopt and Create/Edit work on, so they wait for it.
    */
-  analyzing?: string | null
+  analyzing?: string | null | undefined
   /**
-   * Toolpath did not analyze the folder's direction and is not analyzing it: in its tools'
-   * place, with the last refusal, and Retry and Delete — each absent where nothing can change.
+   * Toolpath did not analyze the direction and is not analyzing it: in its tools' place,
+   * with the last refusal, and Retry and Delete — each absent where nothing can change.
    */
-  failed?: { refusal: string | null; onRetry?: () => void; onDelete?: () => void }
+  failed?:
+    | {
+        refusal: string | null
+        onRetry?: (() => void) | undefined
+        onDelete?: (() => void) | undefined
+        /** Delete's words: "Delete setup", "Delete frame". */
+        deleteLabel: string
+      }
+    | undefined
   /**
-   * Null for a locked revision, and for a folder holding folders except while one of its rows is
-   * edited: the folded line only.
+   * A 3+2 setup's: Add frames in place of Selection Mode — a click on the part adds a frame facing
+   * the face, with its feature — and how its tilt is read.
    */
+  addFrames?: AddFramesView | undefined
+  /** Null for a locked revision: settings only. */
   tools: {
-    /** Selection Mode shown: not in a folder holding folders, whose rows' pencils are its only edits. */
-    modes: boolean
     mode: SelectionMode
     onMode: (mode: SelectionMode) => void
     noprep: boolean
@@ -538,59 +475,42 @@ export interface FolderCardProps {
   } | null
 }
 
-/** A folder card: its folded line, Selection Mode, its staging box and footer. */
+/**
+ * A setup's or a frame's card: its header, its settings (`SetupSettings`, `FrameSettings`), and —
+ * where its features are worked on, a setup — Selection Mode, its staging box and footer.
+ */
 export const FolderCard: FC<FolderCardProps> = ({
   name,
+  icon,
   subtitle,
   color,
   onClose,
-  folded,
+  back,
+  settings,
   analyzing = null,
   failed,
+  addFrames,
   tools,
 }) => {
   const staging = tools?.staging
   return (
     <section aria-label={`${name} details`} className={GLASS}>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <FolderHeader
+        <CardHeader
           name={name}
+          icon={icon}
           subtitle={subtitle}
           color={color}
-          closeLabel="Close folder"
+          closeLabel="Close"
           onClose={onClose}
+          back={back}
         />
-        <div className="flex flex-col gap-1.5 px-3 pb-3">
-          <div data-tour="plan-process" className="flex items-center gap-1.5">
-            <Tooltip
-              tip={
-                folded.open
-                  ? "Hide the folder's process type and direction."
-                  : "Show and change the folder's process type and direction."
-              }
-            >
-              <IconButton
-                variant="muted"
-                size="sm"
-                aria-expanded={folded.open}
-                aria-label={`${folded.open ? 'Fold' : 'Unfold'} process type`}
-                onClick={folded.onToggle}
-              >
-                {folded.open ? <CaretDownIcon aria-hidden /> : <CaretRightIcon aria-hidden />}
-              </IconButton>
-            </Tooltip>
-            <span className={LABEL}>Process Type</span>
-            <span className="ml-auto text-sm text-gray-700 dark:text-zinc-200">
-              {folded.open ? '' : folded.summary}
-            </span>
-          </div>
-          {folded.open ? folded.settings : null}
-        </div>
+        <div className="px-3 pb-3">{settings}</div>
         {analyzing ? (
           <>
             <div className="mx-3 mb-3 h-px bg-gray-100 dark:bg-zinc-800" />
             <div role="status" className="flex flex-col gap-1.5 px-3 pb-3">
-              <Analyzing label={analyzing} detail="the folder's features are on their way" />
+              <Analyzing label={analyzing} detail="its features are on their way" />
             </div>
           </>
         ) : failed ? (
@@ -601,68 +521,66 @@ export const FolderCard: FC<FolderCardProps> = ({
               {/* Where nothing can be done about it — a locked revision — the heading alone. */}
               {failed.onRetry || failed.onDelete ? (
                 <span className="block">
-                  Nothing can be pinned here until it is analyzed. Retry, or delete the folder.
+                  Nothing can be pinned here until it is analyzed. Retry, or delete it.
                 </span>
               ) : null}
               {failed.refusal ? <span className="block">Last try: {failed.refusal}</span> : null}
             </Note>
           </>
+        ) : addFrames ? (
+          <AddFrames view={addFrames} />
         ) : tools ? (
           <>
             <div className="mx-3 mb-3 h-px bg-gray-100 dark:bg-zinc-800" />
-            {/* Shown while editing too; leaving the edit by it waits. A folder holding
-                folders has none: its rows' pencils are its only edits. */}
-            {tools.modes ? (
-              <>
-                <div data-tour="plan-mode" className="flex flex-col gap-1.5 px-3 pb-3">
-                  <span className={LABEL}>Selection Mode</span>
-                  {/* Off for a part analyzed before region plans: Adopt is all it has. */}
-                  <Tooltip
-                    tip={tools.noprep ? 'Analyze the part again to create or edit features.' : null}
-                  >
-                    <Toggle
-                      aria-label="Selection mode"
-                      size="lg"
-                      className="w-full"
-                      value={tools.mode}
-                      onValueChange={(next) => tools.onMode(next as SelectionMode)}
-                      disabled={tools.noprep}
+            {/* Shown while editing too; leaving the edit by it waits. */}
+            <div data-tour="plan-mode" className="flex flex-col gap-1.5 px-3 pb-3">
+              <span className={LABEL}>Selection Mode</span>
+              {/* Off for a part analyzed before region plans: Adopt is all it has. */}
+              <Tooltip
+                tip={tools.noprep ? 'Analyze the part again to create or edit features.' : null}
+              >
+                <Toggle
+                  aria-label="Selection mode"
+                  size="lg"
+                  className="w-full"
+                  value={tools.mode}
+                  onValueChange={(next) => {
+                    if (isSelectionMode(next)) {
+                      tools.onMode(next)
+                    }
+                  }}
+                  disabled={tools.noprep}
+                >
+                  <Toggle.Item value="adopt" className="flex-1">
+                    <Tooltip
+                      tip={
+                        tools.noprep
+                          ? null
+                          : 'Click a feature on the part to pin it here, or to unpin it.'
+                      }
                     >
-                      <Toggle.Item value="adopt" className="flex-1">
-                        <Tooltip
-                          tip={
-                            tools.noprep
-                              ? null
-                              : 'Click a feature on the part to pin it here, or to unpin it.'
-                          }
-                        >
-                          <span>Adopt</span>
-                        </Tooltip>
-                      </Toggle.Item>
-                      <Toggle.Item value="create" className="flex-1">
-                        <Tooltip
-                          tip={
-                            tools.noprep
-                              ? null
-                              : 'Make or edit a feature by region. One feature staged in Adopt comes along.'
-                          }
-                        >
-                          <span>Create/Edit</span>
-                        </Tooltip>
-                      </Toggle.Item>
-                    </Toggle>
-                  </Tooltip>
-                </div>
-                {tools.noprep ? (
-                  <Note kind="hint" className="mx-3 -mt-1 mb-3">
-                    Analyzed before region plans: whole features only.
-                  </Note>
-                ) : null}
-              </>
-            ) : null}
-            {staging?.kind === 'editing' ? (
+                      <span>Adopt</span>
+                    </Tooltip>
+                  </Toggle.Item>
+                  <Toggle.Item value="create" className="flex-1">
+                    <Tooltip
+                      tip={
+                        tools.noprep
+                          ? null
+                          : 'Make or edit a feature by region. One feature staged in Adopt comes along.'
+                      }
+                    >
+                      <span>Create/Edit</span>
+                    </Tooltip>
+                  </Toggle.Item>
+                </Toggle>
+              </Tooltip>
+            </div>
+            {staging?.kind === 'group' ? (
+              <GroupChips group={staging} nudging={tools.nudging} onLight={tools.onLight} />
+            ) : staging?.kind === 'editing' ? (
               <StagingBox nudging={tools.nudging} label="Editing">
-                <span className={cn(LABEL, 'text-gray-700 dark:text-zinc-200')}>
+                <span className={cn(LABEL, 'normal-case text-gray-700 dark:text-zinc-200')}>
                   Editing {staging.label}
                 </span>
                 <SelectedCount regions={staging.regions} drawing />
@@ -676,47 +594,49 @@ export const FolderCard: FC<FolderCardProps> = ({
               </StagingBox>
             ) : staging?.kind === 'adopt' ? (
               <StagingBox nudging={tools.nudging} label="Adopt">
+                {staging.tilt ? <TiltStatus tilt={staging.tilt} /> : null}
                 {staging.rows.length === 0 ? (
                   <span className="text-gray dark:text-zinc-300">No features selected yet.</span>
                 ) : null}
-                {/* What comes in: + in the folder's colour. What goes: − and muted. */}
+                {/* What comes in: + in the frame's colour. What goes: − and muted. */}
                 <ul
                   aria-label="Features to adopt or remove"
                   className="flex max-h-32 flex-col gap-0.5 overflow-y-auto"
                 >
                   {staging.rows.map((row) => (
-                    <li
-                      key={row.key}
-                      data-op={row.op}
-                      onMouseEnter={() => tools.onLight(row.regions)}
-                      onMouseLeave={() => tools.onLight([])}
-                      className="flex cursor-default items-center gap-2"
-                    >
-                      {row.op === 'add' ? (
-                        <PlusCircleIcon
-                          weight="fill"
-                          className="size-4 shrink-0 text-info"
-                          style={color ? { color } : undefined}
-                          aria-hidden
-                        />
-                      ) : (
-                        <MinusCircleIcon
-                          className="size-4 shrink-0 text-gray-400 dark:text-zinc-400"
-                          aria-hidden
-                        />
-                      )}
-                      <span
-                        className={cn(
-                          'min-w-0 truncate',
-                          row.op === 'add'
-                            ? 'text-gray-700 dark:text-zinc-100'
-                            : 'text-gray-400 dark:text-zinc-400',
-                        )}
+                    <li key={row.key} data-op={row.op}>
+                      {/* Lit while the pointer is on it: hover only, the list item keeping its role. */}
+                      <div
+                        onMouseEnter={() => tools.onLight(row.regions)}
+                        onMouseLeave={() => tools.onLight([])}
+                        className="flex cursor-default items-center gap-2"
                       >
-                        <span className="sr-only">{row.op === 'add' ? 'Add: ' : 'Remove: '}</span>
-                        {row.label}
-                      </span>
-                      <SplitMark splits={staging.effects.split} regions={row.regions} />
+                        {row.op === 'add' ? (
+                          <PlusCircleIcon
+                            weight="fill"
+                            className="size-4 shrink-0 text-info"
+                            style={color ? { color } : undefined}
+                            aria-hidden
+                          />
+                        ) : (
+                          <MinusCircleIcon
+                            className="size-4 shrink-0 text-gray-400 dark:text-zinc-400"
+                            aria-hidden
+                          />
+                        )}
+                        <span
+                          className={cn(
+                            'min-w-0 truncate',
+                            row.op === 'add'
+                              ? 'text-gray-700 dark:text-zinc-100'
+                              : 'text-gray-400 dark:text-zinc-400',
+                          )}
+                        >
+                          <span className="sr-only">{row.op === 'add' ? 'Add: ' : 'Remove: '}</span>
+                          {row.label}
+                        </span>
+                        <SplitMark splits={staging.effects.split} regions={row.regions} />
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -734,7 +654,7 @@ export const FolderCard: FC<FolderCardProps> = ({
               </StagingBox>
             ) : staging?.kind === 'create' ? (
               <StagingBox nudging={tools.nudging} label="Create/Edit" tour="plan-staging">
-                <SelectedCount regions={staging.regions} drawing tour="plan-picked" />
+                <SelectedCount regions={staging.regions} drawing />
                 <RegionChips
                   regions={staging.regions}
                   splits={staging.effects.split}
@@ -760,7 +680,7 @@ export const FolderCard: FC<FolderCardProps> = ({
           <div className={FOOTER}>
             {failed.onDelete ? (
               <Button variant="secondary" onClick={failed.onDelete}>
-                Delete folder
+                {failed.deleteLabel}
               </Button>
             ) : null}
             {failed.onRetry ? (
@@ -770,6 +690,12 @@ export const FolderCard: FC<FolderCardProps> = ({
             ) : null}
           </div>
         ) : null
+      ) : addFrames && !analyzing ? (
+        <BoxFooter
+          footer={addFrames.footer}
+          onDiscard={addFrames.onDiscard}
+          onConfirm={addFrames.onConfirm}
+        />
       ) : tools && !analyzing ? (
         <BoxFooter footer={tools.footer} onDiscard={tools.onDiscard} onConfirm={tools.onConfirm} />
       ) : null}
@@ -851,11 +777,10 @@ export const TrayBox: FC<TrayBoxProps> = ({ tray, onClose, lockedTip, staging })
 
 export interface AimBoxProps {
   name: string
+  icon: Icon
   /** The colour the folder is drawn in: the picked direction's, or the folder's own for a tilt. */
   color: string | undefined
   onClose: () => void
-  /** A new folder's process; null for a tilt, whose process is its setup's. */
-  process: ReactNode | null
   /** “Setup Z”, or “Tool orientation” for a tilt. */
   rowLabel: string
   /** The direction picked, as a folder names its own; null with nothing picked yet. */
@@ -871,15 +796,15 @@ export interface AimBoxProps {
 }
 
 /**
- * A Z axis being picked (spec "Picking a Z axis"), laid out as the folder card it becomes: the
- * folder's name, its process, and its Setup Z — or, for a tilt, its tool orientation — filled from a
+ * A Z axis being picked, laid out as the folder card it becomes: the
+ * folder's name and its Setup Z — or, for a tilt, its tool orientation — filled from a
  * face clicked on the part, with Flip. Under it, what's wrong with the pick.
  */
 export const AimBox: FC<AimBoxProps> = ({
   name,
+  icon,
   color,
   onClose,
-  process,
   rowLabel,
   direction,
   onFlip,
@@ -891,14 +816,14 @@ export const AimBox: FC<AimBoxProps> = ({
 }) => (
   <section aria-label={`${name} details`} className={GLASS}>
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <FolderHeader name={name} color={color} closeLabel="Stop picking" onClose={onClose} />
+      <CardHeader
+        name={name}
+        icon={icon}
+        color={color}
+        closeLabel="Stop picking"
+        onClose={onClose}
+      />
       <div className="flex flex-col gap-2 px-3 pb-3">
-        {process ? (
-          <>
-            <span className={LABEL}>Process Type</span>
-            {process}
-          </>
-        ) : null}
         <div
           data-tour="plan-aim"
           data-nudging={nudging || undefined}
@@ -911,13 +836,7 @@ export const AimBox: FC<AimBoxProps> = ({
                 label: rowLabel,
                 color: direction ? color : undefined,
                 direction: direction ?? 'Click a face',
-                action: direction ? (
-                  <Tooltip tip="Reverse the direction: the tool comes from the other side.">
-                    <IconButton aria-label="Flip" variant="muted" size="sm" onClick={onFlip}>
-                      <ArrowsDownUpIcon aria-hidden />
-                    </IconButton>
-                  </Tooltip>
-                ) : undefined,
+                action: direction ? <FlipButton onFlip={onFlip} /> : undefined,
               },
             ]}
           />

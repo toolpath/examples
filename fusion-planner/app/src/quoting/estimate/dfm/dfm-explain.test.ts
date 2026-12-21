@@ -86,7 +86,7 @@ describe('lineReasons', () => {
   it('gives an operation the features it cuts, and a setup what it leaves', () => {
     const entries = lineEntries(LINES, FLAGS)
     const reasons = (key: string) => rowReasons(entries.get(key) ?? [], 'mm')
-    expect(reasons('action:0:0')[0].text).toBe(
+    expect(reasons('action:0:0')[0]!.text).toBe(
       'Through hole · L/D to top of part 10 ≥ 8 (drilling)',
     )
     expect(reasons('setup:0')[0]).toMatchObject({ unmachined: true, tags: ['Slot1'] })
@@ -141,7 +141,7 @@ describe('rowReasons', () => {
     )
 
   it('counts a rule’s features and tools as the parts list’s badge does', () => {
-    const flags = [outside('T1'), outside('T2'), ...FLAGS.slice(1), { ...FLAGS[1], key: 'Hole2' }]
+    const flags = [outside('T1'), outside('T2'), ...FLAGS.slice(1), { ...FLAGS[1]!, key: 'Hole2' }]
     const reasons = rowReasons(entries(flags), 'mm')
     const badge = dfmBadge(
       dfmSummary({ rulesKey: 'k', checkedAt: '', geometry: true, flags }, 'k'),
@@ -463,7 +463,7 @@ describe('ruleGroups', () => {
 
   it('puts each flag under every rule it breaks, worst rule first and furthest past it first', () => {
     const groups = ruleGroups([
-      FLAGS[0],
+      FLAGS[0]!,
       feature('HoleA', [hit({ over: 1.25 }), deep]),
       feature('HoleB', [hit({ value: 16, over: 2 })]),
     ])
@@ -472,9 +472,9 @@ describe('ruleGroups', () => {
       ['HoleB', 'HoleA'],
       ['HoleA'],
     ])
-    expect(groups[1].key).toBe('s:r|ld|feature')
-    expect(groups[2].rows[0].hit).toBe(deep)
-    expect(groups[1].rows.find((row) => row.flag.key === 'HoleA')?.others).toEqual([deep])
+    expect(groups[1]!.key).toBe('s:r|ld|feature')
+    expect(groups[2]!.rows[0]!.hit).toBe(deep)
+    expect(groups[1]!.rows.find((row) => row.flag.key === 'HoleA')?.others).toEqual([deep])
   })
 
   const outside = hit({ rule: CRIB, metric: 'outsideCrib', over: 2 })
@@ -495,9 +495,9 @@ describe('ruleGroups', () => {
     ])
     expect(groups).toHaveLength(1)
     // As the parts list's badge counts it: two tools, not three features.
-    expect(groups[0].rows.map((row) => row.flag.key)).toEqual(['tool:a', 'tool:b'])
-    expect(groups[0].rows[0].hit).toBe(outside)
-    expect(groups[0].rows[0].others).toEqual([])
+    expect(groups[0]!.rows.map((row) => row.flag.key)).toEqual(['tool:a', 'tool:b'])
+    expect(groups[0]!.rows[0]!.hit).toBe(outside)
+    expect(groups[0]!.rows[0]!.others).toEqual([])
   })
 
   it('names a folded tool’s rule among a feature’s other rules', () => {
@@ -508,7 +508,7 @@ describe('ruleGroups', () => {
       ['tool:drill'],
       ['HoleA'],
     ])
-    expect(groups[1].rows[0].others).toEqual([folded])
+    expect(groups[1]!.rows[0]!.others).toEqual([folded])
   })
 
   it('lists rules of one colour in the flags’ order, a tool once however many features it cuts', () => {

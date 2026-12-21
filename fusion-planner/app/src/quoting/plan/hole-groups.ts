@@ -44,7 +44,11 @@ export const groupRegions = (group: HoleGroup): Array<number> => [
  * hole placed by `placeOf`.
  */
 export const holeIndexOf = (
-  features: Iterable<{ tag: string; regions: ReadonlyArray<number>; bore?: FeatureBore }>,
+  features: Iterable<{
+    tag: string
+    regions: ReadonlyArray<number>
+    bore?: FeatureBore | undefined
+  }>,
   placeOf: (tag: string) => string,
 ): HoleIndex => {
   const groups = holeGroupsOf(
@@ -159,11 +163,11 @@ export const splitOf = (
   splits: ReadonlyArray<HoleSplit>,
   preparationId: string | null,
 ): HoleSplit | null =>
-  (preparationId !== null &&
-    splits.find(
-      (split) => split.preparationId === preparationId && sameSet(split.regions, regions),
-    )) ||
-  null
+  preparationId === null
+    ? null
+    : (splits.find(
+        (split) => split.preparationId === preparationId && sameSet(split.regions, regions),
+      ) ?? null)
 
 /**
  * How many holes the group a split hole was taken out of held, as it was: those still in it, in
@@ -270,10 +274,9 @@ export const sortedHoles = <R>(
       : a[sort.by] - b[sort.by]
   return [...rows]
     .map((row) => ({ row, keys: keysOf(row) }))
-    .sort(
-      (a, b) =>
-        (sort.descending ? -by(a.keys, b.keys) : by(a.keys, b.keys)) ||
-        a.keys.diameter - b.keys.diameter,
-    )
+    .sort((a, b) => {
+      const bySort = sort.descending ? -by(a.keys, b.keys) : by(a.keys, b.keys)
+      return bySort !== 0 ? bySort : a.keys.diameter - b.keys.diameter
+    })
     .map(({ row }) => row)
 }

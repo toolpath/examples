@@ -1,9 +1,9 @@
 import {
+  type DraftSetup,
   planSpecOf,
   type SpecFeature,
   staleCustomOf,
   staleThreadsOf,
-  withGroups,
 } from '@toolpath/plan'
 import { REGION_PLAN_REFUSALS } from '@toolpath/quoting/inputs'
 import { type DraftRow, type PlanInputs, planInputsOf, stockSent } from '@toolpath/quoting/pipeline'
@@ -22,14 +22,20 @@ import {
   TOOLPATH_DEFAULT_TOOLS,
   type Workholding,
 } from './engine-defaults'
+import { statedSetupsOf } from './holds'
 
 /*
   The body of a new plan (`POST /v1/parts/{id}/plans`) from the draft as applied: the rules of
   quoting's server (`optionsOf` in part-pipeline.ts), here in the palette, since the add-in has no
-  server. Custom features, ignored faces, folders Toolpath may not add to and threads are stated by
-  region as a plan spec, numbered by the part's analysis (`preparationId`); pins alone go as
-  `setupPlan`, which Toolpath resolves on the analysis it plans from. Nothing stated at all, the
-  part is planned by Toolpath alone.
+  server. Custom features, ignored faces, setups Toolpath may not add to, threads and setups held
+  otherwise than the request are stated by region as a plan spec, numbered by the part's analysis
+  (`preparationId`); pins alone go as `setupPlan`, which Toolpath resolves on the analysis it plans
+  from. Nothing stated at all, the part is planned by Toolpath alone.
+
+  The request carries the part's machine, crib and workholding (Settings'); a setup of the spec
+  states only its workholding (and vise grip), as `planSpecOf` writes it, and takes the rest from the
+  request (Engine API 1.53). The add-in has one machine and one crib, which every setup has. A 3+2
+  setup is told as a 3 axis setup per direction it cuts from (`statedSetupsOf`), as Fusion loads it.
 */
 
 /** The analysis the part's regions are numbered by: its report's. */
@@ -48,7 +54,8 @@ const statesByRegion = (inputs: PlanInputs): boolean =>
   Boolean(inputs.custom) ||
   inputs.done !== null ||
   Boolean(inputs.additionalDirections) ||
-  Boolean(inputs.threads)
+  Boolean(inputs.threads) ||
+  Boolean(inputs.setups)
 
 const materialOf = (id: string | null): KernelMaterial =>
   (KERNEL_MATERIALS as ReadonlyArray<string>).includes(id ?? '')
@@ -84,19 +91,27 @@ const cribOf = (crib: Intent['inputs']['toolCrib']): Array<unknown> => {
  * stated by region would name other faces than the person picked, or say less than they did.
  */
 export const planRequestOf = (
-  draft: Intent & { kernelVersion: string | null },
+  draft: Pick<Intent, 'setups' | 'mayAddSetups' | 'done' | 'doneKernel' | 'threads' | 'inputs'> & {
+    kernelVersion: string | null
+  },
   analysis: RegionAnalysis,
   {
     machine = DEFAULT_MACHINE,
     workholding = DEFAULT_WORKHOLDING,
   }: { machine?: MachineSent; workholding?: Workholding } = {},
 ): PlanRequestResult => {
+  const setups: Array<DraftSetup> = statedSetupsOf(draft.setups).map((each) => ({
+    ...each.setup,
+    // Every setup is on the request's machine and crib: stated as such, none is a group of its own.
+    machineProfileId: '',
+    toolCrib: [...draft.inputs.toolCrib],
+  }))
   const row: DraftRow = {
-    setups: draft.setups,
+    setups,
+    mayAddSetups: draft.mayAddSetups,
     doneRegions: draft.done,
     doneKernelVersion: draft.doneKernel,
     kernelVersion: draft.kernelVersion,
-    additionalDirections: draft.additionalDirections ?? null,
     threads: draft.threads ?? [],
   }
   const part = {
@@ -122,7 +137,10 @@ export const planRequestOf = (
   if (statesByRegion(inputs)) {
     // Only a plan spec says these: sent as `setupPlan`, they would quietly be left out.
     const specOnly =
-      Boolean(inputs.custom) || Boolean(inputs.additionalDirections) || Boolean(inputs.threads)
+      Boolean(inputs.custom) ||
+      Boolean(inputs.additionalDirections) ||
+      Boolean(inputs.threads) ||
+      setups.some((setup) => setup.workholding !== workholding || setup.viseGrip !== undefined)
     const { preparationId } = analysis
     if (preparationId) {
       if (
@@ -133,7 +151,6 @@ export const planRequestOf = (
       ) {
         return { refused: REGION_PLAN_REFUSALS.staleIgnored }
       }
-      const setups = withGroups(draft.setups)
       if (staleCustomOf(setups, preparationId).length > 0) {
         return { refused: REGION_PLAN_REFUSALS.staleCustom }
       }
@@ -143,8 +160,8 @@ export const planRequestOf = (
       const { spec, unstated, tooManyRegions } = planSpecOf(
         {
           setups,
+          mayAddSetups: draft.mayAddSetups,
           done: [...draft.done],
-          additionalDirections: draft.additionalDirections,
           threads: draft.threads ? [...draft.threads] : [],
         },
         preparationId,

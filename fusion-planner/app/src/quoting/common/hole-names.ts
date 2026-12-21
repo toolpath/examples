@@ -51,7 +51,9 @@ export const holeName = (hole: NamedHole, units: Units): string => {
   const name = hole.thread
     ? `${threadLabel(hole.thread)} tapped hole`
     : `${kind} Ø${holeLength(hole.diameter, units)}`
-  return hole.depth ? `${name} ↧${holeLength(hole.depth, units)}` : name
+  return hole.depth !== null && hole.depth !== 0
+    ? `${name} ↧${holeLength(hole.depth, units)}`
+    : name
 }
 
 /**

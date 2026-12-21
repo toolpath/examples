@@ -10,6 +10,8 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
+import { isObject } from './is-record'
+import { storageOf } from './storage'
 
 /** A panel's size as a person left it. Height null is the panel's own, up to the room it has. */
 interface Size {
@@ -32,7 +34,7 @@ const MIN_HEIGHT_PX = 160
 const roomOf = (frame: HTMLElement): number => {
   const slot = frame.closest<HTMLElement>('[data-panel-room]') ?? frame.parentElement
   const height = slot?.clientHeight ?? 0
-  if (!slot || !height) {
+  if (!slot || height === 0) {
     return Number.POSITIVE_INFINITY
   }
   const column = frame.parentElement
@@ -40,7 +42,8 @@ const roomOf = (frame: HTMLElement): number => {
     return height
   }
   const siblings = [...column.children].filter((each) => each !== frame)
-  const gap = parseFloat(getComputedStyle(column).rowGap) || 0
+  const rowGap = parseFloat(getComputedStyle(column).rowGap)
+  const gap = Number.isNaN(rowGap) ? 0 : rowGap
   return (
     height -
     siblings.reduce((sum, each) => sum + each.getBoundingClientRect().height, 0) -
@@ -48,11 +51,16 @@ const roomOf = (frame: HTMLElement): number => {
   )
 }
 
-const readStored = (id: string): Partial<Size> | null => {
+/** The size stored for a panel, its fields still to be checked; null where none reads. */
+const readStored = (id: string): Record<string, unknown> | null => {
   try {
-    const stored = globalThis.localStorage?.getItem(key(id))
-    return stored ? (JSON.parse(stored) as Partial<Size>) : null
-  } catch {
+    const stored = storageOf()?.getItem(key(id))
+    if (!stored) {
+      return null
+    }
+    const size: unknown = JSON.parse(stored)
+    return isObject(size) ? size : null
+  } catch (_error) {
     // Private mode, cleared storage, or a value from an older shape: the defaults, as a first visit.
     return null
   }
@@ -60,8 +68,8 @@ const readStored = (id: string): Partial<Size> | null => {
 
 const writeStored = (id: string, size: Size) => {
   try {
-    globalThis.localStorage?.setItem(key(id), JSON.stringify(size))
-  } catch {
+    storageOf()?.setItem(key(id), JSON.stringify(size))
+  } catch (_error) {
     // Storage full or unavailable. The panel still resizes; it just starts where it always did.
   }
 }
@@ -128,8 +136,11 @@ export const ResizablePanel: FC<ResizablePanelProps> = ({
       height: typeof stored?.height === 'number' ? stored.height : null,
     }
   })
+  // Read by the handlers as a drag ends: the size of the latest render.
   const sizeRef = useRef(size)
-  sizeRef.current = size
+  useLayoutEffect(() => {
+    sizeRef.current = size
+  }, [size])
 
   /*
     The size as left is what is remembered; what is drawn is that fitted to the room there is now.
@@ -137,7 +148,12 @@ export const ResizablePanel: FC<ResizablePanelProps> = ({
     the size somebody chose. So it is fitted again whenever the window, the slot or the column it
     sits in is resized — and once on mount, when the slot can first be measured.
   */
-  const [, refit] = useReducer((count: number) => count + 1, 0)
+  const [fits, refit] = useReducer((count: number) => count + 1, 0)
+  // The room the panel has, measured before paint once it is laid out, at each fit and size.
+  const [room, setRoom] = useState(Number.POSITIVE_INFINITY)
+  useLayoutEffect(() => {
+    setRoom(frame.current ? roomOf(frame.current) : Number.POSITIVE_INFINITY)
+  }, [fits, size])
   useLayoutEffect(() => {
     refit()
     const parent = frame.current?.parentElement
@@ -158,7 +174,10 @@ export const ResizablePanel: FC<ResizablePanelProps> = ({
   const shown: Size = {
     width: clampWidth(size.width),
     // Sized across only, no height is drawn, whatever an older build left in storage.
-    height: widthOnly || size.height === null ? null : clampHeight(size.height),
+    height:
+      widthOnly || size.height === null
+        ? null
+        : Math.round(Math.min(Math.max(size.height, MIN_HEIGHT_PX), room)),
   }
 
   const commit = useCallback(

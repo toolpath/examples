@@ -70,11 +70,7 @@ export const FeatureGroupBlock: FC<FeatureGroupBlockProps> = ({
           <span className="ml-auto shrink-0 font-normal tabular-nums">{count}</span>
         </button>
         {tree.edits ? (
-          <Tooltip
-            tip={
-              count === 1 ? 'Take it out of this folder.' : `Take all ${count} out of this folder.`
-            }
-          >
+          <Tooltip tip={count === 1 ? 'Take it out of here.' : `Take all ${count} out of here.`}>
             <IconButton
               aria-label={`Take every ${label} out`}
               variant="muted"

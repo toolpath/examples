@@ -54,7 +54,7 @@ describe('HolesBox', () => {
 
   it('lists the folders a group can go in by their whole names, each with its colour’s dot', async () => {
     render(<HolesBox view={view} actions={actions} />)
-    fireEvent.click(screen.getByLabelText(/^Folder of /))
+    fireEvent.click(screen.getByLabelText(/^Setup or frame of /))
     const options = await screen.findAllByRole('option')
     expect(options.map((each) => each.textContent)).toEqual([
       'Folder 1',

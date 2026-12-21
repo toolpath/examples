@@ -198,7 +198,7 @@ describe('dfmFlags', () => {
     const tool = ref(makeRule('tool', 'flatEndmill', 'ld', 'mm', { value: 6 }))
     const pass = ref(makeRule('operation', 'roughing', 'cutTime', 'mm', { value: 600 }))
     const flags = dfmFlags(TIMES, GEOMETRY, [tool, pass])
-    expect(flags.find((flag) => flag.key === 'tool:Endmill 6mm')?.hits[0].value).toBe(8)
+    expect(flags.find((flag) => flag.key === 'tool:Endmill 6mm')?.hits[0]!.value).toBe(8)
     expect(flags.find((flag) => flag.key === 'op:rough')).toMatchObject({
       actionId: 'rough',
       label: 'Setup 2 · Op 1 — Rough',
@@ -209,7 +209,7 @@ describe('dfmFlags', () => {
     const rule = ref(makeRule('feature', 'any', 'cutTime', 'mm', { value: 300 }))
     const flags = dfmFlags(TIMES, null, [rule])
     // Hole1: the drill's 120 s and half the finish's 600 s.
-    expect(flags.find((flag) => flag.key === 'Hole1')?.hits[0].value).toBe(420)
+    expect(flags.find((flag) => flag.key === 'Hole1')?.hits[0]!.value).toBe(420)
   })
 
   it('lists each rule once: two sets’ copies of one rule are one line, unless time adjustments ask', () => {
@@ -248,7 +248,7 @@ describe('dfmFlags', () => {
     const rule = ref(makeRule('feature', 'hole', 'ld', 'mm', { id: 'deep', value: 8 }))
     const trimmed = (fromFeatureTag: string | null): PartEstimateResponse => ({
       ...TIMES,
-      setups: [{ idx: 0, actions: [{ ...TIMES.setups[1].actions[0], featureTags: ['h1t'] }] }],
+      setups: [{ idx: 0, actions: [{ ...TIMES.setups[1]!.actions[0]!, featureTags: ['h1t'] }] }],
       trimmedFeatures: [
         {
           featureTag: 'H1T',
@@ -276,7 +276,7 @@ describe('dfmFlags', () => {
   it('measures a trimmed feature whose type the trimming changed by its own type, with no datasheet', () => {
     const times = (featureType: string): PartEstimateResponse => ({
       ...TIMES,
-      setups: [{ idx: 0, actions: [{ ...TIMES.setups[1].actions[0], featureTags: ['h1t'] }] }],
+      setups: [{ idx: 0, actions: [{ ...TIMES.setups[1]!.actions[0]!, featureTags: ['h1t'] }] }],
       trimmedFeatures: [
         {
           featureTag: 'H1T',
@@ -314,7 +314,7 @@ describe('dfmFlags', () => {
       setups: [
         {
           idx: 0,
-          actions: [{ ...TIMES.setups[1].actions[0], featureTags: ['Hole1', 'b1'] }],
+          actions: [{ ...TIMES.setups[1]!.actions[0]!, featureTags: ['Hole1', 'b1'] }],
         },
       ],
       trimmedFeatures: [
@@ -329,7 +329,7 @@ describe('dfmFlags', () => {
     }
     const flags = dfmFlags(times, GEOMETRY, [rule])
     // The drill's 120 s, shared with the trimmed feature: Hole1 gets half.
-    expect(flags.find((flag) => flag.key === 'Hole1')?.hits[0].value).toBe(60)
+    expect(flags.find((flag) => flag.key === 'Hole1')?.hits[0]!.value).toBe(60)
     expect(flags.some((flag) => flag.key === 'b1')).toBe(false)
   })
 
@@ -373,6 +373,20 @@ describe('rulesTagOf', () => {
     // A wall cut from Pocket1, a closed pocket: measured as a wall, not by Pocket1's sheet.
     expect(read('A1')).toBe('A1')
     expect(read('g1')).toBe('g1')
+  })
+
+  it('reads a trimmed tag Toolpath measured as itself, by its own sheet, whatever it was cut from', () => {
+    const read = rulesTagOf(
+      {
+        trimmedFeatures: [
+          { ...trimmed, featureTag: 'C1', featureType: 'closed_pocket' },
+          { ...trimmed, featureTag: 'B1', fromFeatureTag: null },
+        ],
+      },
+      { ...GEOMETRY, sheets: { ...GEOMETRY.sheets, c1: { kind: 'Pocket' }, b1: { kind: 'Wall' } } },
+    )
+    expect(read('C1')).toBe('C1')
+    expect(read('b1')).toBe('b1')
   })
 
   it('reads a tag the report lists as the report’s feature', () => {
@@ -424,7 +438,7 @@ describe('a tool outside the tool libraries', () => {
     tools: {
       ...TIMES.tools,
       drill: {
-        ...TIMES.tools!.drill,
+        ...TIMES.tools!.drill!,
         outsideCrib: { reasons: ['LengthOverDiameterTooHigh'] },
       },
     },
@@ -753,7 +767,7 @@ describe('withToolsOnFeatures', () => {
     ...TIMES,
     tools: {
       ...TIMES.tools,
-      drill: { ...TIMES.tools!.drill, outsideCrib: { reasons: [] } },
+      drill: { ...TIMES.tools!.drill!, outsideCrib: { reasons: [] } },
     },
   }
   const deep = ref(makeRule('feature', 'hole', 'ld', 'mm', { value: 8 }))
@@ -968,9 +982,7 @@ describe('comparisons through the package', () => {
     ['ne', 8, true],
     ['eq', 10, true],
   ] as const)('L/D %s %d flags it: %s', (op, value, flagged) => {
-    expect(
-      holeFlagged(ref(makeRule('feature', 'hole', 'ld', 'mm', { op, value } as Partial<DfmRule>))),
-    ).toBe(flagged)
+    expect(holeFlagged(ref(makeRule('feature', 'hole', 'ld', 'mm', { op, value })))).toBe(flagged)
   })
 
   it('a range 4 ≤ L/D < 8 flags L/D 4 but not L/D 8', () => {
@@ -979,7 +991,7 @@ describe('comparisons through the package', () => {
       op: 'between',
       min: 4,
       max: 8,
-    } as DfmRule)
+    })
     // Hole1 is 30 mm below the top of the part: a bore of 7.5 mm is L/D 4, of 3.75 mm L/D 8.
     const hitAt = (diameter: number, rule: DfmRuleRef = range) =>
       dfmFlags(
@@ -1119,9 +1131,7 @@ describe('tool and operation measures', () => {
     ],
   }
   const measured = (target: 'tool' | 'operation', subject: string, metric: string) => {
-    const rule = ref(
-      makeRule(target, subject, metric, 'mm', { op: 'gte', value: 0 } as Partial<DfmRule>),
-    )
+    const rule = ref(makeRule(target, subject, metric, 'mm', { op: 'gte', value: 0 }))
     return dfmFlags(PLAN, null, [rule])
       .filter((flag) => flag.target === target)
       .map((flag) => [flag.key, flag.hits[0]?.value])
@@ -1146,14 +1156,13 @@ describe('tool and operation measures', () => {
   })
 
   it('reads nothing a tool’s plan does not say', () => {
+    const { fluteCount: _fluteCount, stickout: _stickout, ...bareTool } = TOOL
     const bare: PartEstimateResponse = {
       ...PLAN,
-      tools: { bull: { ...TOOL, fluteCount: undefined, stickout: undefined } },
+      tools: { bull: bareTool },
     }
     for (const metric of ['fluteCount', 'stickout', 'ld']) {
-      const rule = ref(
-        makeRule('tool', 'any', metric, 'mm', { op: 'gte', value: 0 } as Partial<DfmRule>),
-      )
+      const rule = ref(makeRule('tool', 'any', metric, 'mm', { op: 'gte', value: 0 }))
       expect(dfmFlags(bare, null, [rule]).some((flag) => flag.target === 'tool')).toBe(false)
     }
   })
@@ -1181,7 +1190,7 @@ describe('tool and operation measures', () => {
   ])('reads an operation’s %s', (metric, value) => {
     const [first] = measured('operation', 'AdaptiveRough', metric)
     expect(first?.[0]).toBe('op:a1')
-    expect(first?.[1]).toBeCloseTo(value as number)
+    expect(first?.[1]).toBeCloseTo(value)
   })
 
   it('reads surface speed in m/min', () => {

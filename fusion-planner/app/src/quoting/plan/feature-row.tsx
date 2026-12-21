@@ -9,27 +9,27 @@ import { type PickClick, ROW_FOCUS, SplitMark } from './plan-tree'
 export interface FeatureRowProps {
   feature: PlanFeatureRow
   /** Its number in the group it is listed under, from 1, in the order listed. */
-  number?: number
+  number?: number | undefined
   selected: boolean
   /** Picked with others, for Delete. */
   picked: boolean
   onSelect: (click: PickClick) => void
   /** Take it out of its folder, on an editable plan. */
-  onTakeOut?: () => void
+  onTakeOut?: (() => void) | undefined
   /** Edit its regions, on an editable plan. */
-  onEdit?: () => void
+  onEdit?: (() => void) | undefined
   /** How it is picked up, to drop it into another folder; absent where it can't be. */
-  drag?: { id: string; carried: Carried }
+  drag?: { id: string; carried: Carried } | undefined
   /** The other folders holding any of its regions — multi-touch. */
-  also?: ReadonlyArray<string>
+  also?: ReadonlyArray<string> | undefined
   /** Why the plan can't state it, the part's report not having it; null for none. */
-  unstated?: string | null
+  unstated?: string | null | undefined
   /** Why Toolpath refused the plan spec at it; null for none. */
-  refused?: string | null
+  refused?: string | null | undefined
   /** Its pencil's tooltip, where it edits other than the feature's regions. */
-  editTip?: string
+  editTip?: string | undefined
   /** Taken out of its group by hand: from where, for the mark's tooltip; null for none. */
-  split?: string | null
+  split?: string | null | undefined
 }
 
 /** A folder's row: a feature pinned in it. */
@@ -48,11 +48,14 @@ export const FeatureRow: FC<FeatureRowProps> = ({
   editTip = 'Edit which regions it covers.',
   split = null,
 }) => {
-  const draggable = useTreeDraggable(drag?.id ?? `row:${feature.tag}`, drag?.carried)
+  const { setNodeRef, listeners } = useTreeDraggable(
+    drag?.id ?? `row:${feature.tag}`,
+    drag?.carried,
+  )
   return (
     <li
-      ref={draggable.setNodeRef}
-      {...draggable.listeners}
+      ref={setNodeRef}
+      {...listeners}
       className={cn(
         'group flex select-none flex-wrap items-center gap-1.5 rounded px-1.5 py-1',
         selected ? 'bg-info/10' : 'hover:bg-gray-50 dark:hover:bg-zinc-800/60',
@@ -104,7 +107,7 @@ export const FeatureRow: FC<FeatureRowProps> = ({
         </Tooltip>
       ) : null}
       {onTakeOut ? (
-        <Tooltip tip="Take it out of this folder; other folders keep it.">
+        <Tooltip tip="Take it out of here; other frames keep it.">
           <IconButton
             aria-label={`Take ${feature.label} out`}
             variant="muted"

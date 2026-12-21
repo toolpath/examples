@@ -103,6 +103,12 @@ export interface PlanAction {
   /** Feature tags this action machines. Empty for whole-part roughing and facing. */
   featureTags?: Array<string>
   /**
+   * The direction its tool points from, merged in from the plan by the server (Engine API 1.53): its
+   * setup's, or in a 3+2 setup one of its tilts. Absent on a baseline cached before, which reads as
+   * its setup's.
+   */
+  direction?: { x: number; y: number; z: number }
+  /**
    * Calculated from the cut toolpath's programmed feeds — links and rapids included, tool change
    * excluded — or null where the runner refused the action.
    */
@@ -152,11 +158,17 @@ export interface PartEstimateResponse {
    */
   tools?: Record<string, SyntheticTool>
   /**
-   * Toolpath's setups grouped into the holds of the part's plan, as the server grouped them: a 3+1
-   * or 3+2 setup's tool orientations are setups of their own to Toolpath, and one hold to charge
-   * for. Absent, each of Toolpath's setups is a hold of its own.
+   * Toolpath's setups grouped into the holds of the part's plan, as the server grouped them: each
+   * belongs to the stated setup it came from, so a 3+2 setup is one hold to charge for, however many
+   * tilts or setups Toolpath planned it as. Absent, each of Toolpath's setups is a hold of its own.
    */
-  holds?: Array<{ key: string; name: string; setupIdxs: Array<number> }>
+  holds?: Array<{
+    key: string
+    name: string
+    setupIdxs: Array<number>
+    /** The machine it runs on. Absent, its part's: on no machine, or kept before holds named one. */
+    machineProfileId?: string
+  }>
   /**
    * The features the plan's tags name that the report does not list — what ignored faces or a
    * pinned feature left of a report feature — merged in from the plan by the server. Absent on a
@@ -191,7 +203,7 @@ export interface PartEstimateResponse {
  * name.
  */
 export const planCaseOf = (action: { planCase?: string; intent?: string }): string =>
-  action.planCase || action.intent || 'Operation'
+  [action.planCase, action.intent].find((name) => name !== undefined && name !== '') ?? 'Operation'
 
 /** `WholePartRoughing` → `Whole part roughing`: a name in sentence case, not a symbol. */
 const humanize = (planCase: string): string => {
@@ -206,3 +218,9 @@ const humanize = (planCase: string): string => {
 /** What kind of pass an action is, as every page names it: `Adaptive rough`, `Finish wall`. */
 export const operationName = (action: { planCase?: string; intent?: string }): string =>
   humanize(planCaseOf(action))
+
+/** The setup a setup row stands for, or a hold's first, by Toolpath's `idx`; null for any other row. */
+export const setupIdxOfKey = (sourceKey: string): number | null => {
+  const match = /^(?:setup|hold):(\d+)$/.exec(sourceKey)
+  return match ? Number(match[1]) : null
+}

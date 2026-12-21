@@ -1,12 +1,12 @@
 import { CaretDownIcon, CaretRightIcon } from '@phosphor-icons/react'
-import { Button, Toggle, Tooltip } from '@toolpath/ui'
+import { Button, HelpPopover, Toggle, Tooltip } from '@toolpath/ui'
 import { useState, type FC } from 'react'
 import { FolderDot } from './folder-details'
-import { plural, type Overlap } from './region-session'
+import { isOverlap, plural, type Overlap } from './region-session'
 import type { ColoredOverlap } from './right-column'
 
-const KEEP_BOTH_TIP = 'Other folders keep these regions too, so both cut them.'
-const TAKE_OVER_TIP = "Other folders' features give up these regions."
+const KEEP_BOTH_TIP = 'Other setups keep these regions too, so both cut them.'
+const TAKE_OVER_TIP = "Other setups' features give up these regions."
 
 export interface OnOverlapProps {
   setting: Overlap
@@ -23,14 +23,22 @@ export interface OnOverlapProps {
 export const OnOverlap: FC<OnOverlapProps> = ({ setting, onChange, lines, color }) => {
   const [open, setOpen] = useState(false)
   return (
-    <div data-tour="plan-overlap" className="flex flex-col gap-1 text-xs">
+    <div className="flex flex-col gap-1 text-xs">
       <div className="flex items-center gap-2">
         <span className="text-gray-500 dark:text-zinc-400">On overlap</span>
+        <HelpPopover label="About On overlap" size="sm">
+          Where a region is already in another setup’s feature, Take over moves it here and Keep
+          both leaves it there too, so both setups cut it.
+        </HelpPopover>
         <Toggle
           aria-label="On overlap"
           size="lg"
           value={setting}
-          onValueChange={(next) => onChange(next as Overlap)}
+          onValueChange={(next) => {
+            if (isOverlap(next)) {
+              onChange(next)
+            }
+          }}
         >
           {/* The tip inside each item: the kit's toggle counts only its own items as children. */}
           <Toggle.Item value="takeOver">

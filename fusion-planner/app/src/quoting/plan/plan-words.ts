@@ -2,14 +2,20 @@ import {
   type ConfirmCheck,
   type CoverageKind,
   type DescribedClause,
-  type DraftInvalid,
+  type DraftRef,
+  type DraftSetup,
   type FeatureState,
-  type NameGroup,
-  nextGroupName,
+  framesOf,
+  type MachineProcess,
+  type MaxTiltOf,
   type PlanCheck,
+  type PlanDirection,
   type Refusal,
   type RefusalClause,
   refusalClauses,
+  sameDirection,
+  type SetupProcess,
+  tiltOf,
 } from '@toolpath/plan'
 import {
   isPermanentPlanFailure,
@@ -17,16 +23,21 @@ import {
   STOCK_BODY_MISFIT,
   STOCK_BODY_REFUSALS,
 } from '@toolpath/quoting/inputs'
+import { directionName, tiltName } from './direction-name'
 
 /*
   What the Plan page says of the plan, in this app's words. `@toolpath/plan` answers kinds and
   their facts — a coverage kind, why a feature is left, why an edit was refused, what a check
-  found — and this module words each one, so the page reads as it always has: "Pinned",
-  "Ignored", "folder".
+  found — and this module words each one in the page's words: "Pinned", "Ignored", and "setup"
+  and "frame" for the plan's levels. The package's groups — setups one after another on one
+  machine with one tool crib and workholding — are never named: the page says that instead.
 */
 
-/** A new group's name in the page's word: "Folder N", one past the highest the plan has. */
-export const nameFolder: NameGroup = (taken) => nextGroupName(taken, 'Folder')
+/** Each process as the page names it: a setup's choices, and what a machine runs. */
+export const PROCESS_WORDS: Record<MachineProcess, string> = {
+  '3axis': '3 axis',
+  '3+2': '3+2',
+}
 
 /** Each coverage kind as the page names it. */
 export const COVERAGE_LABELS: Record<CoverageKind, string> = {
@@ -80,30 +91,104 @@ export const regionLabel = (regions: ReadonlyArray<number>): string => {
 }
 
 /**
- * Where a feature is, in the glossary's words, from the open folder (`openId`): Pinned (in a
- * folder, or part of a larger feature pinned there), Ignored, or Toolpath Decides (open). Faces in several folders
- * name the first, and how many more; the open folder is not named.
+ * Where a feature is, in the glossary's words, from the open setup or frame (`openId`): Pinned (in
+ * a setup or frame, or part of a larger feature pinned there), Ignored, or Toolpath Decides (open).
+ * Faces in several places name the first, and how many more; the open one is not named.
  */
 export const stateText = (state: FeatureState, openId: string): string => {
   const said =
     state.kind === 'partOf' ? `Part of ${state.whole.label}` : COVERAGE_LABELS[state.kind]
-  const first = state.groups[0]
+  const first = state.places[0]
   const where = !first || first.id === openId ? '' : ` in ${first.name}`
-  const more = state.groups.length > 1 ? ` +${state.groups.length - 1}` : ''
+  const more = state.places.length > 1 ? ` +${state.places.length - 1}` : ''
   return `${said}${where}${more}`
 }
 
-/** Why an edit was refused, in words to show the person. */
-export const refusalText = (refusal: Refusal): string => {
+/**
+ * What a refusal's words can name beyond its own facts: the machine an edit chose, by name, and the
+ * setups it was refused on with each machine's tilt, for what a setup reaches (`beyondTilt`).
+ */
+export interface RefusalContext {
+  machine?: string | undefined
+  setups?: ReadonlyArray<DraftSetup> | undefined
+  maxTiltOf?: MaxTiltOf | undefined
+}
+
+/**
+ * The machine an edit chose can't run the setup's process (`machineLacksProcess`): "DMU 50 can't
+ * run 3+2. Change this setup's process type first."
+ */
+const machineLacksText = (process: SetupProcess, machine = 'That machine'): string =>
+  `${machine} can’t run ${PROCESS_WORDS[process]}. Change this setup’s process type first.`
+
+/**
+ * Why a setup doesn't reach a feature's direction (`beyondTilt`), by what stands in its way: 3 axis,
+ * no machine yet, or its machine's max tilt. The direction is said once, as the person reads it.
+ */
+const beyondTiltText = (
+  ref: DraftRef,
+  direction: PlanDirection,
+  { setups, maxTiltOf }: RefusalContext = {},
+): string => {
+  const setup = setups?.find((each) => each.id === ref.id)
+  if (setup?.process === '3axis') {
+    return `${ref.name} is 3 axis. Make it 3+2, or use a setup held that way.`
+  }
+  if (setup && !setup.machineProfileId) {
+    return `Choose a machine for ${ref.name} first.`
+  }
+  const where = setup ? tiltName(setup.direction, direction) : directionName(direction)
+  const tilt = setup ? tiltOf(setup, maxTiltOf) : null
+  return tilt === null
+    ? `${ref.name} can’t reach ${where}.`
+    : `${ref.name} can’t reach ${where}: its machine tilts at most ${tilt}°.`
+}
+
+/**
+ * What dropping a setup on a 3+2 setup does, from the setup `before` and `after` the drop: the
+ * frames it adds ("Add as Frame 2", "Add as Frames 2–3"), or, adding none, the one frame it adds to
+ * ("Add to Frame 1"), else the setup ("Add to On end").
+ */
+export const joinText = (before: DraftSetup, after: DraftSetup): string => {
+  const had = framesOf(before)
+  const frames = framesOf(after)
+  const added = frames.flatMap((frame, at) =>
+    had.some((each) => sameDirection(each.direction, frame.direction)) ? [] : [at + 1],
+  )
+  const [first] = added
+  if (first !== undefined) {
+    const last = added[added.length - 1]!
+    return added.length === 1
+      ? `Add as Frame ${first}`
+      : last - first === added.length - 1
+        ? `Add as Frames ${first}–${last}`
+        : `Add as Frames ${added.join(', ')}`
+  }
+  const grown = frames.filter(
+    (frame) =>
+      frame.features.length >
+      (had.find((each) => sameDirection(each.direction, frame.direction))?.features.length ?? 0),
+  )
+  return grown.length === 1 ? `Add to ${grown[0]!.name}` : `Add to ${after.name}`
+}
+
+/** Why a setup stating no features can't be dropped on a 3+2 setup: nothing would be added. */
+export const nothingToJoinText = (name: string): string => `${name} has no features to add.`
+
+/**
+ * Why an edit was refused, in words to show the person: what stands in the way, naming the setup,
+ * and what to do. `context` names what the refusal's own facts don't.
+ */
+export const refusalText = (refusal: Refusal, context: RefusalContext = {}): string => {
   switch (refusal.kind) {
-    case 'groupGone':
-      return 'That folder is gone.'
-    case 'tooDeep':
-      return `Folders sit at most ${refusal.max} below their setup.`
+    case 'gone':
+      return 'That setup or frame is no longer in the plan.'
+    case 'tooManyGroups':
+      return `A plan can change machine, tool crib or workholding at most ${refusal.max - 1} times. Give more setups in a row the same ones.`
     case 'tooManySetups':
-      return `A plan holds at most ${refusal.max} setups.`
+      return `A plan holds at most ${refusal.max} setups. Remove a setup first.`
     case 'idTaken':
-      return 'That id is taken: each folder needs an id of its own.'
+      return 'That id is taken: each setup needs an id of its own.'
     case 'notAnAction':
       return 'That is not a plan action.'
     case 'noTool':
@@ -111,31 +196,33 @@ export const refusalText = (refusal: Refusal): string => {
     case 'needsSaved':
       return 'This needs the plan as applied.'
     case 'notEmpty':
-      return 'Start from Toolpath’s plan while the plan holds no folders.'
+      return 'Start from Toolpath’s plan while the plan holds no setups.'
     case 'notWholeMove':
-      return 'A folder moves a whole number of places.'
+      return 'A setup moves a whole number of places.'
     case 'directionTaken':
-      return `${refusal.group.name} is cut from that direction already.`
-    case 'directionIsSetup':
-      return `It is cut from ${refusal.setup.name}’s direction, a setup already.`
-    case 'noGroupFacing':
-      return `No folder in ${refusal.group.name} is cut from that direction.`
-    case 'otherWay':
-      return 'Rows stay in folders cut from their own direction.'
-    case 'intoItself':
-      return 'A folder can’t go inside itself.'
-    case 'hasOrientations':
-      return 'Move or delete its tool orientations first.'
-    case 'orientationOutsideSetup':
-      return 'Only a folder inside a setup can be a tool orientation.'
-    case 'orientationNeedsAxes':
-      return 'Only a 3+1 or 3+2 setup has tool orientations.'
-    case 'holdOnlySetup':
-      return 'Only a setup has a hold.'
+      return `${refusal.setup.name} already holds the part that way, on the same machine, tool crib and workholding. Use it, or change one setup’s workholding.`
     case 'notByRegion':
       return 'Analyzed before regions could make features: analyze it again.'
     case 'staleFeature':
       return 'Made on an older analysis: re-create it.'
+    case 'directionsJoined':
+      return `${refusal.setup.name} and ${refusal.other.name} would hold the part the same way, one after the other on the same machine, tool crib and workholding. Change one’s direction or workholding first.`
+    case 'tooManyLibraries':
+      return `A tool crib holds at most ${refusal.max} libraries. Remove some first.`
+    case 'tooManyFusionLibraries':
+      return `The setups’ tool cribs hold at most ${refusal.max} Fusion libraries in all. Remove some first.`
+    case 'tooManyFeatures':
+      return `A setup holds at most ${refusal.max} features. Unpin some first.`
+    case 'machineLacksProcess':
+      return machineLacksText(refusal.process, context.machine)
+    case 'processNotOnMachine':
+      return `This setup’s machine can’t run ${PROCESS_WORDS[refusal.process]}. Pick a process it runs, or change the setup’s machine.`
+    case 'beyondTilt':
+      return beyondTiltText(refusal.setup, refusal.direction, context)
+    case 'tiltedFeatures':
+      return `${refusal.setup.name} has tilted features. Remove them first.`
+    case 'tiltOnVacuumTable':
+      return `${refusal.setup.name} is on a vacuum table, which doesn’t tilt. Change its workholding first.`
   }
 }
 
@@ -168,8 +255,52 @@ export const refusalClauseText = (clause: RefusalClause | DescribedClause): stri
     case 'notOffered':
       return `${clause.text} could not be measured, so Toolpath cannot plan it — unpin it, or pin its faces as another feature`
     case 'clause':
-      return clause.text
+      return plainClause(clause.text)
   }
+}
+
+/** A direction as Toolpath writes it in a clause: `[0, 0.5, 0.866]`. */
+const CLAUSE_DIRECTION = String.raw`\[(-?[\d.e+-]+), (-?[\d.e+-]+), (-?[\d.e+-]+)\]`
+
+/** Toolpath's clause for a feature its setup doesn't reach, naming the setup's machine's field. */
+const BEYOND_REACH = new RegExp(
+  String.raw`is machined from direction ${CLAUSE_DIRECTION}, which is not one its setup, along ${CLAUSE_DIRECTION}, machines: beyond its machine's \`maxTiltDeg\`, or on a vacuum table, which does not tilt`,
+  'g',
+)
+
+/**
+ * A clause Toolpath wrote in the page's words where it names what the person never sees: a feature
+ * its setup doesn't reach says the direction by name and the machine's max tilt.
+ */
+export const plainClause = (text: string): string =>
+  text.replace(
+    BEYOND_REACH,
+    (_whole, x: string, y: string, z: string) =>
+      `is cut from ${directionName({ x: Number(x), y: Number(y), z: Number(z) })}, which its setup doesn’t reach: beyond its machine’s max tilt, or on a vacuum table`,
+  )
+
+/**
+ * A refused plan spec's clause that names a setup (`refusalClauses`), in the page's words: each
+ * setup it names by its frame (`folderName`, by its place in the spec as sent) and the feature it
+ * names by its row's name (`featureName`), never by Toolpath's numbers. `text` is the refusal's line;
+ * `reason` is what the frame or row it names says, without the place.
+ */
+export const specClauseWords = (
+  clause: { text: string; setup: number; feature?: number | undefined },
+  folderName: (setup: number) => string | null,
+  featureName: string | null,
+): { text: string; reason: string } => {
+  const named = (text: string) =>
+    plainClause(text).replace(
+      /\bsetup (\d+)/g,
+      (whole, at: string) => folderName(Number(at)) ?? whole,
+    )
+  const place = `setup ${clause.setup}:${clause.feature === undefined ? '' : ` feature ${clause.feature}`}`
+  const rest = named(clause.text.slice(place.length).trim())
+  const reason = `${rest.charAt(0).toUpperCase()}${rest.slice(1)}.`
+  const folder = folderName(clause.setup)
+  const head = [folder && `${folder}:`, featureName].filter(Boolean).join(' ')
+  return { text: head ? `${head} ${rest}` : reason, reason }
 }
 
 /** What the staging box says of a feature Create or an edit makes whose regions don't all touch. */
@@ -194,35 +325,7 @@ export const regionsWords = (regions: ReadonlyArray<number>): string => {
   return `${sorted.length === 1 ? 'region' : 'regions'} ${words}`
 }
 
-/** Why a plan sent to be saved can't be read (`parseDraftSetups`), in words: `invalid_plan`'s message. */
-export const draftInvalidText = (why: DraftInvalid): string => {
-  switch (why.kind) {
-    case 'noSetups':
-      return 'The plan has no list of setups.'
-    case 'tooManySetups':
-      return `A plan can state at most ${why.max} setups.`
-    case 'setupDirection':
-      return 'A setup needs a direction.'
-    case 'setupProcess':
-      return 'A setup is held 3 axis, 3+1 or 3+2.'
-    case 'groupId':
-      return 'A folder needs an id of its own and a name.'
-    case 'tooDeep':
-      return `A folder can sit at most ${why.max} below its setup.`
-    case 'groupDirection':
-      return 'A folder’s direction is three numbers.'
-    case 'notFeatureTags':
-      return 'A folder’s features are feature tags.'
-    case 'notCustomFeatures':
-      return 'A folder’s own features are lists of the part’s regions.'
-    case 'assignedTwice':
-      return 'A feature can be pinned in one folder only.'
-    case 'directionTwice':
-      return 'Each direction can be a setup only once.'
-  }
-}
-
-/** What a folder not yet analyzed from its direction is told, by why. */
+/** What a frame not yet analyzed from its direction is told, by why. */
 const NOT_ANALYZED: Record<
   Extract<PlanCheck, { kind: 'notAnalyzed' }>['analysis'],
   (name: string) => string
@@ -244,11 +347,11 @@ export type ShownCheck = Exclude<ConfirmCheck, { severity: 'ok' }>
 export const checkText = (check: ShownCheck): string => {
   switch (check.kind) {
     case 'unknownFeature':
-      return `A feature pinned in ${check.group.name} is not one of this part’s. Unpin it.`
+      return `A feature pinned in ${check.setup.name} is not one of this part’s. Unpin it.`
     case 'notAnalyzed':
-      return NOT_ANALYZED[check.analysis](check.group.name)
+      return NOT_ANALYZED[check.analysis](check.setup.name)
     case 'otherWay':
-      return `${check.feature.label} is cut from another direction than ${check.group.name}. Move it to a folder facing its way, or unpin it.`
+      return `${check.feature.label} is pinned in ${check.setup.name} from another direction than it is read from. Pin it again, or unpin it.`
     case 'kernelMoved':
       return 'Features pinned before Toolpath’s last update may be refused: pin them again.'
     case 'changed':
@@ -261,7 +364,9 @@ export const checkText = (check: ShownCheck): string => {
       const them = check.count === 1 ? 'it' : 'them'
       return `${featuresCounted(check.count)} not finished: Toolpath roughs ${them}, but no pass finishes ${them}.`
     }
-    case 'emptyGroups':
-      return `${check.count} folder${check.count === 1 ? ' has nothing in it' : 's have nothing in them'}.`
+    case 'emptySetups':
+      return check.count === 1
+        ? '1 setup has nothing in it.'
+        : `${check.count} setups have nothing in them.`
   }
 }

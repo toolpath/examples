@@ -58,7 +58,7 @@ const GROUPS: Array<RowGroup> = [
   {
     reason: 'noFeature',
     advice:
-      'No feature covers this face: select it into a custom feature in a folder to machine it.',
+      'No feature covers this face: select it into a custom feature in a frame to machine it.',
     count: 1,
     lines: [{ items: [2], detail: null, advice: null }],
   },

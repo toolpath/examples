@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { directionForSelection, toolpathActionIds } from './setup-direction'
+import { directionForSelection, setupForSelection, toolpathActionIds } from './setup-direction'
+import type { PlanSetup } from './adapter'
 import type { ResolvedLine } from './types'
 
 const line = (
@@ -19,7 +20,7 @@ const line = (
   totalScope: 'perPart',
   sortOrder: 0,
   parentSourceKey,
-  metadata,
+  ...(metadata === undefined ? {} : { metadata }),
   patch: {},
   overriddenFields: [],
   total: 2.5,
@@ -103,5 +104,45 @@ describe('toolpathActionIds', () => {
   it('draws nothing for the machining group or nothing selected', () => {
     expect(toolpathActionIds(withIds, new Set(['group:machining']))).toEqual([])
     expect(toolpathActionIds(withIds, new Set())).toEqual([])
+  })
+})
+
+describe('setupForSelection', () => {
+  const setups = [
+    { idx: 0, actions: [{ actionId: 'a00' }, { actionId: 'a01' }] },
+    { idx: 1, actions: [{ actionId: 'a10' }] },
+    { idx: 2, actions: [{ actionId: 'a20' }] },
+  ] as unknown as Array<PlanSetup>
+  const withIds: Array<ResolvedLine> = [
+    line('group:machining', null),
+    line('setup:0', 'group:machining', { direction: TOP }),
+    line('action:0:0', 'setup:0', { actionId: 'a00' }),
+    // Moved under setup 1 in the table: still cut, and played, in setup 0.
+    line('action:0:1', 'setup:1', { actionId: 'a01' }),
+    line('hold:1', 'group:machining'),
+    line('setup:1', 'hold:1', { direction: FRONT }),
+    line('action:1:0', 'setup:1', { actionId: 'a10' }),
+    line('setup:2', 'hold:1', { direction: TOP }),
+    line('action:2:0', 'setup:2', { actionId: 'a20' }),
+    line('material:stock', 'group:materials'),
+  ]
+  const of = (...keys: Array<string>) => setupForSelection(withIds, new Set(keys), setups)
+
+  it('is the selected setup, the setup of a selected action in the plan, or a hold’s first', () => {
+    expect(of('setup:2')).toBe(2)
+    expect(of('action:1:0')).toBe(1)
+    expect(of('action:0:1')).toBe(0)
+    expect(of('hold:1')).toBe(1)
+    expect(of('setup:1', 'action:1:0')).toBe(1)
+  })
+
+  it('is none with nothing selected, rows of several setups, or rows of none', () => {
+    expect(of()).toBeNull()
+    expect(of('setup:1', 'setup:2')).toBeNull()
+    expect(of('action:0:0', 'action:1:0')).toBeNull()
+    expect(of('material:stock')).toBeNull()
+    expect(of('group:machining')).toBeNull()
+    expect(setupForSelection(withIds, new Set(['setup:1']), [])).toBe(1)
+    expect(setupForSelection([], new Set(), [])).toBeNull()
   })
 })

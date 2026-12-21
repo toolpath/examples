@@ -1,48 +1,26 @@
 import { describe, expect, it } from 'vitest'
+import { frameIdOf } from '@toolpath/plan'
 import {
   chosenColor,
-  folderDirectionColor,
+  isRow,
+  MAX_DIRECTION_COLORS,
+  MAX_ROW_LENGTH,
   readDirectionColors,
-  shownDirectionColors,
-  withDirectionColor,
+  readRowColors,
+  withRowColor,
 } from './direction-colors'
 
 const up = { x: 0, y: 0, z: 1 }
 const side = { x: 1, y: 0, z: 0 }
-const front = { x: 0, y: -1, z: 0 }
-const back = { x: 0, y: 1, z: 0 }
-const palette = [1, 2, 3, 4, 5]
 
 describe('direction colours', () => {
-  it('sets, replaces and takes back one direction’s colour, the others kept', () => {
-    const one = withDirectionColor([], up, 0xff0000)
-    const two = withDirectionColor(one, side, 0x00ff00)
-    expect(chosenColor(two, up)).toBe(0xff0000)
-    expect(chosenColor(withDirectionColor(two, up, 0x0000ff), up)).toBe(0x0000ff)
-    expect(withDirectionColor(two, up, null)).toEqual([{ direction: side, color: 0x00ff00 }])
-  })
-
-  it('keeps every direction its own colour while none was chosen to match it', () => {
-    const chosen = [{ direction: up, color: 9 }]
-    expect(shownDirectionColors(chosen, [up, side, front], palette)).toEqual(chosen)
-  })
-
-  it('moves a direction whose own colour was chosen for another to one no direction has', () => {
-    // `front` was given `back`'s own colour, 4: `back` takes the first nobody has, `front`'s own 3.
-    const chosen = [{ direction: front, color: 4 }]
-    const shown = shownDirectionColors(chosen, [up, side, front, back], palette)
-    expect(chosenColor(shown, front)).toBe(4)
-    expect(chosenColor(shown, back)).toBe(3)
-    expect(chosenColor(shown, up)).toBeUndefined()
-    const drawn = [up, side, front, back].map(
-      (direction, index) => chosenColor(shown, direction) ?? palette[index],
-    )
-    expect(new Set(drawn).size).toBe(4)
-  })
-
-  it('leaves a direction its own colour when the palette has none free', () => {
-    const chosen = [{ direction: up, color: 2 }]
-    expect(shownDirectionColors(chosen, [up, side, front], [1, 2])).toEqual(chosen)
+  it('finds the colour given to a direction, none for another', () => {
+    const colors = [
+      { direction: up, color: 1 },
+      { direction: side, color: 2 },
+    ]
+    expect(chosenColor(colors, side)).toBe(2)
+    expect(chosenColor(colors, { x: 0, y: 1, z: 0 })).toBeUndefined()
   })
 
   it('matches a direction bit for bit, as Toolpath serves it', () => {
@@ -62,20 +40,52 @@ describe('direction colours', () => {
   })
 })
 
-describe('folderDirectionColor', () => {
-  const gray = 0x9ca3af
-
-  it('is gray while its direction is analyzed, as its arrow is', () => {
-    expect(folderDirectionColor(undefined, 'analyzing', 7, gray)).toBe(gray)
-    expect(folderDirectionColor(undefined, 'unanalyzed', 7, gray)).toBe(gray)
+describe('row colours', () => {
+  it('sets, replaces and takes back one row’s colour, the others kept, the latest last', () => {
+    const two = withRowColor(withRowColor([], 's1', 1), 's2', 2)
+    expect(withRowColor(two, 's1', 3)).toEqual([
+      { row: 's2', color: 2 },
+      { row: 's1', color: 3 },
+    ])
+    expect(withRowColor(two, 's1', null)).toEqual([{ row: 's2', color: 2 }])
   })
 
-  it('keeps a colour chosen for its direction while it is analyzed', () => {
-    expect(folderDirectionColor(9, 'analyzing', 7, gray)).toBe(9)
+  it('lets the colour set longest ago go past the bound, one set again kept longest', () => {
+    const full = Array.from({ length: MAX_DIRECTION_COLORS }, (_, i) => ({
+      row: `s${i}`,
+      color: i,
+    }))
+    expect(withRowColor(full, 'new', 1)).toEqual([...full.slice(1), { row: 'new', color: 1 }])
+    expect(withRowColor(full, 's0', 1)).toEqual([...full.slice(1), { row: 's0', color: 1 }])
   })
 
-  it('takes its own colour once analyzed, unless one was chosen', () => {
-    expect(folderDirectionColor(undefined, 'analyzed', 7, gray)).toBe(7)
-    expect(folderDirectionColor(9, 'analyzed', 7, gray)).toBe(9)
+  it('takes a setup id or a frame id as a row, never a control character', () => {
+    expect(isRow('3f1c2a8e-2b6d-4c7e-8f90-1a2b3c4d5e6f')).toBe(true)
+    expect(isRow('s\u0000')).toBe(false)
+    expect(isRow('a\tb')).toBe(false)
+    expect(isRow('a\u007fb')).toBe(false)
+  })
+
+  it('bounds a frame id of real directions well within a row’s length', () => {
+    const id = '3f1c2a8e-2b6d-4c7e-8f90-1a2b3c4d5e6f'
+    const longest = { x: -0.5773502691896258, y: -0.5773502691896258, z: -0.5773502691896258 }
+    const frame = frameIdOf(id, longest)
+    expect(frame.length).toBeLessThan(MAX_ROW_LENGTH / 2)
+    expect(isRow(frame)).toBe(true)
+    expect(isRow(frameIdOf(id, { x: 1e-17, y: -2.220446049250313e-16, z: 1 }))).toBe(true)
+  })
+
+  it('drops what is stored that is not a row and a colour', () => {
+    expect(
+      readRowColors([
+        { row: 's1', color: 0xff0000 },
+        { row: '', color: 1 },
+        { row: 'x'.repeat(MAX_ROW_LENGTH + 1), color: 1 },
+        { row: 's2', color: -1 },
+        { row: 7, color: 1 },
+        null,
+      ]),
+    ).toEqual([{ row: 's1', color: 0xff0000 }])
+    expect(readRowColors(undefined)).toEqual([])
   })
 })

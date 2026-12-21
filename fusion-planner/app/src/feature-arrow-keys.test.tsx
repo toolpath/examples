@@ -37,7 +37,7 @@ const REPORT = {
   discoveredDirections: [UP, DOWN],
 }
 
-// Toolpath's own plan of the part, which Auto plan reads: a folder facing up, one facing down.
+// Toolpath's own plan of the part, which Auto plan reads: a setup facing up, one facing down.
 const AUTO_PLAN = {
   planId: 'auto1',
   jobId: null,
@@ -160,7 +160,7 @@ const pushJob = (job: Record<string, unknown>) =>
     })
   })
 
-/** The palette from its start to Plan, with Toolpath's own plan added (Auto plan) and both folders open. */
+/** The palette from its start to Plan, with Toolpath's own plan added (Auto plan) and both setups open. */
 const openPlan = async () => {
   const user = userEvent.setup()
   // As main.tsx renders it.
@@ -193,8 +193,8 @@ const openPlan = async () => {
   await waitFor(() => expect(autoPlan).toBeEnabled())
   await user.click(autoPlan)
 
-  await user.click(await screen.findByRole('button', { name: 'Expand Folder 1' }))
-  await user.click(await screen.findByRole('button', { name: 'Expand Folder 2' }))
+  await user.click(await screen.findByRole('button', { name: 'Expand Setup 1' }))
+  await user.click(await screen.findByRole('button', { name: 'Expand Setup 2' }))
   return user
 }
 
@@ -235,20 +235,20 @@ const walk = async (user: ReturnType<typeof userEvent.setup>, key: '{ArrowDown}'
 }
 
 describe('arrow keys on Plan, in the whole palette', () => {
-  it('opens Plan with the features in the folders Auto plan made', async () => {
+  it('opens Plan with the features in the setups Auto plan made', async () => {
     await openPlan()
     expect(rows().map(labelOf)).toEqual([
       'Bracket',
       'Toolpath Decides, 0',
       'Ignore, 0',
-      'Folder 1',
+      'Setup 1',
       'Faces, 1',
       'Face',
       'Holes, 1',
       'Hole',
       'Pockets, 1',
       'Pocket',
-      'Folder 2',
+      'Setup 2',
       'Holes, 1',
       'Hole',
       'Faces, 1',
@@ -256,18 +256,18 @@ describe('arrow keys on Plan, in the whole palette', () => {
     ])
   })
 
-  it('moves down one row at a time through every feature of both folders', async () => {
+  it('moves down one row at a time through every feature of both setups', async () => {
     const user = await openPlan()
-    screen.getByRole('button', { name: 'Folder 1' }).focus()
+    screen.getByRole('button', { name: 'Setup 1' }).focus()
     expect(await walk(user, '{ArrowDown}')).toEqual([
-      'Folder 1',
+      'Setup 1',
       'Faces, 1',
       'Face',
       'Holes, 1',
       'Hole',
       'Pockets, 1',
       'Pocket',
-      'Folder 2',
+      'Setup 2',
       'Holes, 1',
       'Hole',
       'Faces, 1',
@@ -284,14 +284,14 @@ describe('arrow keys on Plan, in the whole palette', () => {
       'Faces, 1',
       'Hole',
       'Holes, 1',
-      'Folder 2',
+      'Setup 2',
       'Pocket',
       'Pockets, 1',
       'Hole',
       'Holes, 1',
       'Face',
       'Faces, 1',
-      'Folder 1',
+      'Setup 1',
     ])
   })
 })

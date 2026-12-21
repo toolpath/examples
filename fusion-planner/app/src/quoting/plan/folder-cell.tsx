@@ -54,16 +54,16 @@ export const FolderCell: FC<FolderCellProps> = ({ row, onFolder }) => {
           onFolder(row.key, next.id)
         }
       }}
-      itemToStringLabel={(each) => each?.name ?? ''}
-      itemToStringValue={(each) => each?.id ?? 'toolpath'}
-      isItemEqualToValue={(a, b) => a?.id === b?.id}
+      itemToStringLabel={(each) => each.name}
+      itemToStringValue={(each) => each.id ?? 'toolpath'}
+      isItemEqualToValue={(a, b) => a.id === b.id}
       size="md"
       variant="secondary"
     >
       <Tooltip tip={row.folder?.name ?? 'Toolpath decides'}>
         <Combobox.Trigger
           nativeButton
-          aria-label={`Folder of ${row.name}: ${row.folder?.name ?? 'Toolpath decides'}`}
+          aria-label={`Setup or frame of ${row.name}: ${row.folder?.name ?? 'Toolpath decides'}`}
           className="flex items-center gap-0.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-info/75 disabled:cursor-not-allowed"
         >
           {shown}

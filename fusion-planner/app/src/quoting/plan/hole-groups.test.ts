@@ -144,10 +144,11 @@ describe('the Holes box’s rows', () => {
       placeWithSplits(tag, holes.find((each) => each.tag === tag)!.regions, 'f1', [split], 'p1'),
     )
     const rows = holesBoxRowsOf(index, () => true)
-    expect(rows.map((row) => row.group.holes.map((each) => each.tag)).sort()).toEqual([
-      ['h1', 'h2'],
-      ['h3'],
-    ])
+    expect(
+      rows
+        .map((row) => row.group.holes.map((each) => each.tag))
+        .sort((a, b) => a.join().localeCompare(b.join())),
+    ).toEqual([['h1', 'h2'], ['h3']])
   })
 
   it('sorts by any column, again the other way, ties by diameter', () => {

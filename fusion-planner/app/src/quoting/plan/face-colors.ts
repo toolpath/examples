@@ -40,8 +40,14 @@ const otherFolderPaint = (region: number): RegionHighlight => ({
   weight: OTHER_FOLDER_WEIGHT,
 })
 
-/** A direction's colour: the one chosen for it, else the viewer's by its index. */
-type DirectionColorOf = (direction: FaceDirection) => number
+/**
+ * What a colour is read for — a frame, a feature, a face — by its direction and the setup whose
+ * row states it (`setupId`), where one does.
+ */
+export type ColorAt = FaceDirection & { setupId?: string | undefined }
+
+/** A colour by where it is read: its row's (`row-colors.ts`), else its direction's. */
+export type DirectionColorOf = (at: ColorAt) => number
 
 /** Each face as the viewer paints it, from its kind; `folderOpen` lightens a direction's own. */
 export const facePaints = (
@@ -84,11 +90,30 @@ const paintOf = (
   }
 }
 
-/** Each other direction that takes a face, as lines across it in that direction's colour. */
+/**
+ * Each other direction that takes a face, as lines across it in that direction's colour: once per
+ * colour, and none in the colour the face is painted in already (`painted`).
+ */
 export const faceHatches = (
   shared: ReadonlyArray<SharedFace>,
   colorOf: DirectionColorOf,
-): Array<RegionHatchInput> => shared.map((face) => ({ region: face.region, color: colorOf(face) }))
+  painted: ReadonlyArray<ShownFace> = [],
+): Array<RegionHatchInput> => {
+  const seen = new Set(
+    painted.flatMap((face) =>
+      face.kind === 'direction' ? [`${face.region}:${colorOf(face)}`] : [],
+    ),
+  )
+  return shared.flatMap((face) => {
+    const hatch = { region: face.region, color: colorOf(face) }
+    const key = `${hatch.region}:${hatch.color}`
+    if (seen.has(key)) {
+      return []
+    }
+    seen.add(key)
+    return [hatch]
+  })
+}
 
 /** Faces the open folder's direction can't reach: the gray of what only others take, bare. */
 export const unreachablePaints = (regions: ReadonlyArray<number>): Array<RegionHighlight> =>

@@ -1,6 +1,5 @@
 import {
   applyDraftAction,
-  placedGroups,
   type Constraints,
   type DraftAction,
   type FeatureRef,
@@ -9,6 +8,8 @@ import {
 import { describe, expect, it } from 'vitest'
 import {
   adoptActionOf,
+  adoptActionsOf,
+  takeOutActions,
   adoptCandidates,
   adoptMissText,
   aimFooter,
@@ -27,8 +28,8 @@ import {
   editPencils,
   editingLabel,
   escapeStep,
-  foldedLine,
   footerOf,
+  frameWorld,
   heldIn,
   hoverRegions,
   ignoreActionOf,
@@ -36,6 +37,7 @@ import {
   ignoreToggleOf,
   isStaged,
   openConfirmLabel,
+  pinActionOf,
   pinToMenu,
   pinToTags,
   pickedDirection,
@@ -58,11 +60,12 @@ import {
   type AxisPick,
   type ClickContext,
   type EscapeState,
-  type SessionFolder,
+  type SessionFrame,
   type SessionHeld,
   type SessionWorld,
   type StagedState,
 } from './region-session'
+import { NO_DEFAULTS } from './part-rules'
 import { selectionColorsOf } from './view-mode'
 
 const up = { x: 0, y: 0, z: 1 }
@@ -76,7 +79,7 @@ const name = (d: { x: number; y: number; z: number }) =>
   whose floor (4) is also a face of its own from +Z, a wall (5) read from +X, and region 9 in no
   feature. Folder 1 faces +Z and pins the pocket; Folder 2 faces −Z and pins the hole.
 */
-const world = (over: Partial<SessionWorld> = {}, folders?: Array<SessionFolder>): SessionWorld => ({
+const world = (over: Partial<SessionWorld> = {}, folders?: Array<SessionFrame>): SessionWorld => ({
   readings: [
     { key: 'holeUp', regions: [1, 2], direction: up, type: 'hole', label: 'Hole' },
     { key: 'holeDown', regions: [1, 2], direction: down, type: 'hole', label: 'Hole' },
@@ -110,6 +113,9 @@ const world = (over: Partial<SessionWorld> = {}, folders?: Array<SessionFolder>)
   ...over,
 })
 
+/** Folder 1, facing +Z. */
+const F1 = world().folders[0]!
+
 const ctx = (over: Partial<ClickContext> = {}): ClickContext => ({
   world: world(),
   at: { kind: 'inspect' },
@@ -121,16 +127,25 @@ const ctx = (over: Partial<ClickContext> = {}): ClickContext => ({
 })
 const none: StagedState = { editing: null, selection: [], adopt: [], axis: null, group: null }
 
-/** The draft a world reads, each folder a setup facing its way, with the world's ignored regions. */
+/**
+ * The draft a world reads, each folder a 3 axis setup facing its way, its pins first and then its
+ * own features, each on a machine of its own — a group of its own — with the world's ignored
+ * regions.
+ */
 const draftOf = (w: SessionWorld): Constraints => ({
+  mayAddSetups: false,
   setups: w.folders.map((folder) => ({
     id: folder.id,
     name: folder.name,
-    direction: folder.direction!,
-    groups: [],
-    features: folder.held.flatMap((held) => ('tag' in held.ref ? [held.ref.tag] : [])),
-    custom: folder.held.flatMap((held) =>
-      'custom' in held.ref ? [{ regions: [...held.regions], preparationId: 'p1' }] : [],
+    machineProfileId: `${folder.id}-mill`,
+    toolCrib: [],
+    workholding: 'syntheticVise',
+    process: '3axis',
+    direction: folder.direction,
+    features: folder.held.map((held) =>
+      'tag' in held.ref
+        ? { tag: held.ref.tag }
+        : { custom: { regions: [...held.regions], preparationId: 'p1' } },
     ),
   })),
   done: [...w.ignored],
@@ -141,6 +156,7 @@ const rulesOf = (w: SessionWorld, preparationId: string | null = 'p1'): PlanRule
   regionsOf: (tag) => w.readings.find((reading) => reading.key === tag)?.regions ?? [],
   kernel: 'k1',
   preparationId,
+  defaults: NO_DEFAULTS,
 })
 /** What Confirm says it also does, from the action carried out on the world's draft: all of it. */
 const effects = (w: SessionWorld, action: DraftAction, preparationId: string | null = 'p1') => {
@@ -851,7 +867,7 @@ describe('Adopt staging', () => {
   it('lists a feature as added, one the folder holds as removed, and takes it off when clicked again', () => {
     const added = stageAdopt([], f1, hole)
     expect(added).toEqual([
-      { op: 'add', key: 'holeUp', regions: [1, 2], label: 'Hole', tag: 'holeUp' },
+      { op: 'add', key: 'holeUp', regions: [1, 2], label: 'Hole', direction: up, tag: 'holeUp' },
     ])
     const both = stageAdopt(added, f1, pocket)
     expect(both[1]).toMatchObject({ op: 'remove', ref: { tag: 'pocket' } })
@@ -860,9 +876,10 @@ describe('Adopt staging', () => {
 
   it('confirms as one adopt edit, Take Over or Keep Both', () => {
     const both = stageAdopt(stageAdopt([], f1, hole), f1, pocket)
-    expect(adoptActionOf('f1', both, false)).toEqual({
+    expect(adoptActionOf(F1, both, false, world())).toEqual({
       kind: 'adopt',
-      groupId: 'f1',
+      setupId: 'f1',
+      direction: up,
       pin: ['holeUp'],
       takeOut: [{ tag: 'pocket' }],
       share: false,
@@ -871,22 +888,24 @@ describe('Adopt staging', () => {
 
   it('says what Confirm also takes: leaving another folder, losing regions, unignoring', () => {
     const added = stageAdopt([], f1, hole)
-    expect(effects(world(), adoptActionOf('f1', added, false))).toBe('Hole leaves Folder 2')
+    expect(effects(world(), adoptActionOf(F1, added, false, world()))).toBe('Hole leaves Folder 2')
     // Keep Both: another frame keeps it, so nothing to say.
-    expect(effects(world(), adoptActionOf('f1', added, true))).toBe('')
+    expect(effects(world(), adoptActionOf(F1, added, true, world()))).toBe('')
     // Taking a feature out is its own row, not an effect.
     const out = stageAdopt(added, f1, pocket)
-    expect(effects(world(), adoptActionOf('f1', out, false))).toBe('Hole leaves Folder 2')
+    expect(effects(world(), adoptActionOf(F1, out, false, world()))).toBe('Hole leaves Folder 2')
     const floor = stageAdopt([], f1, candidatesAt(world(), 4, up)[0]!)
     const ignored = world({ ignored: [4] })
-    expect(effects(ignored, adoptActionOf('f1', floor, true))).toBe(
+    expect(effects(ignored, adoptActionOf(F1, floor, true, world()))).toBe(
       'Pocket loses 1 region · 1 region stops being ignored',
     )
     // With no preparationId a pin is never trimmed: only what a pin covers whole leaves.
-    expect(effects(ignored, adoptActionOf('f1', floor, false), null)).toBe(
+    expect(effects(ignored, adoptActionOf(F1, floor, false, world()), null)).toBe(
       '1 region stops being ignored',
     )
-    expect(effects(world(), adoptActionOf('f1', added, false), null)).toBe('Hole leaves Folder 2')
+    expect(effects(world(), adoptActionOf(F1, added, false, world()), null)).toBe(
+      'Hole leaves Folder 2',
+    )
   })
 
   it('says what several adds take together, as Confirm does', () => {
@@ -898,18 +917,18 @@ describe('Adopt staging', () => {
         { key: 'face2', regions: [2], direction: up, type: 'face', label: 'Face' },
       ],
     })
-    const two = [1, 2].reduce(
+    const two = [1, 2].reduce<Array<AdoptItem>>(
       (staged, region) => stageAdopt(staged, f1, adoptCandidates(faces, 'f1', region)[0]!),
-      [] as Array<AdoptItem>,
+      [],
     )
-    const takeOver = adoptActionOf('f1', two, false)
+    const takeOver = adoptActionOf(F1, two, false, world())
     for (const preparationId of ['p1', null]) {
       const done = applyDraftAction(draftOf(faces), takeOver, rulesOf(faces, preparationId))
-      const f2 = 'draft' in done && placedGroups(done.draft.setups)[1]!.group
-      expect(f2 && [...f2.features, ...(f2.custom ?? [])]).toEqual([])
+      const f2 = 'draft' in done && done.draft.setups[1]!
+      expect(f2 === false ? false : f2.features).toEqual([])
       expect(effects(faces, takeOver, preparationId)).toBe('Hole leaves Folder 2')
     }
-    expect(effects(faces, adoptActionOf('f1', two, true))).toBe('')
+    expect(effects(faces, adoptActionOf(F1, two, true, world()))).toBe('')
   })
 
   it('says what a pin takes from a folder’s own feature with no preparationId', () => {
@@ -928,7 +947,7 @@ describe('Adopt staging', () => {
         ],
       },
     ])
-    expect(effects(own, adoptActionOf('f1', stageAdopt([], f1, hole), false), null)).toBe(
+    expect(effects(own, adoptActionOf(F1, stageAdopt([], f1, hole), false, world()), null)).toBe(
       'Custom feature (Folder 2) loses 1 region',
     )
   })
@@ -982,7 +1001,8 @@ describe('Create/Edit', () => {
   it('says what Create feature also takes, here and (Take Over) in other folders', () => {
     const create = (regions: Array<number>, share: boolean): DraftAction => ({
       kind: 'assignRegions',
-      groupId: 'f1',
+      setupId: 'f1',
+      direction: up,
       regions,
       share,
     })
@@ -1006,7 +1026,8 @@ describe('Create/Edit', () => {
     const w = world()
     const create = (share: boolean): DraftAction => ({
       kind: 'assignRegions',
-      groupId: 'f1',
+      setupId: 'f1',
+      direction: up,
       regions: [2, 4],
       share,
     })
@@ -1032,53 +1053,12 @@ describe('Create/Edit', () => {
     expect(overlapLines(w, draftOf(w), rulesOf(w), save, added)).toEqual([])
   })
 
-  it('still says what its own frame gives up under On overlap: Keep Both spares other frames only', () => {
-    const [f1, f2] = world().folders
-    // Folder 1a sits in Folder 1, cut from Folder 1's frame.
-    const w = world({}, [
-      { ...f1!, tools: false },
-      { id: 'f1a', name: 'Folder 1a', direction: up, tools: true, held: [] },
-      f2!,
-    ])
-    const flat = draftOf(world())
-    const draft: Constraints = {
-      ...flat,
-      setups: [
-        {
-          ...flat.setups[0]!,
-          groups: [{ id: 'f1a', name: 'Folder 1a', features: [], groups: [] }],
-        },
-        flat.setups[1]!,
-      ],
-    }
-    const create = (share: boolean): DraftAction => ({
-      kind: 'assignRegions',
-      groupId: 'f1a',
-      regions: [1, 4],
-      share,
-    })
-    const added = [{ label: 'New feature', regions: [1, 4] }]
-    for (const share of [false, true]) {
-      expect(confirmEffects(w, draft, rulesOf(w), create(share), true).taken).toEqual([
-        'Pocket (Folder 1) loses 1 region',
-      ])
-      expect(overlapLines(w, draft, rulesOf(w), create(share), added)).toEqual([
-        {
-          key: '0|f2|holeDown',
-          added: 'New feature',
-          feature: 'Hole',
-          folder: 'Folder 2',
-          folderId: 'f2',
-        },
-      ])
-    }
-  })
-
   it('keeps what On overlap can spare apart from regions that stop being ignored either way', () => {
     const w = world({ ignored: [8, 9] })
     const create: DraftAction = {
       kind: 'assignRegions',
-      groupId: 'f1',
+      setupId: 'f1',
+      direction: up,
       regions: [4, 9, 8],
       share: true,
     }
@@ -1090,7 +1070,8 @@ describe('Create/Edit', () => {
     })
     const only: DraftAction = {
       kind: 'assignRegions',
-      groupId: 'f1',
+      setupId: 'f1',
+      direction: up,
       regions: [9, 8],
       share: false,
     }
@@ -1134,14 +1115,20 @@ describe('Create/Edit', () => {
     }
     expect(saveActionOf(editing, [4, 3])).toEqual({
       kind: 'editFeature',
-      groupId: 'f3',
+      setupId: 'f3',
       feature: { tag: 'pocket' },
       regions: [3, 4],
     })
     expect(saveActionOf(editing, [3])).toMatchObject({ regions: [3], into: 'f1' })
-    expect(editingLabel(editing, world())).toBe(
-      'Pocket (from another folder · moves here if you change it)',
-    )
+    expect(
+      editingLabel(
+        editing,
+        world({}, [
+          ...world().folders,
+          { id: 'f3', name: 'Folder 3', direction: { x: 0, y: 1, z: 0 }, tools: true, held: [] },
+        ]),
+      ),
+    ).toBe('Pocket (from Folder 3)')
     expect(editingLabel({ ...editing, into: 'f3' }, world())).toBe('Pocket')
   })
 })
@@ -1173,6 +1160,27 @@ describe('footers', () => {
     expect(
       footerOf({ kind: 'folder', mode: 'adopt' }, { ...none, editing, selection: [3] }, []).label,
     ).toBe('Save')
+  })
+
+  it('take holes out of a group edited in a setup’s card, as in its own box', () => {
+    const group = {
+      key: 'g',
+      name: '2× Hole',
+      holes: [
+        { tag: 'h1', regions: [1] },
+        { tag: 'h2', regions: [2] },
+      ],
+      into: 'f1',
+    }
+    // Nothing taken out yet: Discard still drops the edit.
+    expect(footerOf({ kind: 'folder', mode: 'adopt' }, { ...none, group }, [])).toMatchObject({
+      label: 'Take holes out',
+      live: false,
+      discard: true,
+    })
+    expect(
+      footerOf({ kind: 'folder', mode: 'adopt' }, { ...none, group, selection: [2] }, []),
+    ).toMatchObject({ label: 'Take 1 hole out', live: true })
   })
 
   it('say what the trays’ Confirm does', () => {
@@ -1265,15 +1273,6 @@ describe('the right column’s box', () => {
     expect(backLabel({ folderName: null, tray: null, part: true })).toBe('‹ Part')
     expect(backLabel({ folderName: null, tray: null, part: false })).toBeNull()
   })
-
-  it('folds Process, the direction and its analysis into one line', () => {
-    expect(foldedLine('3 axis', up, 'analyzed', name)).toBe('3 axis · From +Z')
-    expect(foldedLine('3+2', down, 'analyzing', name)).toBe('3+2 · From −Z · Analyzing…')
-    expect(foldedLine('3 axis', up, 'unanalyzed', name)).toBe('3 axis · From +Z · Not analyzed')
-    expect(foldedLine('3 axis', up, 'failed', name)).toBe('3 axis · From +Z · Analysis failed')
-    // Not detected, but not read as failed (still asked for): nothing said.
-    expect(foldedLine('3 axis', up, 'undetected', name)).toBe('3 axis · From +Z')
-  })
 })
 
 describe('a folder direction’s standing', () => {
@@ -1355,13 +1354,13 @@ describe('the feature box', () => {
       { kind: 'folder', folderId: 'f2', label: 'Pin to Folder 2', sub: 'current', tag: 'holeDown' },
     ])
     expect(pinToMenu(world(), [5], false)).toEqual([
-      { kind: 'none', label: 'No folder faces +X', sub: 'use Create/Edit' },
+      { kind: 'none', label: 'No setup reaches +X', sub: 'use Create/Edit' },
     ])
     expect(pinToMenu(world(), [9], false)).toEqual([
       { kind: 'none', label: 'Not a feature Toolpath read', sub: 'use Create/Edit' },
     ])
     expect(pinToMenu(world(), [5], true)).toEqual([
-      { kind: 'none', label: 'No folder faces +X', sub: '' },
+      { kind: 'none', label: 'No setup reaches +X', sub: '' },
     ])
   })
 
@@ -1369,6 +1368,38 @@ describe('the feature box', () => {
     expect(editPencils(world(), [3, 4]).map((p) => p.label)).toEqual(['Edit in Folder 1'])
     expect(editPencils(world(), [4]).map((p) => p.label)).toEqual(['Edit in Folder 1 · Pocket'])
     expect(editPencils(world(), [9])).toEqual([])
+  })
+
+  it('names the frame a 3+2 setup holds the feature in, in its status and its pencil', () => {
+    // As `frameNameIn` reads it: a frame for every way a feature is cut from, its own way first.
+    const tilted: SessionFrame = {
+      id: 's2',
+      name: 'Setup 2',
+      direction: up,
+      reaches: () => true,
+      frameOf: (direction) =>
+        direction === up ? 'Frame 1' : direction === side ? 'Frame 2' : null,
+      tools: true,
+      held: [
+        {
+          key: 'wall',
+          ref: { tag: 'wall' },
+          regions: [5],
+          type: 'wall',
+          label: 'Wall',
+          direction: side,
+        },
+        { key: 'pocket', ref: { tag: 'pocket' }, regions: [3, 4], type: 'pocket', label: 'Pocket' },
+      ],
+    }
+    const tiltedWorld = world({}, [tilted])
+    expect(regionStatus(tiltedWorld, [5])).toBe('Pinned to Setup 2 · Frame 2 · from +X')
+    expect(editPencils(tiltedWorld, [5]).map((p) => p.label)).toEqual(['Edit in Setup 2 · Frame 2'])
+    // Cut from the setup's own way: in the frame facing it, Frame 1.
+    expect(regionStatus(tiltedWorld, [3, 4])).toBe('Pinned to Setup 2 · Frame 1 · from +Z')
+    expect(editPencils(tiltedWorld, [3, 4]).map((p) => p.label)).toEqual([
+      'Edit in Setup 2 · Frame 1',
+    ])
   })
 
   it('reads the directions it is read from, and its Ignore or Unignore', () => {
@@ -1418,7 +1449,7 @@ describe('the feature box', () => {
 describe('the session’s paint', () => {
   it('paints staged and selected orange, hover light orange, and removals bare with no hatch', () => {
     const paint = sessionPaint({ picked: [1, 2], dropping: [2, 3], hover: [4], choosing: false })
-    expect([...paint.touched].sort()).toEqual([1, 2, 3, 4])
+    expect([...paint.touched].sort((a, b) => a - b)).toEqual([1, 2, 3, 4])
     // Picked wins over dropping; a removal alone is touched — its plan paint gives way — unfilled.
     expect(paint.fills).toEqual([
       { region: 1, color: PICKED_COLOR, weight: 0.85 },
@@ -1446,7 +1477,7 @@ describe('the session’s paint', () => {
     expect(paint.fills).toEqual([{ region: 3, color: PICKED_COLOR, weight: 0.9 }])
   })
 
-  it('takes the colours a view gives a selection, DFM’s teal, for picks, hover and the pop-up’s row', () => {
+  it('takes the colours a view gives a selection, DFM’s blue, for picks, hover and the pop-up’s row', () => {
     const colors = selectionColorsOf('dfm')!
     expect(
       sessionPaint({ picked: [1], dropping: [], hover: [2], choosing: false, colors }).fills,
@@ -1527,11 +1558,16 @@ describe('picking a Z axis', () => {
     expect(isStaged(none)).toBe(false)
   })
 
-  it('confirms only a pick no other folder faces, named for a folder or a tilt', () => {
-    expect(aimFooter(false, false, null)).toMatchObject({ label: 'Add folder', live: false })
-    expect(aimFooter(true, true, null)).toMatchObject({ label: 'Set tilt', live: true })
-    expect(aimFooter(false, true, 'Folder 1')).toEqual({
-      label: 'Add folder',
+  it('confirms only a pick no other setup faces, named for a new setup or a Setup Z', () => {
+    expect(aimFooter('add', false, null)).toMatchObject({ label: 'Add setup', live: false })
+    expect(aimFooter('face', true, null)).toMatchObject({ label: 'Set orientation', live: true })
+    expect(aimFooter('addFrame', true, null)).toMatchObject({ label: 'Add frame', live: true })
+    expect(aimFooter('turnFrame', true, 'Frame 1')).toMatchObject({
+      label: 'Set direction',
+      live: false,
+    })
+    expect(aimFooter('add', true, 'Folder 1')).toEqual({
+      label: 'Add setup',
       live: false,
       tip: 'Folder 1 already faces this way.',
     })
@@ -1604,7 +1640,13 @@ describe('what is left of a feature, and what Create makes', () => {
 
   it('says a feature in another folder splits, as well as what it loses', () => {
     const w = banded()
-    const create: DraftAction = { kind: 'assignRegions', groupId: 'f2', regions: [7], share: false }
+    const create: DraftAction = {
+      kind: 'assignRegions',
+      setupId: 'f2',
+      direction: down,
+      regions: [7],
+      share: false,
+    }
     const effects = confirmEffects(w, draftOf(w), cutting(w), create)
     expect(effects.taken).toEqual(['Chamfer (Folder 1) loses 1 region'])
     expect(effects.split).toEqual([
@@ -1614,7 +1656,13 @@ describe('what is left of a feature, and what Create makes', () => {
 
   it('says a feature in the active folder splits, unnamed by its folder', () => {
     const w = banded()
-    const create: DraftAction = { kind: 'assignRegions', groupId: 'f1', regions: [7], share: false }
+    const create: DraftAction = {
+      kind: 'assignRegions',
+      setupId: 'f1',
+      direction: up,
+      regions: [7],
+      share: false,
+    }
     expect(confirmEffects(w, draftOf(w), cutting(w), create).split).toEqual([
       { regions: [7], line: 'Chamfer splits into 2 features' },
     ])
@@ -1622,13 +1670,25 @@ describe('what is left of a feature, and what Create makes', () => {
 
   it('says nothing of a split where what is left stays one feature', () => {
     const w = banded()
-    const create: DraftAction = { kind: 'assignRegions', groupId: 'f2', regions: [8], share: false }
+    const create: DraftAction = {
+      kind: 'assignRegions',
+      setupId: 'f2',
+      direction: down,
+      regions: [8],
+      share: false,
+    }
     expect(confirmEffects(w, draftOf(w), cutting(w), create).split).toEqual([])
   })
 
   it('says a split even where On overlap lists the loss instead', () => {
     const w = banded()
-    const create: DraftAction = { kind: 'assignRegions', groupId: 'f2', regions: [7], share: false }
+    const create: DraftAction = {
+      kind: 'assignRegions',
+      setupId: 'f2',
+      direction: down,
+      regions: [7],
+      share: false,
+    }
     const effects = confirmEffects(w, draftOf(w), cutting(w), create, true)
     expect(effects.taken).toEqual([])
     expect(effects.split).toEqual([
@@ -1660,7 +1720,8 @@ describe('what is left of a feature, and what Create makes', () => {
     const w = banded()
     const create: DraftAction = {
       kind: 'assignRegions',
-      groupId: 'f1',
+      setupId: 'f1',
+      direction: up,
       regions: [6, 8],
       share: false,
     }
@@ -1674,7 +1735,8 @@ describe('what is left of a feature, and what Create makes', () => {
     const w = banded()
     const create: DraftAction = {
       kind: 'assignRegions',
-      groupId: 'f1',
+      setupId: 'f1',
+      direction: up,
       regions: [7, 8],
       share: false,
     }
@@ -1683,7 +1745,13 @@ describe('what is left of a feature, and what Create makes', () => {
 
   it('says nothing of a feature Create makes that is exactly one reading', () => {
     const w = banded()
-    const create: DraftAction = { kind: 'assignRegions', groupId: 'f1', regions: [4], share: false }
+    const create: DraftAction = {
+      kind: 'assignRegions',
+      setupId: 'f1',
+      direction: up,
+      regions: [4],
+      share: false,
+    }
     expect(confirmEffects(w, draftOf(w), cutting(w), create)).toEqual({
       taken: ['Pocket loses 1 region'],
       split: [],
@@ -1696,7 +1764,7 @@ describe('what is left of a feature, and what Create makes', () => {
     const w = banded()
     const saved: DraftAction = {
       kind: 'editFeature',
-      groupId: 'f1',
+      setupId: 'f1',
       feature: { tag: 'band' },
       regions: [6, 8],
     }
@@ -1842,17 +1910,17 @@ describe('hole groups: a click taking a hole takes its group', () => {
 
   it('pins whole holes from Create, and makes a feature of each hole partly selected (Q-3, Q-12)', () => {
     expect(createActionsOf(holesWorld(), 'f1', [11, 12, 13, 15, 9], false)).toEqual([
-      { kind: 'adopt', groupId: 'f1', pin: ['h1'], takeOut: [], share: false },
-      { kind: 'assignRegions', groupId: 'f1', regions: [13], share: false },
-      { kind: 'assignRegions', groupId: 'f1', regions: [15], share: false },
-      { kind: 'assignRegions', groupId: 'f1', regions: [9], share: false },
+      { kind: 'adopt', setupId: 'f1', direction: up, pin: ['h1'], takeOut: [], share: false },
+      { kind: 'assignRegions', setupId: 'f1', direction: up, regions: [13], share: false },
+      { kind: 'assignRegions', setupId: 'f1', direction: up, regions: [15], share: false },
+      { kind: 'assignRegions', setupId: 'f1', direction: up, regions: [9], share: false },
     ])
   })
 
   it('makes part of a hole a feature of its own, apart from the other faces selected (Q-3)', () => {
     expect(createActionsOf(holesWorld(), 'f1', [13, 3], false)).toEqual([
-      { kind: 'assignRegions', groupId: 'f1', regions: [13], share: false },
-      { kind: 'assignRegions', groupId: 'f1', regions: [3], share: false },
+      { kind: 'assignRegions', setupId: 'f1', direction: up, regions: [13], share: false },
+      { kind: 'assignRegions', setupId: 'f1', direction: up, regions: [3], share: false },
     ])
   })
 
@@ -1887,8 +1955,8 @@ describe('hole groups: a click taking a hole takes its group', () => {
       ),
     })
     expect(createActionsOf(unplannable, 'f1', [11, 12, 13], false)).toEqual([
-      { kind: 'assignRegions', groupId: 'f1', regions: [13], share: false },
-      { kind: 'assignRegions', groupId: 'f1', regions: [11, 12], share: false },
+      { kind: 'assignRegions', setupId: 'f1', direction: up, regions: [13], share: false },
+      { kind: 'assignRegions', setupId: 'f1', direction: up, regions: [11, 12], share: false },
     ])
     expect(createActionsOf(unplannable, 'f1', [11, 12], false)).toBeNull()
   })
@@ -1907,5 +1975,594 @@ describe('hole groups: a click taking a hole takes its group', () => {
     expect(carryOf(holesWorld(), 'f1', staged.slice(0, 2))).toBeNull()
     const pocket = candidatesAt(holesWorld(), 3, up).find((each) => each.key === 'pocket')!
     expect(carryOf(holesWorld(), 'f1', stageAdopt(staged, folder, pocket))).toBeNull()
+  })
+})
+
+/*
+  A 3+2 setup, Folder 1 held +Z on a machine tilting 90°: it reaches +X and −Z… but not −Z, the
+  way opposite its own. It holds the pocket from +Z.
+*/
+describe('a 3+2 setup’s Adopt', () => {
+  const reaching: SessionFrame = {
+    ...F1,
+    reaches: (direction) => direction.z > -1 + 1e-9 && direction.z >= 0,
+  }
+  const w = world({}, [reaching, world().folders[1]!])
+
+  it('reads features from every direction it reaches; one it holds already, to take out', () => {
+    expect(adoptCandidates(w, 'f1', 5).map((each) => each.key)).toEqual(['wall'])
+    // The pocket it holds: offered as its own, not read again.
+    expect(adoptCandidates(w, 'f1', 3)).toMatchObject([{ key: 'pocket', folderId: 'f1' }])
+    // Read from −Z alone, beyond its reach.
+    expect(adoptCandidates(w, 'f1', 1).map((each) => each.key)).toEqual(['holeUp'])
+  })
+
+  it('says a region read only from a direction it doesn’t reach is beyond its tilt', () => {
+    const beyondOnly = world(
+      { readings: [{ key: 'under', regions: [7], direction: down, type: 'face', label: 'Face' }] },
+      [reaching],
+    )
+    expect(
+      clickOutcome(ctx({ world: beyondOnly, at: { kind: 'folder', id: 'f1' } }), 7, false),
+    ).toEqual({ kind: 'beyond', region: 7, direction: down })
+  })
+
+  it('stages a tilted feature and adds it from its own direction, as one addFeatures', () => {
+    const outcome = clickOutcome(ctx({ world: w, at: { kind: 'folder', id: 'f1' } }), 5, false)
+    expect(outcome).toMatchObject({ kind: 'take', act: 'stageAdopt' })
+    const staged = stageAdopt([], reaching, adoptCandidates(w, 'f1', 5)[0]!)
+    expect(adoptActionOf(reaching, staged, false, world())).toEqual({
+      kind: 'addFeatures',
+      setupId: 'f1',
+      features: [{ tag: 'wall', direction: side }],
+      share: false,
+    })
+  })
+
+  it('pins Pin to…’s reading from its own direction', () => {
+    expect(pinToMenu(w, [5], false)).toMatchObject([{ kind: 'folder', folderId: 'f1' }])
+    expect(pinActionOf(reaching, ['wall'], w)).toEqual({
+      kind: 'addFeatures',
+      setupId: 'f1',
+      features: [{ tag: 'wall', direction: side }],
+    })
+    expect(pinActionOf(F1, ['pocket'], w)).toMatchObject({ kind: 'adopt', direction: up })
+  })
+
+  it('confirms what it staged as any setup does', () => {
+    const staged = stageAdopt([], reaching, adoptCandidates(w, 'f1', 5)[0]!)
+    expect(footerOf({ kind: 'folder', mode: 'adopt' }, none, [])).toMatchObject({
+      label: 'Confirm',
+      live: false,
+    })
+    expect(
+      footerOf({ kind: 'folder', mode: 'adopt' }, { ...none, adopt: staged }, []),
+    ).toMatchObject({ label: 'Confirm', live: true })
+  })
+})
+
+describe('a 3+2 setup’s Adopt stages only what it can add', () => {
+  const reaching: SessionFrame = { ...F1, held: [], reaches: (direction) => direction.z >= 0 }
+  /** The three holes read from +Z, Hole 2 stated in Folder 2. */
+  const w = holesWorld({
+    folders: [
+      reaching,
+      {
+        ...world().folders[1]!,
+        held: [
+          { key: 'h2', ref: { tag: 'h2' }, regions: [13, 14], type: 'blind_hole', label: 'Hole 2' },
+        ],
+      },
+    ],
+  })
+
+  it('takes a hole’s group with the hole another setup states, to move it here', () => {
+    const outcome = clickOutcome(ctx({ world: w, at: { kind: 'folder', id: 'f1' } }), 11, false)
+    expect(outcome).toMatchObject({ kind: 'take', act: 'stageAdopt', candidate: { key: 'h1' } })
+    const group = outcome.kind === 'take' ? (outcome.group ?? []) : []
+    expect(group.map((each) => each.key)).toEqual(['h2', 'h3'])
+    // A click on the hole stated elsewhere offers it: Confirm moves it.
+    expect(adoptCandidates(w, 'f1', 13).map((each) => each.key)).toEqual(['h2'])
+    const staged = stageAdoptGroup(
+      [],
+      reaching,
+      outcome.kind === 'take' ? outcome.candidate! : hole0(),
+      group,
+    )
+    // Each from its own direction: the setup's own, stored absent by `addFeatures`, which takes
+    // Hole 2 out of Folder 2.
+    expect(adoptActionOf(reaching, staged, false, world())).toEqual({
+      kind: 'addFeatures',
+      setupId: 'f1',
+      features: [
+        { tag: 'h1', direction: up },
+        { tag: 'h2', direction: up },
+        { tag: 'h3', direction: up },
+      ],
+      share: false,
+    })
+  })
+
+  /** Never reached: the click above takes a candidate. */
+  const hole0 = () => candidatesAt(w, 11, up)[0]!
+})
+
+describe('a frame of a 3+2 setup', () => {
+  // Folder 1, 3+2 held +Z reaching every direction up to the side; its frame cutting from +X.
+  const reaching: SessionFrame = { ...F1, reaches: (direction) => direction.z >= 0 }
+  const w = frameWorld(world({}, [reaching, world().folders[1]!]), 'f1', side)
+  const frame = w.folders[0]!
+
+  it('cuts from the frame’s direction alone, its features named by their own', () => {
+    expect(frame).toMatchObject({ id: 'f1', direction: side })
+    expect(frame.held).toEqual([{ ...F1.held[0], direction: up }])
+    expect(adoptCandidates(w, 'f1', 5).map((each) => each.key)).toEqual(['wall'])
+    expect(adoptCandidates(w, 'f1', 1)).toEqual([])
+  })
+
+  it('reads a feature of another direction its setup reaches as no feature here, never beyond its tilt', () => {
+    // The floor, read from +Z alone.
+    const at = { kind: 'folder' as const, id: 'f1', direction: side }
+    expect(clickOutcome(ctx({ world: w, at }), 4, false)).toEqual({
+      kind: 'miss',
+      region: 4,
+      direction: side,
+    })
+  })
+
+  it('adds what it adopts from the frame’s direction to its setup', () => {
+    const staged = stageAdopt([], frame, adoptCandidates(w, 'f1', 5)[0]!)
+    expect(adoptActionOf(frame, staged, false, w)).toEqual({
+      kind: 'addFeatures',
+      setupId: 'f1',
+      features: [{ tag: 'wall', direction: side }],
+      share: false,
+    })
+  })
+
+  it('adds the faces another frame of its setup holds, as read from this frame — never stages them out', () => {
+    // Frame 1 (+Z) holds the pocket's faces; from +X they read as a face.
+    const sideFace = {
+      key: 'sideFace',
+      regions: [3, 4],
+      direction: side,
+      type: 'face',
+      label: 'Face',
+    }
+    const inFrame = frameWorld(
+      world({ readings: [...world().readings, sideFace] }, [reaching, world().folders[1]!]),
+      'f1',
+      side,
+    )
+    const frameOf = inFrame.folders[0]!
+    const outcome = clickOutcome(
+      ctx({ world: inFrame, at: { kind: 'folder', id: 'f1' } }),
+      3,
+      false,
+    )
+    expect(outcome).toMatchObject({
+      kind: 'take',
+      act: 'stageAdopt',
+      candidate: { key: 'sideFace' },
+    })
+    const staged = stageAdopt([], frameOf, adoptCandidates(inFrame, 'f1', 3)[0]!)
+    expect(staged).toMatchObject([{ op: 'add', key: 'sideFace', direction: side }])
+    expect(adoptActionOf(frameOf, staged, false, inFrame)).toEqual({
+      kind: 'addFeatures',
+      setupId: 'f1',
+      features: [{ tag: 'sideFace', direction: side }],
+      share: false,
+    })
+  })
+
+  it('stages a feature this frame holds from its direction to come out', () => {
+    const held: SessionHeld = {
+      key: 'wall',
+      ref: { tag: 'wall' },
+      regions: [5],
+      type: null,
+      label: 'Wall',
+      direction: side,
+    }
+    const inFrame = frameWorld(
+      world({}, [{ ...reaching, held: [held] }, world().folders[1]!]),
+      'f1',
+      side,
+    )
+    const candidates = adoptCandidates(inFrame, 'f1', 5)
+    expect(candidates).toMatchObject([{ key: 'wall', ref: { tag: 'wall' } }])
+    const staged = stageAdopt([], inFrame.folders[0]!, candidates[0]!)
+    expect(staged).toMatchObject([{ op: 'remove', key: 'wall', ref: { tag: 'wall' } }])
+    // Confirm takes it out of the setup: nothing to add.
+    expect(adoptActionsOf(inFrame.folders[0]!, staged, false, inFrame)).toEqual([
+      { kind: 'remove', ids: [], features: [{ tag: 'wall', setupId: 'f1' }] },
+    ])
+    // A setup's own come out by place, last first, before what is added.
+    const own = (index: number) => ({
+      op: 'remove' as const,
+      key: `custom:f1:${index}`,
+      regions: [index],
+      label: 'Face',
+      ref: { custom: index },
+    })
+    expect(adoptActionsOf(inFrame.folders[0]!, [own(1), own(3)], false, inFrame)).toEqual([
+      { kind: 'unassignCustom', setupId: 'f1', index: 3 },
+      { kind: 'unassignCustom', setupId: 'f1', index: 1 },
+    ])
+  })
+
+  it('takes features out of a setup, its own by place, last first, then its pins', () => {
+    expect(takeOutActions('f1', [{ custom: 1 }, { tag: 'wall' }, { custom: 4 }])).toEqual([
+      { kind: 'unassignCustom', setupId: 'f1', index: 4 },
+      { kind: 'unassignCustom', setupId: 'f1', index: 1 },
+      { kind: 'remove', ids: [], features: [{ tag: 'wall', setupId: 'f1' }] },
+    ])
+    expect(takeOutActions('f1', [])).toEqual([])
+  })
+
+  it('adds first, then takes out what is staged out, named by its place after the add', () => {
+    // Folder 1 (3+2, +Z) holds a face of its own (9) from +X: swapped for the wall in one step.
+    const ownFace: SessionHeld = {
+      key: 'custom:f1:0',
+      ref: { custom: 0 },
+      regions: [9],
+      type: null,
+      label: 'Face',
+      direction: side,
+    }
+    const inFrame = frameWorld(world({}, [{ ...reaching, held: [ownFace] }]), 'f1', side)
+    const frame = inFrame.folders[0]!
+    const staged = [
+      ...stageAdopt([], frame, adoptCandidates(inFrame, 'f1', 9)[0]!),
+      ...stageAdopt([], frame, adoptCandidates(inFrame, 'f1', 5)[0]!),
+    ]
+    expect(staged).toMatchObject([
+      { op: 'remove', ref: { custom: 0 } },
+      { op: 'add', key: 'wall' },
+    ])
+    const draft: Constraints = {
+      ...draftOf(inFrame),
+      setups: [
+        {
+          ...draftOf(inFrame).setups[0]!,
+          process: '3+2',
+          features: [{ custom: { regions: [9], preparationId: 'p1' }, direction: side }],
+        },
+      ],
+    }
+    const rules = { ...rulesOf(inFrame), maxTiltOf: () => 90 }
+    expect(adoptActionsOf(frame, staged, false, inFrame, { draft, rules })).toEqual([
+      {
+        kind: 'addFeatures',
+        setupId: 'f1',
+        features: [{ tag: 'wall', direction: side }],
+        share: false,
+      },
+      { kind: 'unassignCustom', setupId: 'f1', index: 0 },
+    ])
+    // Untried, it takes out first.
+    expect(adoptActionsOf(frame, staged, false, inFrame)[0]).toEqual({
+      kind: 'unassignCustom',
+      setupId: 'f1',
+      index: 0,
+    })
+  })
+
+  it('takes out what taking over left of a feature staged out, its frame kept in place', () => {
+    // The frame at +X holds the wall (5) and a face (9) of its own with two more; another frame
+    // comes after it. A bigger wall taken over covers 5 and 9.
+    const front = { x: 0, y: 1, z: 0 }
+    const held: Array<SessionHeld> = [
+      {
+        key: 'two',
+        ref: { tag: 'two' },
+        regions: [5, 6],
+        type: null,
+        label: 'Two',
+        direction: side,
+      },
+      {
+        key: 'custom:f1:1',
+        ref: { custom: 1 },
+        regions: [9, 10],
+        type: null,
+        label: 'Face',
+        direction: side,
+      },
+      {
+        key: 'front',
+        ref: { tag: 'front' },
+        regions: [20],
+        type: null,
+        label: 'F',
+        direction: front,
+      },
+    ]
+    const inFrame = frameWorld(world({}, [{ ...reaching, held }]), 'f1', side)
+    const frame = inFrame.folders[0]!
+    const rules: PlanRules = {
+      ...rulesOf(inFrame),
+      regionsOf: (tag) => ({ two: [5, 6], front: [20], big: [5, 9] })[tag] ?? [],
+      preparationId: 'p1',
+      maxTiltOf: () => 90,
+    }
+    const draft: Constraints = {
+      ...draftOf(inFrame),
+      setups: [
+        {
+          ...draftOf(inFrame).setups[0]!,
+          process: '3+2',
+          direction: { x: 0, y: 0, z: 1 },
+          features: [
+            { tag: 'two', direction: side },
+            { custom: { regions: [9, 10], preparationId: 'p1' }, direction: side },
+            { tag: 'front', direction: front },
+          ],
+          frames: [side, front],
+        },
+      ],
+    }
+    const big: AdoptItem = {
+      op: 'add',
+      key: 'big',
+      tag: 'big',
+      regions: [5, 9],
+      label: 'Big',
+      direction: side,
+    }
+    const out = (at: number): AdoptItem => ({
+      op: 'remove',
+      key: held[at]!.key,
+      ref: held[at]!.ref,
+      regions: [...held[at]!.regions],
+      label: held[at]!.label,
+    })
+    const confirmed = (pending: Array<AdoptItem>) =>
+      adoptActionsOf(frame, pending, false, inFrame, { draft, rules }).reduce<Constraints>(
+        (from, action) => {
+          const result = applyDraftAction(from, action, rules, draft)
+          if ('refused' in result) {
+            throw new Error(result.refused.kind)
+          }
+          return result.draft
+        },
+        draft,
+      ).setups[0]!
+    const swapped = confirmed([out(0), out(1), big])
+    expect(swapped.features).toEqual([
+      { tag: 'front', direction: front },
+      { tag: 'big', direction: side },
+    ])
+    expect(swapped.frames).toEqual([side, front])
+    // Not staged out, what is left of the own face stays.
+    expect(confirmed([out(0), big]).features).toEqual([
+      { custom: { regions: [10], preparationId: 'p1' }, direction: side },
+      { tag: 'front', direction: front },
+      { tag: 'big', direction: side },
+    ])
+  })
+
+  it('takes out the second of two own features as the add covers the first, whose place it then has', () => {
+    const own = (region: number, at: number): SessionHeld => ({
+      key: `custom:f1:${at}`,
+      ref: { custom: at },
+      regions: [region],
+      type: null,
+      label: 'Face',
+      direction: side,
+    })
+    const held = [own(9, 0), own(10, 1), own(11, 2)]
+    const inFrame = frameWorld(world({}, [{ ...reaching, held }]), 'f1', side)
+    const rules: PlanRules = {
+      ...rulesOf(inFrame),
+      regionsOf: (tag) => ({ big: [9] })[tag] ?? [],
+      preparationId: 'p1',
+      maxTiltOf: () => 90,
+    }
+    const draft: Constraints = {
+      ...draftOf(inFrame),
+      setups: [
+        {
+          ...draftOf(inFrame).setups[0]!,
+          process: '3+2',
+          direction: { x: 0, y: 0, z: 1 },
+          features: held.map(({ regions }) => ({
+            custom: { regions: [...regions], preparationId: 'p1' },
+            direction: side,
+          })),
+          frames: [side],
+        },
+      ],
+    }
+    const pending: Array<AdoptItem> = [
+      { op: 'remove', key: held[1]!.key, ref: held[1]!.ref, regions: [10], label: 'Face' },
+      { op: 'add', key: 'big', tag: 'big', regions: [9], label: 'Big', direction: side },
+    ]
+    const actions = adoptActionsOf(inFrame.folders[0]!, pending, false, inFrame, { draft, rules })
+    expect(actions).toEqual([
+      expect.objectContaining({ kind: 'addFeatures' }),
+      { kind: 'unassignCustom', setupId: 'f1', index: 0 },
+    ])
+    const after = actions.reduce<Constraints>((from, action) => {
+      const result = applyDraftAction(from, action, rules, draft)
+      if ('refused' in result) {
+        throw new Error(result.refused.kind)
+      }
+      return result.draft
+    }, draft)
+    expect(after.setups[0]!.features).toEqual([
+      { custom: { regions: [11], preparationId: 'p1' }, direction: side },
+      { tag: 'big', direction: side },
+    ])
+  })
+
+  it('offers what another frame of its setup holds, staged to add, but nothing it holds itself', () => {
+    // The wall's faces held in the setup's +Z frame, as a reading of +Z would hold them.
+    const fromUp: SessionHeld = {
+      key: 'up-wall',
+      ref: { tag: 'upWall' },
+      regions: [5],
+      type: 'wall',
+      label: 'Wall',
+    }
+    const other = frameWorld(world({}, [{ ...reaching, held: [fromUp] }]), 'f1', side)
+    const read = adoptCandidates(other, 'f1', 5)
+    expect(read.map((each) => each.key)).toEqual(['wall'])
+    const at = { kind: 'folder' as const, id: 'f1', direction: side }
+    expect(clickOutcome(ctx({ world: other, at }), 5, false)).toMatchObject({
+      kind: 'take',
+      act: 'stageAdopt',
+      candidate: { key: 'wall' },
+    })
+    expect(stageAdopt([], other.folders[0]!, read[0]!)).toMatchObject([{ op: 'add', tag: 'wall' }])
+    // Held in this frame, from its direction: not offered again as a reading, only as the
+    // feature it holds, which a click takes out.
+    const here = frameWorld(
+      world({}, [{ ...reaching, held: [{ ...fromUp, direction: side }] }]),
+      'f1',
+      side,
+    )
+    expect(adoptCandidates(here, 'f1', 5).map((each) => each.key)).toEqual(['up-wall'])
+  })
+})
+
+/*
+  A 3+2 setup, Folder 1 held +Z, reaching a tilt direction 30° toward +X: one of the report's
+  `tiltDirections`, whose features carry tags that change with the tilt.
+*/
+describe('a 3+2 setup’s tilt readings', () => {
+  const tilted = { x: 0.5, y: 0, z: Math.sqrt(3) / 2 }
+  const reaching: SessionFrame = { ...F1, held: [], reaches: (direction) => direction.z > 0.8 }
+  const hole = {
+    key: 'tiltHole',
+    regions: [9, 8],
+    direction: tilted,
+    type: 'blind_hole',
+    label: 'Blind hole',
+    tilt: true,
+  }
+  const w = (folders: Array<SessionFrame> = [reaching], over: Partial<SessionWorld> = {}) =>
+    world({ tiltReadings: [hole], preparationId: 'prep-1', ...over }, folders)
+  const stated = {
+    custom: { regions: [8, 9], preparationId: 'prep-1', featureType: 'blind_hole' },
+    direction: tilted,
+  }
+
+  it('states a tilt reading by its faces, type and direction, never its tag', () => {
+    const staged = stageAdopt([], reaching, adoptCandidates(w(), 'f1', 9)[0]!)
+    expect(adoptActionOf(reaching, staged, false, w())).toEqual({
+      kind: 'addFeatures',
+      setupId: 'f1',
+      features: [stated],
+      share: false,
+    })
+    // Keep Both: what it overlaps elsewhere stays.
+    expect(adoptActionOf(reaching, staged, true, w())).toMatchObject({ share: true })
+    expect(pinActionOf(reaching, ['tiltHole'], w())).toEqual({
+      kind: 'addFeatures',
+      setupId: 'f1',
+      features: [stated],
+    })
+  })
+
+  it('offers and states none without an analysis to number its faces by, never its tag', () => {
+    const unnumbered = w([reaching], { preparationId: null })
+    expect(adoptCandidates(unnumbered, 'f1', 9)).toEqual([])
+    expect(pinActionOf(reaching, ['tiltHole'], unnumbered)).toEqual({
+      kind: 'addFeatures',
+      setupId: 'f1',
+      features: [],
+    })
+  })
+
+  it('offers it no more once this setup states its faces from its direction, within 0.1° — another’s, to move', () => {
+    expect(adoptCandidates(w(), 'f1', 9).map((each) => each.key)).toEqual(['tiltHole'])
+    const own: SessionHeld = {
+      key: 'custom:f1:0',
+      ref: { custom: 0 },
+      regions: [8, 9],
+      type: null,
+      label: 'Blind hole',
+      direction: tilted,
+    }
+    // Held here: not read again, offered as its own to take out.
+    const keys = (folders: Array<SessionFrame>) =>
+      adoptCandidates(w(folders), 'f1', 9).map((each) => each.key)
+    expect(keys([{ ...reaching, held: [own] }])).toEqual(['custom:f1:0'])
+    // Stored from a direction a hair off the one read now, as another report reads it.
+    const drift = { x: 0.5 + 1e-6, y: 0, z: Math.sqrt(3) / 2 - 1e-6 }
+    expect(keys([{ ...reaching, held: [{ ...own, direction: drift }] }])).toEqual(['custom:f1:0'])
+    // Held in another 3+2 setup: offered, as Confirm moves it here.
+    const other: SessionFrame = { ...reaching, id: 'f3', name: 'Folder 3', held: [own] }
+    expect(adoptCandidates(w([reaching, other]), 'f1', 9).map((each) => each.key)).toEqual([
+      'tiltHole',
+    ])
+    // The same faces here from another direction (another frame): read again, to move.
+    const turned = { ...reaching, held: [{ ...own, direction: up }] }
+    expect(keys([turned])).toEqual(['tiltHole'])
+  })
+
+  it('is no reading anywhere but a 3+2 setup’s Adopt: not Inspect, a 3 axis setup or Pin to…', () => {
+    expect(adoptCandidates(w([F1]), 'f1', 9)).toEqual([])
+    expect(candidatesAt(w(), 9, null)).toEqual([])
+    expect(clickOutcome(ctx({ world: w() }), 9, false)).not.toMatchObject({
+      candidate: { key: 'tiltHole' },
+    })
+    expect(pinToMenu(w(), [8, 9], false)).toEqual([
+      { kind: 'none', label: 'Not a feature Toolpath read', sub: 'use Create/Edit' },
+    ])
+  })
+})
+
+/*
+  A slanted face (20), read as a slanted face from +Z and as a face along its own normal, 30°
+  toward +X, and a facet beside it (21) read from 30° and from 20° toward +Y. Folder 1 is a 3+2
+  setup held +Z, reaching both tilts.
+*/
+describe('a 3+2 setup’s Adopt offers the best reading of each set of faces', () => {
+  const normal = { x: 0.5, y: 0, z: Math.sqrt(3) / 2 }
+  const lesser = { x: 0, y: Math.sin(Math.PI / 9), z: Math.cos(Math.PI / 9) }
+  const readings = [
+    { key: 'slanted', regions: [20], direction: up, type: 'slanted_face', label: 'Slanted face' },
+    { key: 'face', regions: [20], direction: normal, type: 'face', label: 'Face' },
+    { key: 'facet30', regions: [21], direction: normal, type: 'face', label: 'Face' },
+    { key: 'facet20', regions: [21], direction: lesser, type: 'face', label: 'Face' },
+  ]
+  const reaching: SessionFrame = { ...F1, held: [], reaches: (direction) => direction.z > 0.8 }
+  const w = world({ readings }, [reaching])
+  const keys = (region: number, along: { x: number; y: number; z: number } | null) =>
+    adoptCandidates(w, 'f1', region, along).map((each) => each.key)
+
+  it('takes the reading along the clicked face’s own direction', () => {
+    expect(keys(20, normal)).toEqual(['face'])
+    expect(keys(21, normal)).toEqual(['facet30'])
+    expect(
+      clickOutcome(ctx({ world: w, at: { kind: 'folder', id: 'f1' } }), 20, false, false, normal),
+    ).toMatchObject({
+      kind: 'take',
+      act: 'stageAdopt',
+      candidate: { key: 'face', direction: normal },
+    })
+  })
+
+  it('takes the setup’s own direction, then the least tilt, without one', () => {
+    expect(keys(20, null)).toEqual(['slanted'])
+    expect(keys(21, null)).toEqual(['facet20'])
+    expect(
+      clickOutcome(ctx({ world: w, at: { kind: 'folder', id: 'f1' } }), 20, false),
+    ).toMatchObject({ kind: 'take', candidate: { key: 'slanted' } })
+  })
+
+  it('leaves a 3 axis setup’s first reading as it was', () => {
+    const flat = world(
+      {
+        readings: [
+          { key: 'slanted', regions: [20], direction: up, type: 'slanted_face', label: 'Face' },
+          { key: 'face', regions: [20], direction: up, type: 'face', label: 'Face' },
+        ],
+      },
+      [{ ...F1, held: [] }],
+    )
+    expect(adoptCandidates(flat, 'f1', 20, normal).map((each) => each.key)).toEqual(['slanted'])
   })
 })

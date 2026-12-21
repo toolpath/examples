@@ -20,6 +20,7 @@ export const setInert = (root: Object3D, inert: boolean) => {
   root.traverse((object) => {
     if (inert) {
       if (object.raycast !== NO_RAYCAST) {
+        // oxlint-disable-next-line typescript/unbound-method -- kept only to be put back on this same object, where it runs with the object as `this` again
         ownRaycast.set(object, Object.hasOwn(object, 'raycast') ? object.raycast : null)
         object.raycast = NO_RAYCAST
       }

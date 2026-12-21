@@ -27,7 +27,7 @@ const STORAGE_KEY = 'units'
 const safely = <T,>(read: () => T, fallback: T): T => {
   try {
     return read()
-  } catch {
+  } catch (_error) {
     return fallback
   }
 }
@@ -55,7 +55,7 @@ export const UnitsProvider: FC<UnitsProviderProps> = ({ children }) => {
     setUnitsState(next)
   }, [])
   const value = useMemo(() => ({ units, setUnits }), [units, setUnits])
-  return <UnitsContext.Provider value={value}>{children}</UnitsContext.Provider>
+  return <UnitsContext value={value}>{children}</UnitsContext>
 }
 
 export const useUnits = (): UnitsValue => {

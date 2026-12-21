@@ -30,3 +30,6 @@ app/*.tsbuildinfo
 
 # Ready-to-install zips (scripts/package.py)
 release/
+
+# scripts/sync-quoting.mjs merge: report and upstream diffs, for the sync in progress
+.quoting-sync/

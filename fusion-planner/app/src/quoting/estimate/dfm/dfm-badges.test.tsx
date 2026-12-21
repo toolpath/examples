@@ -30,8 +30,8 @@ const mount = (node: ReactNode) => {
 /** A palette colour as the browser reads it back from a style: `rgb(185, 28, 28)`. */
 const rgb = (color: string): string => {
   const hex = colorValue(color)
-  const [r, g, b] = [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16))
-  return `rgb(${r}, ${g}, ${b})`
+  const channels = [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16))
+  return `rgb(${channels.join(', ')})`
 }
 
 describe('DfmBadge', () => {

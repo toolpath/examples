@@ -1,6 +1,14 @@
 import { CaretDownIcon, CaretRightIcon, CheckCircleIcon, WrenchIcon } from '@phosphor-icons/react'
 import { cn, EmptyState } from '@toolpath/ui'
-import { useEffect, useRef, useState, type FC, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type FC,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import type { FaceGroup } from '@toolpath/plan'
 import { countedName } from '../common/hole-names'
 import type { NotMachinedGroup, NotMachinedGroupLine } from '../estimate/dfm/not-machined'
@@ -88,7 +96,7 @@ export interface ReasonFixProps {
  * for all, else under a line opened. Then anything given to say after.
  */
 const ReasonFix: FC<ReasonFixProps> = ({ advice, children }) =>
-  advice || children ? (
+  advice || Boolean(children) ? (
     <p
       role="group"
       aria-label="How to fix"
@@ -97,11 +105,21 @@ const ReasonFix: FC<ReasonFixProps> = ({ advice, children }) =>
       <WrenchIcon className="mt-0.5 size-3 shrink-0 text-gray-300 dark:text-zinc-400" aria-hidden />
       <span>
         {advice}
-        {advice && children ? ' ' : null}
+        {advice && Boolean(children) ? ' ' : null}
         {children}
       </span>
     </p>
   ) : null
+
+/** `folded` with `reason`'s group open. */
+const unfolded = (
+  folded: ReadonlySet<NotMachinedReason>,
+  reason: NotMachinedReason,
+): ReadonlySet<NotMachinedReason> => {
+  const next = new Set(folded)
+  next.delete(reason)
+  return next
+}
 
 export interface NotMachinedListProps {
   rows: ReadonlyArray<FaceGroup>
@@ -144,19 +162,18 @@ export const NotMachinedList: FC<NotMachinedListProps> = (props) => {
   const holding = groups.find(
     (group) => openIndex !== null && group.lines.some((line) => line.items.includes(openIndex)),
   )?.reason
-  useEffect(() => {
-    if (holding === undefined) {
-      return
+  // Opened as the selection changes, while rendering (no effect's second pass): the selection and
+  // group it was last opened for are kept to tell a change.
+  const [openedFor, setOpenedFor] = useState<{
+    openIndex: number | null
+    holding: NotMachinedReason | undefined
+  } | null>(null)
+  if (openedFor?.openIndex !== openIndex || openedFor.holding !== holding) {
+    setOpenedFor({ openIndex, holding })
+    if (holding !== undefined && folded.has(holding)) {
+      setFolded(unfolded(folded, holding))
     }
-    setFolded((now) => {
-      if (!now.has(holding)) {
-        return now
-      }
-      const next = new Set(now)
-      next.delete(holding)
-      return next
-    })
-  }, [openIndex, holding])
+  }
   const toggle = (reason: NotMachinedReason) =>
     setFolded((now) => {
       const next = new Set(now)
@@ -166,19 +183,24 @@ export const NotMachinedList: FC<NotMachinedListProps> = (props) => {
       return next
     })
   const heads = useRef(new Map<NotMachinedReason, HTMLElement>())
-  useEffect(() => {
-    if (!reveal) {
-      return
+  // Each ask is new, though of the group asked before: told apart by when it was asked. Its group
+  // opens while rendering; it is scrolled to once drawn.
+  const revealAt = reveal?.at
+  const [revealedAt, setRevealedAt] = useState<number | undefined>(undefined)
+  if (revealAt !== revealedAt) {
+    setRevealedAt(revealAt)
+    if (reveal) {
+      setFolded(unfolded(folded, reveal.reason))
     }
-    setFolded((now) => {
-      const next = new Set(now)
-      next.delete(reveal.reason)
-      return next
-    })
-    heads.current.get(reveal.reason)?.scrollIntoView({ block: 'start' })
-    // Each ask is new, though of the group asked before.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reveal?.at])
+  }
+  const scrollToReveal = useEffectEvent(() => {
+    if (reveal) {
+      heads.current.get(reveal.reason)?.scrollIntoView({ block: 'start' })
+    }
+  })
+  useEffect(() => {
+    scrollToReveal()
+  }, [revealAt])
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const openers = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-row-opener]')]
     const last = openers.length - 1
@@ -217,7 +239,12 @@ export const NotMachinedList: FC<NotMachinedListProps> = (props) => {
     )
   }
   return (
-    <div className="flex flex-col gap-1" onKeyDown={onKeyDown} onMouseLeave={() => onHover(null)}>
+    <div
+      role="presentation"
+      className="flex flex-col gap-1"
+      onKeyDown={onKeyDown}
+      onMouseLeave={() => onHover(null)}
+    >
       {groups.map((group) => {
         const open = isOpen(group)
         return (
@@ -244,7 +271,7 @@ export const NotMachinedList: FC<NotMachinedListProps> = (props) => {
                 <ol className="ml-4 flex flex-col gap-0.5">
                   {group.lines.map((line) => (
                     <Line
-                      key={`${rows[line.items[0]!]!.tag ?? 'face'}:${line.items[0]}`}
+                      key={`${rows[line.items[0]!]!.tag ?? 'face'}:${line.items[0]!}`}
                       {...props}
                       line={line}
                       open={openIndex !== null && line.items.includes(openIndex)}
@@ -298,59 +325,62 @@ const Line: FC<Props> = ({
     lead?.hole === true,
   )
   return (
-    <li ref={item} onMouseEnter={() => onHover(regions)}>
-      <div
-        className={cn(
-          'group/line flex items-center gap-1 rounded-md pr-1 transition hover:bg-gray-50 dark:hover:bg-zinc-800',
-          open && 'bg-warning/10',
-        )}
-      >
-        <button
-          type="button"
-          data-row-opener
-          aria-pressed={open}
-          onClick={() => onOpen(open ? null : line.items)}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-info/75"
-        >
-          {lead ? (
-            <span
-              aria-hidden
-              className="size-2.5 shrink-0 rounded-full"
-              style={{ backgroundColor: cssColor(lead.color) }}
-            />
-          ) : null}
-          <span className="min-w-0 truncate font-medium text-gray-600 dark:text-zinc-100">
-            {name}
-          </span>
-          {line.detail ? (
-            <span className="ml-auto min-w-0 max-w-[55%] shrink-0 truncate text-xs text-gray dark:text-zinc-400">
-              {line.detail}
-            </span>
-          ) : null}
-        </button>
-        {/* Out of the way until the line is pointed at, focused or open: the name has the room. */}
-        <span
+    <li ref={item}>
+      {/* The pointer on the line, or on its fix under it, lights its faces: hover only. */}
+      <div onMouseEnter={() => onHover(regions)}>
+        <div
           className={cn(
-            'shrink-0 items-center',
-            open || isolatedHere
-              ? 'flex'
-              : 'hidden group-focus-within/line:flex group-hover/line:flex',
+            'group/line flex items-center gap-1 rounded-md pr-1 transition hover:bg-gray-50 dark:hover:bg-zinc-800',
+            open && 'bg-warning/10',
           )}
         >
-          <FeatureView
-            label={name}
-            onZoomTo={() => onZoom(regions, row.tag)}
-            isolated={isolatedHere}
-            {...(tag && lead
-              ? {
-                  onIsolate: () => onIsolate(tag, first),
-                  isolateBlocked: isolateBlocked?.(tag) ?? null,
-                }
-              : {})}
-          />
-        </span>
+          <button
+            type="button"
+            data-row-opener
+            aria-pressed={open}
+            onClick={() => onOpen(open ? null : line.items)}
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-info/75"
+          >
+            {lead ? (
+              <span
+                aria-hidden
+                className="size-2.5 shrink-0 rounded-full"
+                style={{ backgroundColor: cssColor(lead.color) }}
+              />
+            ) : null}
+            <span className="min-w-0 truncate font-medium text-gray-600 dark:text-zinc-100">
+              {name}
+            </span>
+            {line.detail ? (
+              <span className="ml-auto min-w-0 max-w-[55%] shrink-0 truncate text-xs text-gray dark:text-zinc-400">
+                {line.detail}
+              </span>
+            ) : null}
+          </button>
+          {/* Out of the way until the line is pointed at, focused or open: the name has the room. */}
+          <span
+            className={cn(
+              'shrink-0 items-center',
+              open || isolatedHere
+                ? 'flex'
+                : 'hidden group-focus-within/line:flex group-hover/line:flex',
+            )}
+          >
+            <FeatureView
+              label={name}
+              onZoomTo={() => onZoom(regions, row.tag)}
+              isolated={isolatedHere}
+              {...(tag && lead
+                ? {
+                    onIsolate: () => onIsolate(tag, first),
+                    isolateBlocked: isolateBlocked?.(tag) ?? null,
+                  }
+                : {})}
+            />
+          </span>
+        </div>
+        {open ? <ReasonFix advice={line.advice} /> : null}
       </div>
-      {open ? <ReasonFix advice={line.advice} /> : null}
     </li>
   )
 }

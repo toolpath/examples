@@ -18,9 +18,8 @@ const folderOf = (id: string, tags: Array<string>): PlanSetupView => ({
   depth: 0,
   setupId: id,
   parentId: null,
-  orientation: false,
   isFrame: true,
-  groups: [],
+  frames: [],
 })
 const folders = [folderOf('f1', ['Pocket']), folderOf('f2', ['Hole', 'Pocket'])]
 const homeOf = (tag: string) =>

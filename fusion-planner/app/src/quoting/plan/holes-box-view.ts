@@ -6,6 +6,7 @@ import {
   type HoleGroup,
   type HoleShape,
   type PlanDirection,
+  type PlanSetupView,
   type StatedThread,
 } from '@toolpath/plan'
 import type { Units } from '@toolpath/quoting/units'
@@ -14,7 +15,7 @@ import { UNANALYZED_ARROW_COLOR } from '../viewer/plan-arrows'
 import type { HolesBoxRow } from './hole-groups'
 import type { HolesRowView } from './holes-box'
 import { cssColor } from './plan-tree'
-import type { SessionFolder, SessionReading } from './region-session'
+import { cutsFrom, type SessionFrame, type SessionReading } from './region-session'
 import type { ThreadView } from './threads'
 
 /*
@@ -60,18 +61,17 @@ export const threadViewOf = (
   stale: context.stale,
 })
 
-/** A folder or a setup, as its dot is drawn: in its first orientation's colour. */
-interface Coloured {
-  id: string
+/** A setup or frame, as its dot is drawn: in the colour its row in the tree is drawn in. */
+type Coloured = Pick<PlanSetupView, 'id' | 'setupId' | 'isFrame'> & {
   orientations: ReadonlyArray<FaceDirection>
 }
 
-/** A folder's or a setup's dot colour; grey for one with no orientation. */
-const dotColor = (
-  each: Coloured | undefined,
-  colorOf: (orientation: FaceDirection) => number,
-): string =>
-  cssColor(each?.orientations[0] ? colorOf(each.orientations[0]) : UNANALYZED_ARROW_COLOR)
+/** A setup's or frame's colour, as its row in the tree draws it; null for one with no direction. */
+export type RowColorOf = (row: Coloured) => number | null
+
+/** A setup's or frame's dot colour (`RowColorOf`); grey for none, or one with no direction. */
+const dotColor = (each: Coloured | undefined, colorOf: RowColorOf): string =>
+  cssColor((each ? colorOf(each) : null) ?? UNANALYZED_ARROW_COLOR)
 
 /** The session's readings by their faces (`regionsKey`): a hole read two ways is under one key. */
 export const readingsByFaces = (
@@ -111,11 +111,11 @@ export interface FolderContext {
   folders: ReadonlyArray<Coloured>
   /** A folder's name with the folders it is in (`PlanDetailsFind.path`). */
   pathOf: (id: string) => string
-  colorOf: (orientation: FaceDirection) => number
+  colorOf: RowColorOf
   /** `readingsByFaces` of the session's readings. */
   readings: ReadonlyMap<string, ReadonlyArray<SessionReading>>
   /** The session's folders: their directions, and which have tools of their own. */
-  sessionFolders: ReadonlyArray<SessionFolder>
+  sessionFolders: ReadonlyArray<SessionFrame>
 }
 
 /** Where a hole is, as its folder cell says it: its folder, or in Review Plan Toolpath's setup. */
@@ -163,10 +163,7 @@ export const folderChoicesOf = (
   }
   return [
     ...context.sessionFolders
-      .filter(
-        (folder) =>
-          folder.tools && distinct.some((each) => sameDirection(each.direction, folder.direction)),
-      )
+      .filter((folder) => folder.tools && distinct.some((each) => cutsFrom(folder, each.direction)))
       .map((folder) => ({
         id: folder.id,
         name: context.pathOf(folder.id),

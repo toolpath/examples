@@ -34,3 +34,15 @@ export const plannableDirections = (
     (direction) => !analyzed.some((each) => sameDirection(each, direction)),
   ),
 ]
+
+/**
+ * A tilt ask's answer (`requestTilt`): the tilt the server resolved from the machines named,
+ * whether the part's report is read for it or more already (`covered`), whether an analysis was
+ * sent for it, and whether one is pending.
+ */
+export interface TiltAnswer {
+  maxTiltDeg: number
+  covered: boolean
+  sent: boolean
+  directionsPending: boolean
+}

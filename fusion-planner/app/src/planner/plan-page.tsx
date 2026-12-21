@@ -1,6 +1,6 @@
 import type { FeatureSheets } from '@toolpath/dfm/model'
 import { type EnginePlan, sameJson } from '@toolpath/plan'
-import { ArrowUUpLeftIcon, ArrowUUpRightIcon } from '@phosphor-icons/react'
+import { ArrowLeftIcon, ArrowUUpLeftIcon, ArrowUUpRightIcon } from '@phosphor-icons/react'
 import { Button } from '@toolpath/ui'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 
@@ -35,7 +35,7 @@ import { type Step, StepFooter, StepHeader } from './step-header'
 import { folderNameOf, fusionLayoutOf } from './holds'
 import { leaveOutOf, operationsOf, type PlanForOperations, type PlanToolpaths } from './operations'
 import { autoPlanFor, planForFeatures, requestKeyOf, seedFoldersOf, userPlans } from './auto-plan'
-import { DEFAULT_WORKHOLDING } from './engine-defaults'
+import { DEFAULT_WORKHOLDING, MACHINE_ID } from './engine-defaults'
 import { fusionLibrariesOf, planRequestOf, specFeaturesOf } from './request'
 import { useLocalDraft } from './use-local-draft'
 import { afterConfirm, loadBlocked } from './confirm-plan'
@@ -251,7 +251,15 @@ export const PlanPage = ({
     const kept = parseStoredDraft(files.draft)
     return resumed ? kept : freshDraft(kept)
   })
-  const draft = useLocalDraft(files.key, opened, inputs?.rules ?? null)
+  // A setup added first takes Settings' crib and workholding on the add-in's one machine; one added
+  // after copies the setup before it. Read as each edit is made, so `workholding` (below) is the
+  // render's.
+  const draft = useLocalDraft(files.key, opened, inputs?.rules ?? null, (held) => ({
+    machineProfileId: MACHINE_ID,
+    toolCrib: held.toolCrib,
+    workholding,
+    process: '3axis',
+  }))
   const { job, planMade } = usePartJob(files.key, PLAN_JOBS, onFiles)
   const { job: autoJob } = usePartJob(files.key, AUTO_JOBS, onFiles)
   const [refusal, setRefusal] = useState<string | null>(null)
@@ -310,7 +318,7 @@ export const PlanPage = ({
       const theirs = seededFolderIds(draft.draft.setups, seeds.folders)
       if (theirs.length > 0) {
         draft.editPlan(
-          { kind: 'remove', groups: theirs },
+          { kind: 'remove', ids: theirs },
           { coalesce: `create-setups:${crypto.randomUUID()}` },
         )
       }
@@ -327,7 +335,7 @@ export const PlanPage = ({
     const coalesce = `fusion-setups:${crypto.randomUUID()}`
     if (draft.draft.setups.length > 0) {
       draft.editPlan(
-        { kind: 'remove', groups: draft.draft.setups.map((setup) => setup.id) },
+        { kind: 'remove', ids: draft.draft.setups.map((setup) => setup.id) },
         { coalesce },
       )
     }
@@ -341,9 +349,9 @@ export const PlanPage = ({
         setSeedNote(added ? added.refused : null)
         return true
       }
-      draft.editPlan({ kind: 'renameGroup', id, name: folder.name }, { coalesce })
+      draft.editPlan({ kind: 'rename', id, name: folder.name }, { coalesce })
     }
-    draft.editPlan({ kind: 'setAdditionalDirections', directions: [] }, { coalesce })
+    draft.editPlan({ kind: 'setMayAddSetups', mayAddSetups: false }, { coalesce })
     return true
   }
   const seededOnRead = useRef(false)
@@ -383,7 +391,7 @@ export const PlanPage = ({
     const theirs = seededFolderIds(draft.draft.setups, gone)
     if (theirs.length > 0) {
       draft.editPlan(
-        { kind: 'remove', groups: theirs },
+        { kind: 'remove', ids: theirs },
         { coalesce: `untick-setups:${crypto.randomUUID()}` },
       )
     }
@@ -478,7 +486,7 @@ export const PlanPage = ({
     [inputs, JSON.stringify(seededSetups?.map((setup) => [setup.name, setup.direction]) ?? null)],
   )
   const forSeeds = seeds.length > 0
-  const additions = forSeeds ? (draft.draft.additionalDirections ?? null) : null
+  const mayAddSetups = forSeeds ? draft.draft.mayAddSetups : true
   const autoBuilt = useMemo(() => {
     if (!inputs) {
       return null
@@ -488,8 +496,8 @@ export const PlanPage = ({
         ? {
             ...emptyDraft(),
             inputs: draft.draft.inputs,
-            setups: seedFoldersOf(seeds),
-            additionalDirections: additions,
+            setups: seedFoldersOf(seeds, workholding),
+            mayAddSetups,
           }
         : { ...emptyDraft(), inputs: draft.draft.inputs },
       {
@@ -500,7 +508,7 @@ export const PlanPage = ({
       { workholding },
     )
     return 'refused' in built ? null : built.request
-  }, [inputs, draft.draft.inputs, report, forSeeds, seeds, additions, workholding])
+  }, [inputs, draft.draft.inputs, report, forSeeds, seeds, mayAddSetups, workholding])
   const builtKey = useMemo(
     () => (autoBuilt ? requestKeyOf(autoBuilt, { stated: forSeeds }) : null),
     [autoBuilt, forSeeds],
@@ -708,8 +716,15 @@ export const PlanPage = ({
       </Button>
     </>
   )
+  // Back to Settings beside Confirm plan, as Review has Edit plan beside Load in Fusion.
   const confirmActions: ReactNode = (
     <>
+      <Button variant="secondary" size="md" onClick={() => goTo('settings')}>
+        <span className="flex items-center gap-1.5">
+          <ArrowLeftIcon className="size-4" aria-hidden />
+          Edit settings
+        </span>
+      </Button>
       <Button
         variant="success"
         size="md"
@@ -734,7 +749,10 @@ export const PlanPage = ({
   const reviewActions: ReactNode = (
     <>
       <Button variant="secondary" size="md" onClick={() => goTo('directions')}>
-        Edit plan
+        <span className="flex items-center gap-1.5">
+          <ArrowLeftIcon className="size-4" aria-hidden />
+          Edit plan
+        </span>
       </Button>
       <Button
         variant="success"
@@ -811,7 +829,15 @@ export const PlanPage = ({
                 onMaterial: (materialId) => draft.editInputs({ ...draft.draft.inputs, materialId }),
                 onCrib: (toolCrib) => {
                   rememberCrib(toolCrib)
-                  draft.editInputs({ ...draft.draft.inputs, toolCrib })
+                  // The add-in has one crib: every setup's is the part's, in the same step.
+                  const coalesce = `crib:${crypto.randomUUID()}`
+                  draft.editInputs({ ...draft.draft.inputs, toolCrib }, { coalesce })
+                  for (const setup of draft.draft.setups) {
+                    draft.editPlan(
+                      { kind: 'setToolCrib', setupId: setup.id, toolCrib },
+                      { coalesce },
+                    )
+                  }
                 },
                 onSetupMode: chooseSetupMode,
                 onLeftOutSetups: chooseSetups,

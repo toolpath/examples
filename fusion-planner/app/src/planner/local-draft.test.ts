@@ -1,5 +1,7 @@
+import { directionsOf, type DraftSetup } from '@toolpath/plan'
 import { describe, expect, it } from 'vitest'
 
+import { MACHINE_ID } from './engine-defaults'
 import {
   applyIntent,
   DEFAULT_INPUTS,
@@ -9,7 +11,16 @@ import {
 } from './local-draft'
 
 const UP = { x: 0, y: 0, z: 1 }
-const setup = { id: 'f1', name: 'Folder 1', direction: UP, features: ['a'], groups: [] }
+const setup: DraftSetup = {
+  id: 'f1',
+  name: 'Setup 1',
+  machineProfileId: MACHINE_ID,
+  toolCrib: [{ kind: 'implicit', id: 'toolpath-default' }],
+  workholding: 'syntheticVise',
+  process: '3axis',
+  direction: UP,
+  features: [{ tag: 'a' }],
+}
 
 describe('parseStoredDraft', () => {
   it('starts a part never planned empty, with no edits', () => {
@@ -90,6 +101,76 @@ describe('parseStoredDraft', () => {
     expect(parseStoredDraft({ saved: emptyDraft(), stock: { token: 7 } }).stock).toBeNull()
   })
 
+  it('reads every setup kept as on the add-in’s one machine, whatever machine it names', () => {
+    const named = { ...setup, machineProfileId: 'Shop/Haas VF-2' }
+    const none = {
+      ...setup,
+      id: 'f2',
+      machineProfileId: '',
+      direction: { x: 0, y: 0, z: -1 },
+      features: [],
+    }
+    const saved = { ...emptyDraft(), setups: [named, none] }
+    const back = parseStoredDraft(JSON.parse(JSON.stringify({ saved }))).saved
+    expect(back.setups.map((each) => each.machineProfileId)).toEqual([MACHINE_ID, MACHINE_ID])
+  })
+
+  it('reads a plan kept before setups held their settings as setups on the add-in’s machine and the part’s crib', () => {
+    const inputs = { ...DEFAULT_INPUTS, machineProfileId: 'Shop/Haas VF-2' }
+    const old = {
+      saved: {
+        ...emptyDraft(),
+        mayAddSetups: undefined,
+        additionalDirections: null,
+        inputs,
+        setups: [{ id: 'f1', name: 'Folder 1', direction: UP, features: ['a'], groups: [] }],
+      },
+    }
+    const back = parseStoredDraft(JSON.parse(JSON.stringify(old))).saved
+    expect(back.mayAddSetups).toBe(true)
+    expect(back.setups).toEqual([
+      {
+        id: 'f1',
+        name: 'Folder 1',
+        machineProfileId: MACHINE_ID,
+        toolCrib: inputs.toolCrib,
+        workholding: 'syntheticVise',
+        process: '3axis',
+        direction: UP,
+        features: [{ tag: 'a' }],
+      },
+    ])
+  })
+
+  it('reads an old 3+2 folder’s tilt folders as frames of a 3+2 setup, told Toolpath as before', () => {
+    const SIDE = { x: 1, y: 0, z: 0 }
+    const old = {
+      saved: {
+        ...emptyDraft(),
+        mayAddSetups: undefined,
+        additionalDirections: null,
+        setups: [
+          {
+            id: 'f1',
+            name: 'Folder 1',
+            direction: UP,
+            process: '3+2',
+            features: ['a'],
+            groups: [{ id: 'g1', name: 'Side', direction: SIDE, features: ['b'], groups: [] }],
+          },
+        ],
+      },
+    }
+    const [back] = parseStoredDraft(JSON.parse(JSON.stringify(old))).saved.setups
+    expect(back?.process).toBe('3+2')
+    expect(back && directionsOf(back)).toEqual([UP, SIDE])
+  })
+
+  it('lets Toolpath add no setups to an old plan that sent no other directions', () => {
+    const old = { saved: { ...emptyDraft(), mayAddSetups: undefined, additionalDirections: [] } }
+    expect(parseStoredDraft(JSON.parse(JSON.stringify(old))).saved.mayAddSetups).toBe(false)
+  })
+
   it('drops a done kernel with no faces done', () => {
     const saved = { ...emptyDraft(), done: [], doneKernel: 'k1' }
     expect(parseStoredDraft({ saved }).saved.doneKernel).toBeNull()
@@ -121,7 +202,7 @@ describe('freshDraft (Next starts fresh)', () => {
   const steel = { ...DEFAULT_INPUTS, materialId: 'LowCarbonSteel' }
   const saved = applyIntent(
     { ...emptyDraft(), version: 1 },
-    { ...emptyDraft(), setups: [setup], done: [3], additionalDirections: null, inputs: steel },
+    { ...emptyDraft(), setups: [setup], done: [3], mayAddSetups: false, inputs: steel },
     'k1',
   )
   const kept = {
@@ -139,7 +220,7 @@ describe('freshDraft (Next starts fresh)', () => {
     expect(fresh.saved).toMatchObject({
       setups: [],
       done: [],
-      additionalDirections: null,
+      mayAddSetups: true,
       threads: [],
       inputs: steel,
     })

@@ -16,9 +16,16 @@ import {
   type Over,
   type TouchSensorOptions,
 } from '@dnd-kit/core'
-import { useEffect, useRef, useState, type MouseEvent, type TouchEvent } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type TouchEvent,
+} from 'react'
 import { getEventCoordinates } from '@dnd-kit/utilities'
-import { type DropAt, type FlatGroup, projectGroup } from '@toolpath/plan'
+import { type DropAt, type FlatRow, projectRow } from '@toolpath/plan'
 import { depthDraggedTo, gapAt } from './drag-list'
 import { dropRowOf, PART_ROW } from './tree-rows'
 
@@ -52,14 +59,14 @@ const onControl = (target: EventTarget | null): boolean =>
 
 /** The kit's mouse sensor, not taking a press on a row's own control. */
 class TreeMouseSensor extends MouseSensor {
-  static activators = [
+  static override activators = [
     {
       eventName: 'onMouseDown' as const,
-      handler: ({ nativeEvent: event }: MouseEvent, { onActivation }: MouseSensorOptions) => {
+      handler: ({ nativeEvent: event }: MouseEvent, options: MouseSensorOptions) => {
         if (event.button !== 0 || onControl(event.target)) {
           return false
         }
-        onActivation?.({ event })
+        options.onActivation?.({ event })
         return true
       },
     },
@@ -68,14 +75,14 @@ class TreeMouseSensor extends MouseSensor {
 
 /** The kit's touch sensor, likewise: one finger, and not on a control. */
 class TreeTouchSensor extends TouchSensor {
-  static activators = [
+  static override activators = [
     {
       eventName: 'onTouchStart' as const,
-      handler: ({ nativeEvent: event }: TouchEvent, { onActivation }: TouchSensorOptions) => {
+      handler: ({ nativeEvent: event }: TouchEvent, options: TouchSensorOptions) => {
         if (event.touches.length > 1 || onControl(event.target)) {
           return false
         }
-        onActivation?.({ event })
+        options.onActivation?.({ event })
         return true
       },
     },
@@ -95,7 +102,7 @@ export const INDENT_PX = 25
   no place for one in a sorted list. A feature's row lands in whatever folder is under the pointer.
 */
 const collisionDetection: CollisionDetection = (args) =>
-  (args.active.data.current as Carried | undefined)?.kind === 'folder'
+  args.active.data.current?.kind === 'folder'
     ? closestCenter({
         ...args,
         droppableContainers: args.droppableContainers.filter(
@@ -104,9 +111,32 @@ const collisionDetection: CollisionDetection = (args) =>
       })
     : pointerWithin(args)
 
+/** Whether a draggable's data is a folder or a feature row, as the tree's draggables say them. */
+const isCarried = (data: unknown): data is Carried => {
+  if (
+    typeof data !== 'object' ||
+    data === null ||
+    !('name' in data) ||
+    typeof data.name !== 'string'
+  ) {
+    return false
+  }
+  return 'kind' in data && data.kind === 'folder'
+    ? 'id' in data && typeof data.id === 'string'
+    : 'kind' in data &&
+        data.kind === 'row' &&
+        'setupId' in data &&
+        typeof data.setupId === 'string' &&
+        'tag' in data &&
+        typeof data.tag === 'string'
+}
+
 /** What is carried, as the tree said it: a sortable folder's data also carries its place. */
 const carriedOf = (active: Active): Carried => {
-  const data = active.data.current as Carried
+  const data = active.data.current
+  if (!isCarried(data)) {
+    throw new Error('A tree drag carries a folder or a feature row.')
+  }
   return data.kind === 'folder'
     ? { kind: 'folder', id: data.id, name: data.name }
     : { kind: 'row', setupId: data.setupId, tag: data.tag, name: data.name }
@@ -137,7 +167,7 @@ const sameDrag = (a: FolderDrag, b: FolderDrag) =>
  *
  * A folder is lifted and carried as dnd-kit carries a tree's: nothing moves under it, a line says
  * where it would land, and how far it is dragged sideways is how deep it goes (`depthDraggedTo`),
- * as far as the plan allows (`projectGroup`). A feature's row drops into the folder under the
+ * as far as the plan allows (`projectRow`). A feature's row drops into the folder under the
  * pointer. Either way the landing is said as the tree's drop (`DropAt`), so what can land where
  * stays the plan's to decide.
  */
@@ -148,24 +178,35 @@ export const useFolderDrag = ({
   maxDepth,
   onDrop,
   strayed = () => false,
+  takesInside = () => false,
 }: {
   /**
    * The folders shown, flattened, with a carried folder's own left out (`flattenFolders`, in
    * `./drag-list`).
    */
-  itemsFor: (carriedId: string | null) => ReadonlyArray<FlatGroup>
-  /** Where each folder's row is, down the window, as it is drawn now: the gaps between them. */
-  rowCentres: () => ReadonlyArray<{ id: string; centreY: number }>
+  itemsFor: (carriedId: string | null) => ReadonlyArray<FlatRow>
+  /**
+   * Where each folder's row is, down the window, as it is drawn now: the gaps between them, and
+   * each row's own band (`top` to `bottom`).
+   */
+  rowCentres: () => ReadonlyArray<{ id: string; centreY: number; top: number; bottom: number }>
   /** Where the tree is, in the window: a folder let go outside it lands nowhere. */
   bounds: () => DOMRect | null
   maxDepth: number
   onDrop: (carried: Carried, at: DropAt) => void
   /** Whether a point in the window is over another part's tree: nothing lands there. */
   strayed?: (at: { x: number; y: number }) => boolean
+  /**
+   * Whether the carried folder can be dropped on the folder `id`'s row itself, its middle half
+   * (`inside`), rather than between rows: none unless said.
+   */
+  takesInside?: (carriedId: string, id: string) => boolean
 }) => {
   const [drag, setDrag] = useState<FolderDrag | null>(null)
-  const latest = useRef({ itemsFor, rowCentres, bounds, maxDepth, strayed })
-  latest.current = { itemsFor, rowCentres, bounds, maxDepth, strayed }
+  const latest = useRef({ itemsFor, rowCentres, bounds, maxDepth, strayed, takesInside })
+  useLayoutEffect(() => {
+    latest.current = { itemsFor, rowCentres, bounds, maxDepth, strayed, takesInside }
+  })
   /**
    * Where the pointer is, in the window, read from the pointer itself while a drag is under way —
    * not the drag's travel, which counts the tree scrolling under it as well — and the listeners
@@ -217,7 +258,7 @@ export const useFolderDrag = ({
   /** Where a carried folder in gap `gap`, dragged `offsetX` sideways, can land. */
   const projectFolder = (carriedId: string, gap: number, offsetX: number) => {
     const items = latest.current.itemsFor(carriedId)
-    return projectGroup(items, {
+    return projectRow(items, {
       activeId: carriedId,
       gap,
       wantedDepth: depthDraggedTo(items, carriedId, offsetX, INDENT_PX),
@@ -245,6 +286,22 @@ export const useFolderDrag = ({
         at.x <= tree.right &&
         at.y >= tree.top - SLOP_PX &&
         at.y <= tree.bottom + SLOP_PX
+      // On the middle half of a row that takes it, it is dropped on that row.
+      const on =
+        at && onTree
+          ? centres.find((row) => {
+              const quarter = (row.bottom - row.top) / 4
+              return (
+                row.id !== carried.id &&
+                at.y >= row.top + quarter &&
+                at.y <= row.bottom - quarter &&
+                latest.current.takesInside(carried.id, row.id)
+              )
+            })
+          : undefined
+      if (on) {
+        return { ...NOWHERE, carried, over: { id: on.id, zone: 'inside' } }
+      }
       const gap = at && onTree ? gapAt(centres, carried.id, at.y) : null
       const offsetX = at && origin.current ? at.x - origin.current.x : 0
       const projection = gap === null ? null : projectFolder(carried.id, gap, offsetX)
@@ -262,7 +319,8 @@ export const useFolderDrag = ({
         strayed: false,
       }
     }
-    const id = over ? ((over.data.current as DropData | undefined)?.id ?? String(over.id)) : null
+    const dropId: unknown = over?.data.current?.id
+    const id = over ? (typeof dropId === 'string' ? dropId : String(over.id)) : null
     return {
       ...NOWHERE,
       carried,
@@ -304,7 +362,11 @@ export const useFolderDrag = ({
 
 /** A feature's row, to be picked up: absent where the plan cannot be edited. */
 export const useTreeDraggable = (id: string, carried: Carried | undefined) => {
-  const { setNodeRef, listeners } = useDraggable({ id, data: carried, disabled: !carried })
+  const { setNodeRef, listeners } = useDraggable({
+    id,
+    ...(carried === undefined ? {} : { data: carried }),
+    disabled: !carried,
+  })
   // Not the draggable's attributes: they would make the row a button around its own controls.
   return { setNodeRef, listeners: carried ? listeners : undefined }
 }

@@ -1,5 +1,5 @@
-import { applyDraftAction, type DraftAction } from '@toolpath/plan'
-import { assignedIn, findPlaced } from '@toolpath/plan/parts'
+import { applyDraftAction, type DraftAction, directionsOf } from '@toolpath/plan'
+import { assignedIn } from '@toolpath/plan/parts'
 import { describe, expect, it } from 'vitest'
 
 import type { PlanDraft } from '../quoting/plan/plan-draft'
@@ -8,12 +8,13 @@ import { partInputsOf } from './part-inputs'
 import { planDrop } from './plan-drop'
 
 /*
-  Dragging in Plan, as in quoting: folders reorder and nest, rows pin into the
-  folder they're dropped in, several carried land in order.
+  Dragging in Plan, as in quoting: setups reorder, a setup dropped in a 3+2 setup becomes its
+  frames, features move into the setup they're dropped in, several carried land in order.
 */
 
 const UP = { x: 0, y: 0, z: 1 }
 const DOWN = { x: 0, y: 0, z: -1 }
+const SIDE = { x: 1, y: 0, z: 0 }
 const report = {
   partId: 'part1',
   meshPointCount: 8,
@@ -57,14 +58,27 @@ describe('dropping in Plan', () => {
     expect(done && 'landed' in done && ids(done.landed)).toEqual(['b', 'a'])
   })
 
-  it('nests a folder dropped inside another', () => {
+  it('makes a setup dropped inside a 3+2 setup its frame', () => {
     const draft = plan(
       { kind: 'addSetup', direction: UP, id: 'a' },
-      { kind: 'addGroup', parentId: 'a', id: 'a1', workId: 'w1' },
-      { kind: 'addGroup', parentId: 'a', id: 'a2', workId: 'w2' },
+      { kind: 'addSetup', direction: SIDE, id: 'b' },
+      { kind: 'setProcess', setupId: 'a', process: '3+2', processes: ['3axis', '3+2'] },
+      { kind: 'assignInto', tag: 'hole1', direction: SIDE, setupId: 'b' },
     )
-    const done = drop(draft, [folder('a2')], { id: 'a1', zone: 'inside' })
-    expect(done && 'landed' in done && findPlaced(done.landed, 'a2')?.parent?.id).toBe('a1')
+    const done = drop(draft, [folder('b')], { id: 'a', zone: 'inside' })
+    expect(done && 'landed' in done && ids(done.landed)).toEqual(['a'])
+    expect(done && 'landed' in done && directionsOf(done.landed[0]!)).toEqual([UP, SIDE])
+  })
+
+  it('says a setup with nothing in it has nothing to add to a 3+2 setup', () => {
+    const draft = plan(
+      { kind: 'addSetup', direction: UP, id: 'a' },
+      { kind: 'addSetup', direction: DOWN, id: 'b' },
+      { kind: 'setProcess', setupId: 'a', process: '3+2', processes: ['3axis', '3+2'] },
+    )
+    expect(drop(draft, [folder('b')], { id: 'a', zone: 'inside' })).toEqual({
+      refused: 'b has no features to add.',
+    })
   })
 
   it('lands several carried in their order', () => {
@@ -77,21 +91,32 @@ describe('dropping in Plan', () => {
     expect(done && 'landed' in done && ids(done.landed)).toEqual(['b', 'c', 'a'])
   })
 
-  it('pins a row dropped in a folder there', () => {
+  it('assigns a feature dropped on a setup there, and moves it on from there', () => {
     const done = drop(twoSetups(), [{ kind: 'row', setupId: 'b', tag: 'hole1', name: 'Hole' }], {
       id: 'a',
       zone: 'inside',
     })
     expect(done && 'landed' in done && assignedIn(done.landed, 'hole1')).toBe('a')
+    const moved = drop(
+      plan(
+        { kind: 'addSetup', direction: UP, id: 'a' },
+        { kind: 'addSetup', direction: SIDE, id: 'c' },
+        { kind: 'setProcess', setupId: 'c', process: '3+2', processes: ['3axis', '3+2'] },
+        { kind: 'assignInto', tag: 'hole1', direction: UP, setupId: 'a' },
+      ),
+      [{ kind: 'row', setupId: 'a', tag: 'hole1', name: 'Hole' }],
+      { id: 'c', zone: 'inside' },
+    )
+    expect(moved && 'landed' in moved && assignedIn(moved.landed, 'hole1')).toBe('c')
   })
 
-  it('refuses a row dropped between folders, and does nothing for a folder dropped on itself', () => {
+  it('refuses a feature dropped between setups, and does nothing for a setup dropped on itself', () => {
     expect(
       drop(twoSetups(), [{ kind: 'row', setupId: 'a', tag: 'hole1', name: 'Hole' }], {
         zone: 'last',
       }),
     ).toEqual({
-      refused: 'Rows go into a folder.',
+      refused: 'Features go into a setup.',
     })
     expect(drop(twoSetups(), [folder('a')], { id: 'a', zone: 'inside' })).toBeNull()
   })

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { depthDraggedTo, flattenFolders, gapAt } from './drag-list'
 
 /*
-  Two setups, the first holding a folder that holds another:
+  Two rows, the first holding a row that holds another:
 
     A
       A1
@@ -15,16 +15,16 @@ const tree = [
     id: 'A',
     parentId: null,
     depth: 0,
-    groups: [
+    frames: [
       {
         id: 'A1',
         parentId: 'A',
         depth: 1,
-        groups: [{ id: 'A1a', parentId: 'A1', depth: 2, groups: [] }],
+        frames: [{ id: 'A1a', parentId: 'A1', depth: 2, frames: [] }],
       },
     ],
   },
-  { id: 'B', parentId: null, depth: 0, groups: [] },
+  { id: 'B', parentId: null, depth: 0, frames: [] },
 ]
 const open = () => true
 

@@ -10,16 +10,17 @@ import {
   type IntentRules,
 } from './intent-session'
 import type { Intent, PlanDraft } from './plan-draft'
+import { NO_DEFAULTS } from './part-rules'
 
 const up = { x: 0, y: 0, z: 1 }
 
 const applied: Intent = {
   setups: [],
+  mayAddSetups: true,
   done: [],
   doneKernel: null,
   threads: [],
   holeSplits: [],
-  additionalDirections: null,
   inputs: {
     materialId: null,
     machineProfileId: null,
@@ -36,7 +37,7 @@ const box = {
   position: 'offsetFromTop' as const,
 }
 
-const rules = intentSessionRules({ regionsOf: () => [], kernel: 'k1' })
+const rules = intentSessionRules({ regionsOf: () => [], kernel: 'k1', defaults: NO_DEFAULTS })
 
 const withInputs = (inputs: Partial<Intent['inputs']>): SessionEvent<Intent> => ({
   type: 'editFields',
@@ -126,7 +127,14 @@ describe('the Plan page’s session rules', () => {
   it('holds the inputs in one history with the constraints', () => {
     const events: Array<SessionEvent<Intent>> = [
       withInputs({ machineProfileId: 'mill' }),
-      { type: 'action', action: { kind: 'addSetup', direction: up, id: 'top' } },
+      {
+        type: 'action',
+        action: {
+          kind: 'addSetup',
+          direction: up,
+          id: 'top',
+        },
+      },
       { type: 'undo' },
     ]
     const session = events.reduce(
@@ -158,7 +166,7 @@ describe('the Plan page’s session rules', () => {
 })
 
 describe('the Plan page’s session', () => {
-  const part: IntentRules = { regionsOf: () => [], kernel: 'k1' }
+  const part: IntentRules = { regionsOf: () => [], kernel: 'k1', defaults: NO_DEFAULTS }
 
   const saved = (version: number, intent: Intent = applied): PlanDraft => ({
     ...intent,

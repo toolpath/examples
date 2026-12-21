@@ -1,5 +1,6 @@
 import { formatLength, type Units } from '@toolpath/quoting/units'
 import type { SyntheticTool } from './adapter'
+import { isRecord } from '../quotes/offer/guards'
 
 /** `FlatEndmill` → "Flat endmill": split the camel-cased tool-head enum into words, sentence-cased. */
 export const humanizeKind = (kind: string): string => {
@@ -59,6 +60,18 @@ export const describeTool = (
   units: Units,
 ): string => `${humanizeKind(tool.kind)} · Ø${formatLength(tool.diameter, units)}`
 
+const isSyntheticTool = (value: unknown): value is SyntheticTool =>
+  isRecord(value) &&
+  typeof value.name === 'string' &&
+  typeof value.kind === 'string' &&
+  typeof value.diameter === 'number'
+
+/** A line's `metadata.tool`, or null when it carries none: stored JSON, so it is checked first. */
+export const toolOf = (metadata: Record<string, unknown> | undefined): SyntheticTool | null => {
+  const tool = metadata?.tool
+  return isSyntheticTool(tool) ? tool : null
+}
+
 /**
  * How the estimate names an action's tool: its number, type and diameter — `@st-01 · Flat endmill ·
  * Ø6.35 mm`. The number is what ties operations sharing a tool together; the type and diameter are
@@ -71,7 +84,7 @@ export const toolLabel = (
   units: Units,
 ): string | null => {
   const number = typeof metadata?.toolNumber === 'string' ? metadata.toolNumber : null
-  const tool = (metadata?.tool as SyntheticTool | null | undefined) ?? null
+  const tool = toolOf(metadata)
   const name = typeof metadata?.toolName === 'string' ? metadata.toolName : null
   const described = !tool ? name : tool.library ? tool.name : describeTool(tool, units)
   const outside = tool?.outsideCrib ? 'outside tool library' : null

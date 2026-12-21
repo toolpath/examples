@@ -1,3 +1,4 @@
+import { setupIdxOfKey, type PlanSetup } from './adapter'
 import type { ResolvedLine } from './types'
 
 /** A unit vector from the part toward the camera — how the viewer names a viewing direction. */
@@ -15,19 +16,14 @@ export const isDirection = (value: unknown): value is Direction => {
   return typeof x === 'number' && typeof y === 'number' && typeof z === 'number'
 }
 
-/**
- * The direction a line is machined from.
- *
- * Only setups carry one, because a direction is a property of how the part is *held* — every
- * action under a setup is cut from that same direction, which is what a setup means. So a line
- * without one asks its parent, and an action inherits from the setup it belongs to.
- */
-const directionOf = (
-  lines: Array<ResolvedLine>,
+/** What `read` answers of a line, else of the group it sits under, and so on up. */
+const readUp = <T>(
+  lines: ReadonlyArray<ResolvedLine>,
   sourceKey: string,
+  read: (line: ResolvedLine) => T | null,
   seen = new Set<string>(),
-): Direction | null => {
-  // A malformed tree could loop; a viewing angle is not worth hanging the page for.
+): T | null => {
+  // A malformed tree could loop; nothing read up it is worth hanging the page for.
   if (seen.has(sourceKey)) {
     return null
   }
@@ -36,11 +32,22 @@ const directionOf = (
   if (!line) {
     return null
   }
-  if (isDirection(line.metadata?.direction)) {
-    return line.metadata.direction
-  }
-  return line.parentSourceKey ? directionOf(lines, line.parentSourceKey, seen) : null
+  return (
+    read(line) ?? (line.parentSourceKey ? readUp(lines, line.parentSourceKey, read, seen) : null)
+  )
 }
+
+/**
+ * The direction a line is machined from.
+ *
+ * Only setups carry one, because a direction is a property of how the part is *held* — every
+ * action under a setup is cut from that same direction, which is what a setup means. So a line
+ * without one asks its parent, and an action inherits from the setup it belongs to.
+ */
+const directionOf = (lines: Array<ResolvedLine>, sourceKey: string): Direction | null =>
+  readUp(lines, sourceKey, (line) =>
+    isDirection(line.metadata?.direction) ? line.metadata.direction : null,
+  )
 
 /**
  * Where to look from, given what is selected — or null to leave the camera alone.
@@ -101,4 +108,30 @@ export const toolpathActionIds = (
     )
     .map((line) => line.metadata?.actionId)
     .filter((id): id is string => typeof id === 'string')
+}
+
+/**
+ * The setup in view, by Toolpath's `idx`: the one every selected row belongs to — an action by the
+ * plan's own setup of it, as playback plays it, so it follows playback from setup to setup; a setup
+ * row, or a hold by its first. Null with nothing selected, or rows of several setups or of none.
+ */
+export const setupForSelection = (
+  lines: ReadonlyArray<ResolvedLine>,
+  selected: ReadonlySet<string>,
+  setups: ReadonlyArray<PlanSetup>,
+): number | null => {
+  const ofAction = (actionId: unknown): number | null =>
+    setups.find((setup) => setup.actions.some((action) => action.actionId === actionId))?.idx ??
+    null
+  const idxs = new Set(
+    [...selected].map((sourceKey) =>
+      readUp(
+        lines,
+        sourceKey,
+        (line) => ofAction(line.metadata?.actionId) ?? setupIdxOfKey(line.sourceKey),
+      ),
+    ),
+  )
+  const [only] = idxs
+  return idxs.size === 1 && typeof only === 'number' ? only : null
 }

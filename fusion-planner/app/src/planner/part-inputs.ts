@@ -1,5 +1,6 @@
 import {
   type DirectionsKnown,
+  type DraftDefaults,
   type EnginePlan,
   type HoleShape,
   featureRow,
@@ -19,7 +20,8 @@ import { normalizePartReport } from '@toolpath/viewer/engine'
 import { holeShapeOf } from '../quoting/common/hole-names'
 import { discoveredDirectionsIn, plannableDirections } from '../quoting/common/part-directions'
 import type { FaceGraph } from '../quoting/plan/face-path'
-import { candidateDirectionOf, partRulesOf } from '../quoting/plan/part-rules'
+import { candidateDirectionOf, NO_DEFAULTS, partRulesOf } from '../quoting/plan/part-rules'
+import { MACHINE_ID, MAX_TILT_DEG } from './engine-defaults'
 import { CUSTOM_TYPE, customNames, namedApart } from '../quoting/plan/region-view'
 import { featureName } from './feature-names'
 
@@ -112,7 +114,8 @@ const featuresOf = (model: PartModel, sheets: FeatureSheets | null, units: Units
 /**
  * A part's inputs from its Engine report, the latest plan made of it (null for none), the face
  * graph its viewer worked out from its mesh (null until then), and its features' datasheets (null
- * where none are kept). Null where the report can't be read.
+ * where none are kept); a setup added first takes `defaults` (Settings'). Null where the report
+ * can't be read.
  */
 export const partInputsOf = (
   report: unknown,
@@ -120,6 +123,7 @@ export const partInputsOf = (
   faceGraph: FaceGraph | null,
   sheets: FeatureSheets | null = null,
   units: Units = 'mm',
+  defaults: DraftDefaults = { ...NO_DEFAULTS, machineProfileId: MACHINE_ID },
 ): PartInputs | null => {
   let model: PartModel
   let analyzed: ReadonlyArray<PlanDirection>
@@ -131,7 +135,16 @@ export const partInputsOf = (
     return null
   }
   const preparationId = stringField(report, 'preparationId')
-  const rules = partRulesOf(model, new Set(), enginePlan, preparationId, faceGraph)
+  // The add-in's one machine tilts as quoting's do by default: what a 3+2 setup's frames reach.
+  const rules = partRulesOf(
+    model,
+    new Set(),
+    enginePlan,
+    preparationId,
+    faceGraph,
+    defaults,
+    () => MAX_TILT_DEG,
+  )
   const features = featuresOf(model, sheets, units)
   const rowPart: PlanPart = {
     directionIndex: (direction) => directionIndexOf(model, direction),

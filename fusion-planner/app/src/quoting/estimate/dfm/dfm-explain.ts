@@ -33,11 +33,15 @@ const OUTSIDE_LIBRARY = 'not in your tool libraries'
 /** What several features, tools or passes are, by the rule's subject: `holes`, `milled features`. */
 const subjectNoun = (target: DfmTarget, subject: string): string => {
   const any = target === 'tool' ? 'tools' : target === 'operation' ? 'operations' : 'features'
-  if (subject === 'any') return any
+  if (subject === 'any') {
+    return any
+  }
   if (target === 'feature' && (subject === 'milled' || subject === 'drilled')) {
     return `${subject} features`
   }
-  if (target === 'feature' && subject === 'contour') return '3D surfaces'
+  if (target === 'feature' && subject === 'contour') {
+    return '3D surfaces'
+  }
   const label = subjectLabel(subject, vocabularyFor(target)).toLowerCase()
   return target === 'operation' ? `${label} operations` : label
 }
@@ -196,7 +200,7 @@ const nameOf = (entry: DfmEntry, units: Units): string =>
  */
 export const summarizeHits = (entries: ReadonlyArray<DfmEntry>, units: Units): Array<DfmReason> =>
   byRule(entries).map((group): DfmReason => {
-    const [first] = group
+    const first = group[0]!
     const { hit } = first
     const unmachined = hit.metric === UNMACHINED_METRIC.key
     const tags = [...new Set(group.flatMap((entry) => entry.tags))]

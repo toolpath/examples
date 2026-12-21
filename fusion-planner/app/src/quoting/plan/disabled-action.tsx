@@ -4,8 +4,8 @@ import { NOT_YET } from './plan-tree'
 
 export interface DisabledActionProps {
   label: string
-  tip?: string
-  className?: string
+  tip?: string | undefined
+  className?: string | undefined
   children: ReactNode
 }
 

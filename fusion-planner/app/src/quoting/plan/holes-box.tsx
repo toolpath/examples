@@ -1,18 +1,11 @@
-import {
-  CaretDownIcon,
-  CaretRightIcon,
-  EyeIcon,
-  EyeSlashIcon,
-  FolderIcon,
-  XIcon,
-} from '@phosphor-icons/react'
+import { CaretDownIcon, CaretRightIcon, EyeIcon, EyeSlashIcon, XIcon } from '@phosphor-icons/react'
 import { moveInList } from '../../planner/list-keys'
 import { Button, cn, IconButton, Tooltip } from '@toolpath/ui'
 import type { StatedThread } from '@toolpath/plan'
 import type { Units } from '@toolpath/quoting/units'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type FC } from 'react'
 import { sortedHoles, type HolesSort, type HolesSortKeys } from './hole-groups'
-import { SplitMark } from './plan-tree'
+import { LEVEL_ICONS, SplitMark } from './plan-tree'
 import { FolderCell } from './folder-cell'
 import { GLASS } from './folder-details'
 import { Head, TH } from './head'
@@ -74,7 +67,7 @@ export interface HolesBoxView {
   open: ReadonlySet<string>
   isolated: string | null
   /** A row to scroll to, opened from the part: its key, and when. */
-  reveal?: { key: string; at: number }
+  reveal?: { key: string; at: number } | undefined
 }
 
 export interface HolesBoxActions {
@@ -89,6 +82,9 @@ export interface HolesBoxActions {
   onDetails?: (key: string) => void
   onClose: () => void
 }
+
+/** The Setup or frame column's head: a frame, as the tree draws one. */
+const FrameIcon = LEVEL_ICONS.frame
 
 /** A body cell: inset as its head (`TH`), so each value sits under it. */
 const TD = 'px-1 py-1 align-middle'
@@ -230,7 +226,7 @@ export const HolesBox: FC<HolesBoxProps> = ({ view, actions }) => {
   const reveal = view.reveal
   useEffect(() => {
     if (reveal) {
-      shown.current.get(reveal.key)?.scrollIntoView?.({ block: 'nearest' })
+      shown.current.get(reveal.key)?.scrollIntoView({ block: 'nearest' })
     }
   }, [reveal])
   return (
@@ -270,8 +266,8 @@ export const HolesBox: FC<HolesBoxProps> = ({ view, actions }) => {
               <Head by="depth" sort={sort} onSort={setSort} label={`Depth ${view.unit}`}>
                 Depth {view.unit}
               </Head>
-              <Head by="folder" sort={sort} onSort={setSort} label="Folder">
-                <FolderIcon className="size-3.5" aria-hidden />
+              <Head by="folder" sort={sort} onSort={setSort} label="Setup or frame">
+                <FrameIcon className="size-3.5" aria-hidden />
               </Head>
               <Head by="thread" sort={sort} onSort={setSort} label="Thread">
                 Thread

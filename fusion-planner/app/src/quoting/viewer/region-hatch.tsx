@@ -3,6 +3,7 @@ import { engineGeometryCache, normalizePartReport } from '@toolpath/viewer/engin
 import { useEffect, useMemo, type FC } from 'react'
 import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute, ShaderMaterial } from 'three'
 import { NO_RAYCAST } from './inert'
+import { useSameJson } from '../common/use-same-list'
 
 /** Diagonal lines across one face, in one colour. */
 export interface RegionHatchInput {
@@ -65,16 +66,16 @@ export const RegionHatch: FC<RegionHatchProps> = ({ report, hatches }) => {
   }, [resource])
   // Every hook before the mesh is waited on: a render that suspends runs the same hooks.
   const position =
-    resource.status === 'fulfilled' ? resource.geometry!.getAttribute('position') : null
+    resource.status === 'fulfilled' ? (resource.geometry?.getAttribute('position') ?? null) : null
   const dpr = useThree((state) => state.viewport.dpr)
   // Keyed on what is hatched, not the list naming it.
-  const key = JSON.stringify(hatches)
+  const sameHatches = useSameJson(hatches)
   const meshes = useMemo(() => {
     if (!position) {
       return []
     }
     const byColor = new Map<number, Array<number>>()
-    for (const { region, color } of JSON.parse(key) as Array<RegionHatchInput>) {
+    for (const { region, color } of sameHatches) {
       byColor.set(color, [...(byColor.get(color) ?? []), region])
     }
     return [...byColor].flatMap(([color, regions], index) => {
@@ -116,7 +117,7 @@ export const RegionHatch: FC<RegionHatchProps> = ({ report, hatches }) => {
       })
       return [{ color, geometry, material, index }]
     })
-  }, [key, part, position])
+  }, [sameHatches, part, position])
   useEffect(
     () => () => {
       for (const { geometry, material } of meshes) {
@@ -130,13 +131,17 @@ export const RegionHatch: FC<RegionHatchProps> = ({ report, hatches }) => {
     throw resource.promise
   }
   if (resource.status === 'rejected') {
-    throw resource.error
+    throw resource.error ?? new Error('The part geometry for its hatching did not load')
   }
   // On screen pixels, at the canvas's own pixel ratio.
   for (const { material, index } of meshes) {
-    material.uniforms.uPitch.value = PITCH * dpr
-    material.uniforms.uLine.value = LINE * dpr
-    material.uniforms.uPhase.value = index * (LINE + 1) * dpr
+    const { uPitch, uLine, uPhase } = material.uniforms
+    if (uPitch === undefined || uLine === undefined || uPhase === undefined) {
+      throw new Error('A hatch material has no line uniforms')
+    }
+    uPitch.value = PITCH * dpr
+    uLine.value = LINE * dpr
+    uPhase.value = index * (LINE + 1) * dpr
   }
   return (
     <>

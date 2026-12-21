@@ -3,57 +3,52 @@ import {
   type DraftAction,
   type DraftSetup,
   type DropAt,
-  type Landing,
   type PlanDirection,
   type PlanRules,
 } from '@toolpath/plan'
-import { findPlaced } from '@toolpath/plan/parts'
+import { assignmentOf, locate } from '@toolpath/plan/parts'
 
 import type { PlanDraft } from '../quoting/plan/plan-draft'
-import { refusalText } from '../quoting/plan/plan-words'
-import { dropRowOf, isTopDrop } from '../quoting/plan/tree-rows'
+import { nothingToJoinText, refusalText } from '../quoting/plan/plan-words'
+import { dropRowOf, isTopDrop, setupOfRow } from '../quoting/plan/tree-rows'
 import type { Carried } from '../quoting/plan/use-folder-drag'
 
 /*
-  Dragging rows and folders in Plan, as quoting's Plan Part does (`part-plan.tsx` landingFor /
-  dropAction / tryDrop): a folder dropped before, after or inside another moves there — nesting it — and a row
-  dropped in a folder pins its feature there. Several carried land in order, each on the plan the one
-  before made.
+  Dragging rows and setups in Plan, as quoting's Plan Part does (`part-plan.tsx` landingFor /
+  dropAction / tryDrop): a setup dropped before or after another moves there, one dropped inside a
+  3+2 setup becomes its frames (`joinSetup`), and a feature dropped on a row moves into that row's
+  setup, or is assigned there. Several carried land in order, each on the plan the one before made.
 */
 
-/** Where a folder dropped here lands in `setups`: among the setups, or in a folder, at a place in its list. */
+/**
+ * Where a setup dropped here lands among the setups, once it has left them: before the setup it is
+ * dropped before, else after the setup of the row it is dropped on. A drop at the top is first or
+ * last.
+ */
 const landingFor = (
   setups: ReadonlyArray<DraftSetup>,
   at: DropAt,
   movedId: string,
-): Landing | null => {
+): number | null => {
+  const others = setups.filter((each) => each.id !== movedId)
   if (isTopDrop(at)) {
-    return {
-      parentId: null,
-      index: at.zone === 'first' ? 0 : setups.filter((setup) => setup.id !== movedId).length,
-    }
+    return at.zone === 'first' ? 0 : others.length
   }
-  const target = findPlaced(setups, at.id)
+  const target = locate(setups, at.id)
   if (!target) {
     return null
   }
-  if (at.zone === 'inside') {
-    return {
-      parentId: target.group.id,
-      index: target.group.groups.filter((folder) => folder.id !== movedId).length,
-    }
-  }
-  const siblings = (target.parent?.groups ?? setups).filter((folder) => folder.id !== movedId)
-  return {
-    parentId: target.parent?.id ?? null,
-    index:
-      siblings.findIndex((folder) => folder.id === target.group.id) + (at.zone === 'after' ? 1 : 0),
-  }
+  const index = others.findIndex((each) => each.id === target.setup.id)
+  return index + (at.zone === 'before' && !target.frame ? 0 : 1)
 }
 
 type FeatureOf = (tag: string) => { direction: PlanDirection } | null | undefined
 
-/** The action dropping a folder or a row here makes on `setups`: a folder moved, or a row pinned. */
+/**
+ * The action dropping a setup or a feature here makes on `setups`: a setup moved, or dropped on a
+ * 3+2 setup's row made its frames, or a feature moved into the setup of the row it is dropped on —
+ * keeping its direction — or assigned there.
+ */
 const dropAction = (
   setups: ReadonlyArray<DraftSetup>,
   carried: Carried,
@@ -61,25 +56,43 @@ const dropAction = (
   featureOf: FeatureOf,
 ): DraftAction | null => {
   if (carried.kind === 'folder') {
-    const landing = dropRowOf(at) === carried.id ? null : landingFor(setups, at, carried.id)
-    return landing ? { kind: 'moveGroup', id: carried.id, to: landing } : null
+    if (
+      at.zone === 'inside' &&
+      setups.some((each) => each.id === at.id && each.process === '3+2')
+    ) {
+      return carried.id === at.id ? null : { kind: 'joinSetup', id: carried.id, setupId: at.id }
+    }
+    const index = dropRowOf(at) === carried.id ? null : landingFor(setups, at, carried.id)
+    return index === null ? null : { kind: 'move', id: carried.id, index }
   }
   const feature = featureOf(carried.tag)
-  return feature && !isTopDrop(at)
-    ? { kind: 'moveFeature', tag: carried.tag, direction: feature.direction, groupId: at.id }
-    : null
+  if (!feature || isTopDrop(at)) {
+    return null
+  }
+  const setupId = setupOfRow(setups, at.id)
+  const home = assignmentOf(setups, carried.tag)
+  if (home?.setupId === setupId) {
+    return null
+  }
+  return home
+    ? {
+        kind: 'moveFeatures',
+        features: [{ setupId: home.setupId, feature: { tag: home.tag } }],
+        setupId,
+      }
+    : { kind: 'assignInto', tag: carried.tag, direction: feature.direction, setupId }
 }
 
 /** The actions a drop makes and the setups they make together, or why it can't land there, in words. */
-type DropTry =
+export type DropTry =
   | { actions: Array<DraftAction>; landed: ReadonlyArray<DraftSetup> }
   | { refused: string }
 
 /**
- * What dropping these folders and rows here makes of the plan: the actions, each made on the plan
- * the one before it made — a folder landing after the folder carried before it, so they keep their
+ * What dropping these setups and features here makes of the plan: the actions, each made on the
+ * plan the one before it made — a setup landing after the one carried before it, so they keep their
  * order — and the plan they make together. Or why one of them can't land there; null for a drop
- * that does nothing, such as a folder onto itself.
+ * that does nothing, such as a setup onto itself.
  */
 export const planDrop = (
   draft: PlanDraft,
@@ -93,7 +106,7 @@ export const planDrop = (
   const actions: Array<DraftAction> = []
   for (const each of carried) {
     if (each.kind === 'row' && at.zone !== 'inside') {
-      return { refused: 'Rows go into a folder.' }
+      return { refused: 'Features go into a setup.' }
     }
     const action = dropAction(landed.setups, each, each.kind === 'folder' ? place : at, featureOf)
     if (!action) {
@@ -101,11 +114,17 @@ export const planDrop = (
     }
     const result = applyDraftAction(landed, action, rules)
     if ('refused' in result) {
-      return { refused: refusalText(result.refused) }
+      // A setup dropped on a 3+2 setup's row, refused as no action: it states nothing to add.
+      const nothing = action.kind === 'joinSetup' && result.refused.kind === 'notAnAction'
+      return {
+        refused: nothing
+          ? nothingToJoinText(each.kind === 'folder' ? each.name : '')
+          : refusalText(result.refused, { setups: landed.setups, maxTiltOf: rules.maxTiltOf }),
+      }
     }
     landed = result.draft
     actions.push(action)
-    if (each.kind === 'folder') {
+    if (each.kind === 'folder' && action.kind !== 'joinSetup') {
       place = { id: each.id, zone: 'after' }
     }
   }
