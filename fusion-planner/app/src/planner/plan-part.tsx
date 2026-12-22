@@ -159,7 +159,14 @@ import { useSameJson } from '../quoting/common/use-same-list'
 import { UNANALYZED_ARROW_COLOR } from '../quoting/viewer/plan-arrows'
 import { shownReach } from '../quoting/viewer/part-paint'
 import { DEFAULT_MACHINE } from './engine-defaults'
-import { addFramesFooter, frameWayOf, hoverLit, liveStaged, quickFrameStep } from './frame-way'
+import {
+  addFramesFooter,
+  frameWayOf,
+  hoverLit,
+  liveStaged,
+  openFromList,
+  quickFrameStep,
+} from './frame-way'
 import type { PartInputs } from './part-inputs'
 import { addFolderBlocked } from './settings'
 import { LEFT_COLUMN } from './left-column'
@@ -2075,8 +2082,13 @@ export const PlanPart: FC<PlanPartProps> = ({
         }),
       onOpen: (key) => {
         const direction = directionOfKey(key)
-        // Nothing listed: the frame opens. Else the list is added first, as one undo step.
-        if (direction && (framesStaged.length === 0 || confirmFrames(setup))) {
+        // Nothing listed: the frame opens. Else the card holds, its footer nudging: the list is
+        // added by Confirm alone (`openFromList`).
+        if (openFromList(framesStaged) === 'hold') {
+          holdFrames()
+          return
+        }
+        if (direction) {
           session.clearMiss()
           clearFeature()
           setOpenId(frameIdOf(setup.id, direction))

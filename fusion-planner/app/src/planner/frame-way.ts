@@ -185,3 +185,11 @@ export const hoverLit = (
   alone: boolean,
   onCard: boolean,
 ): Array<number> => (onCard ? [region] : hoverRegions(ctx, region, shift, alone))
+
+/**
+ * What a frame's row pressed on Add frames' list does: with nothing listed, its frame opens; with
+ * frames listed, the card holds (the leave rule nudges its footer), so they are added only by
+ * Confirm, never on the way to another card.
+ */
+export const openFromList = (staged: ReadonlyArray<StagedFrame>): 'open' | 'hold' =>
+  staged.length === 0 ? 'open' : 'hold'

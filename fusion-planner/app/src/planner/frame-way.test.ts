@@ -17,6 +17,7 @@ import {
   hoverLit,
   liveStaged,
   NO_FACE_AXIS,
+  openFromList,
   NOT_ANALYZED,
   quickFrameStep,
 } from './frame-way'
@@ -289,5 +290,14 @@ describe('hoverLit', () => {
 
   it('lights what a click would take anywhere else', () => {
     expect(hoverLit(ctx, 4, false, false, false)).toEqual(hoverRegions(ctx, 4, false))
+  })
+})
+
+describe('openFromList', () => {
+  it('opens a frame from the list with nothing listed, and holds the card while frames are', () => {
+    expect(openFromList([])).toBe('open')
+    // Listed frames are added by Confirm alone, never by opening one of the setup's frames.
+    expect(openFromList([{ kind: 'drop', direction: tilt }])).toBe('hold')
+    expect(openFromList([{ kind: 'setup', setupId: 'b' }])).toBe('hold')
   })
 })
