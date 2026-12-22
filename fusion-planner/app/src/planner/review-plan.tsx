@@ -565,6 +565,7 @@ export const ReviewPlan: FC<ReviewPlanProps> = ({
           <ProgramCanvas
             viewDirection={state.viewDirection}
             report={report}
+            withoutFeatures={inputs.viewerWithout}
             regionHighlights={regionHighlights}
             regionHatches={hatches}
             pickedRegions={picked ?? undefined}

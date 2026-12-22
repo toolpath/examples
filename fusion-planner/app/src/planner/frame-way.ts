@@ -1,20 +1,29 @@
 import { matchDirection, type PlanDirection } from '@toolpath/plan'
+import type { PartModel } from '@toolpath/viewer'
 
-/** Said where a Z axis is picked, or a face clicked for a frame, that faces no direction analyzed. */
+/**
+ * Said where a Z axis picked for a new setup faces no direction analyzed: a setup is held along one
+ * Toolpath analyzed, never a tilt direction.
+ */
 export const NOT_ANALYZED =
   'Toolpath hasn’t analyzed that direction yet: adding new directions comes next'
 
 /**
- * The way a frame faces for a face clicked on a 3+2 setup's card (quoting's `quickFrame`): the
- * face's own axis snapped to the part's directions, or why there is none. Quoting snaps to its tilt
- * directions too, asking Toolpath to analyze the part at the setup's tilt; the add-in has no tilt
- * analysis, so a frame faces one of the part's directions (`candidateDirections`), as a Z axis
- * picked for Add setup or Add frame does.
+ * The directions a 3+2 setup's frame snaps to: the part's own, then those its tilt analysis read
+ * (`tiltDirections`), each exactly as served, as quoting's Plan Part snaps a frame.
+ */
+export const frameDirections = (
+  model: Pick<PartModel, 'candidateDirections' | 'tiltDirections'>,
+): Array<PlanDirection> => [...model.candidateDirections, ...(model.tiltDirections ?? [])]
+
+/**
+ * The way a frame faces for a face clicked on a 3+2 setup's card (quoting's `quickFrame`), or a
+ * Tool Z picked for one: the face's own axis snapped to `frameDirections`, else the axis itself, a
+ * direction the part has no features from yet. A frame asks no analysis of its own direction: its
+ * features are those the part's tilt analysis reads (`useTiltAsk`), and the setup's reach refuses a
+ * way its machine can't tilt to.
  */
 export const frameWayOf = (
   axis: PlanDirection,
-  directions: ReadonlyArray<PlanDirection>,
-): { way: PlanDirection } | { refused: string } => {
-  const match = matchDirection(directions, axis)
-  return match.index < 0 ? { refused: NOT_ANALYZED } : { way: match.direction }
-}
+  model: Pick<PartModel, 'candidateDirections' | 'tiltDirections'>,
+): PlanDirection => matchDirection(frameDirections(model), axis).direction

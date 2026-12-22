@@ -108,6 +108,8 @@ export interface PlanPageProps {
   /** The settings the part was opened with: put onto its draft once, as it opens. */
   start: PartSettings
   onFiles: (files: PartFiles) => void
+  /** The part analyzed anew (at its tilt): its files, and its report read again. */
+  onAnalyzed: (files: PartFiles) => Promise<void>
   /** Another part body picked in Settings (null: cleared): analyzed only on Next, back in Settings. */
   onOtherBody: (body: ChosenBody | null, toolCrib: Crib) => void
   /** Another part's setups ticked in Settings: back to Settings before analysis, on that part. */
@@ -119,6 +121,7 @@ export const PlanPage = ({
   report,
   start,
   onFiles,
+  onAnalyzed,
   onOtherBody,
   onOtherPart,
 }: PlanPageProps) => {
@@ -209,7 +212,8 @@ export const PlanPage = ({
     return () => {
       cancelled = true
     }
-  }, [files.sheets])
+    // Read again with the report: an analysis anew (at the tilt) keeps them at the same place.
+  }, [files.sheets, report])
 
   const [context, setContext] = useState<FusionContext | null>(null)
   const [contextError, setContextError] = useState<string | null>(null)
@@ -882,7 +886,9 @@ export const PlanPage = ({
           ) : (
             <PlanPart
               name={files.name ?? 'Part'}
+              partKey={files.key}
               report={report}
+              onAnalyzed={onAnalyzed}
               inputs={inputs}
               enginePlan={enginePlan}
               autoPlan={autoPlan}

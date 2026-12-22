@@ -36,6 +36,26 @@ export const plannableDirections = (
 ]
 
 /**
+ * The tilt a report was read for (Engine API 1.53 `maxTiltDeg`, experimental): its features then
+ * also hold those of its `tiltDirections`. Null for none, and for a report kept from before.
+ */
+const reportTiltOf = (report: unknown): number | null => {
+  const tilt =
+    typeof report === 'object' && report !== null
+      ? (report as { maxTiltDeg?: unknown }).maxTiltDeg
+      : undefined
+  return typeof tilt === 'number' && tilt > 0 ? tilt : null
+}
+
+/**
+ * Whether a report read for one tilt answers for `tilt`: read at that tilt or more. A report read
+ * for a larger tilt can list more tilt directions than the smaller needs, never fewer: lowering a
+ * machine's tilt, or taking out the 3+2 setup of the larger, asks for nothing.
+ */
+export const tiltCovers = (report: unknown, tilt: number): boolean =>
+  (reportTiltOf(report) ?? 0) >= tilt
+
+/**
  * A tilt ask's answer (`requestTilt`): the tilt the server resolved from the machines named,
  * whether the part's report is read for it or more already (`covered`), whether an analysis was
  * sent for it, and whether one is pending.

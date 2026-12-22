@@ -11,7 +11,7 @@ import {
   tagKey,
   type WithTrimmedFeatures,
 } from '@toolpath/plan'
-import { directionIndexOf, type PartModel } from '@toolpath/viewer'
+import { activeDirectionOf, directionIndexOf, type PartModel } from '@toolpath/viewer'
 
 import type { AssemblyDefaults } from '../api'
 import type { FaceGraph } from './face-path'
@@ -21,6 +21,15 @@ export const candidateDirectionOf = (
   model: PartModel | null,
   direction: PlanDirection,
 ): PlanDirection => model?.candidateDirections[directionIndexOf(model, direction)] ?? direction
+
+/**
+ * Whether a direction is one of the part's tilt directions (`PartModel.tiltDirections`) and none
+ * analyzed to hold it along: its features are offered to 3+2 setups alone, stated by their faces.
+ * `model` is the report's own, its candidates not yet joined by the others detected
+ * (`plannableDirections`).
+ */
+export const isTiltDirection = (model: PartModel | null, direction: PlanDirection): boolean =>
+  model !== null && (activeDirectionOf(model, direction) ?? -1) >= model.candidateDirections.length
 
 /**
  * What a setup added first is made with (`PlanRules.defaults`): the assembly's defaults, a vise

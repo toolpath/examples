@@ -18,13 +18,18 @@ class FakeClient:
         self.calls: list = []
         self.fail_plan = fail_plan
         self.fail_sheets = fail_sheets
+        # The tilt the part is read for: set by an analysis that names one, kept by those after.
+        self.tilt: Optional[float] = None
 
     def upload_part(self, path):
         self.calls.append(('upload_part', path.endswith('part.step')))
         return 'part-1'
 
-    def analyze(self, part_id, feature_details=True, idempotency_key=None, directions=None):
+    def analyze(self, part_id, feature_details=True, idempotency_key=None, directions=None, max_tilt_deg=None):
         self.calls.append(('analyze', part_id, directions))
+        if max_tilt_deg is not None:
+            self.calls.append(('tilt', max_tilt_deg))
+            self.tilt = max_tilt_deg or None
         return {'jobId': 'job-a'}
 
     def wait_for_job(self, job_id, on_update=lambda j: None):
@@ -36,7 +41,7 @@ class FakeClient:
 
     def part(self, part_id, job_id=None):
         self.calls.append(('part', part_id, job_id))
-        return {'partId': part_id, 'preparationId': 'prep-1', 'regions': [],
+        return {'partId': part_id, 'preparationId': 'prep-1', 'regions': [], 'maxTiltDeg': self.tilt,
                 'features': [{'featureId': f'f{i}', 'featureTag': f'T{i}'} for i in range(60)],
                 'meshGlbUrl': 'https://x/mesh.glb', 'meshStlUrl': 'https://x/mesh.stl'}
 
@@ -176,6 +181,37 @@ class TestPreparePart:
         d = [{'x': 0, 'y': 0.7071, 'z': 0.7071}]
         engine_jobs.add_directions(client, cache, d, fake_download)
         assert client.calls[0] == ('analyze', 'part-1', d)
+
+    def test_add_tilt_analyzes_the_part_at_the_tilt_and_keeps_its_report(self, cache):
+        engine_jobs.prepare_part(FakeClient(), cache, fake_download)
+        client = FakeClient()
+        out = engine_jobs.add_tilt(client, cache, 90, fake_download)
+        assert client.calls[:2] == [('analyze', 'part-1', None), ('tilt', 90)]
+        assert out == {'partId': 'part-1', 'preparationId': 'prep-1', 'maxTiltDeg': 90, 'covered': False}
+        assert cache.read_json(PartCache.REPORT)['maxTiltDeg'] == 90
+        # Its features' datasheets are read again: the tilt directions' features are new.
+        assert cache.has(PartCache.SHEETS)
+
+    def test_add_tilt_asks_nothing_of_a_report_read_for_that_tilt_or_more(self, cache):
+        engine_jobs.prepare_part(FakeClient(), cache, fake_download)
+        engine_jobs.add_tilt(FakeClient(), cache, 90, fake_download)
+        client = FakeClient()
+        for tilt in (90, 45):
+            out = engine_jobs.add_tilt(client, cache, tilt, fake_download)
+            assert out['covered'] is True and out['maxTiltDeg'] == 90
+        assert client.calls == []
+
+    def test_add_tilt_before_analysis_is_refused(self, cache):
+        cache.ensure()
+        with pytest.raises(RuntimeError, match='not been sent'):
+            engine_jobs.add_tilt(FakeClient(), cache, 90, fake_download)
+
+    def test_tilt_covers_only_a_report_read_for_that_tilt_or_more(self):
+        assert engine_jobs.tilt_covers({'maxTiltDeg': 90}, 90)
+        assert engine_jobs.tilt_covers({'maxTiltDeg': 90}, 30)
+        assert not engine_jobs.tilt_covers({'maxTiltDeg': 30}, 90)
+        assert not engine_jobs.tilt_covers({'maxTiltDeg': None}, 90)
+        assert not engine_jobs.tilt_covers({}, 90)
 
 
 class TestPlanAndToolpaths:

@@ -89,6 +89,8 @@ export const backend = {
     call<Started>('plan', { key, request, meta, libraries, toolpaths, auto: meta.auto === true }),
   addDirections: (key: string, directions: { x: number; y: number; z: number }[]) =>
     call<Started>('add_directions', { key, directions }),
+  /** Analyze the part at a tilt (a `tilt` job): billed, so asked only as an edit needs it. */
+  addTilt: (key: string, maxTiltDeg: number) => call<Started>('add_tilt', { key, maxTiltDeg }),
   loadCam: (key: string, planId: string) => call<Started>('load_cam', { key, planId }),
   /** The part's body's material and setups, and the machines (Settings, once analyzed). */
   fusionContext: (key: string) => call<FusionContext>('fusion_context', { key }),

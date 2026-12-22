@@ -197,6 +197,11 @@ const FixturedPart = ({ direction, instant = false, contentKey, children }: Prop
 
 export interface PlanViewerProps {
   report: Record<string, unknown>
+  /**
+   * The features left out of the part, by lower-cased tag: its tilt directions', which only a 3+2
+   * setup's Adopt offers (`PartInputs.viewerWithout`).
+   */
+  withoutFeatures?: ReadonlyArray<string>
   regionHighlights: ReadonlyArray<RegionHighlight>
   regionHatches: ReadonlyArray<RegionHatchInput>
   pickedRegions?: ReadonlyArray<number>
@@ -226,6 +231,7 @@ export interface PlanViewerProps {
 
 const PlanViewerBase: FC<PlanViewerProps> = ({
   report,
+  withoutFeatures,
   regionHighlights,
   regionHatches,
   pickedRegions,
@@ -255,6 +261,7 @@ const PlanViewerBase: FC<PlanViewerProps> = ({
     <>
       <EnginePart
         report={report}
+        withoutFeatures={withoutFeatures}
         selection={selection}
         activeDirection={activeDirection ?? undefined}
         pickedRegions={pickedRegions}

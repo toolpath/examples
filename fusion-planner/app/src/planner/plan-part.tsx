@@ -46,7 +46,7 @@ import { directionName } from '../quoting/plan/direction-name'
 import { faceHatches, facePaints, holePaints, unreachablePaints } from '../quoting/plan/face-colors'
 import type { FaceGraph } from '../quoting/plan/face-path'
 import { featureHomes } from '../quoting/plan/dfm-plan'
-import { FrameSettings, SetupSettings } from '../quoting/plan/folder-details'
+import { FrameSettings, SetupSettings, type TiltState } from '../quoting/plan/folder-details'
 import {
   groupRegions,
   holeIndexOf,
@@ -112,6 +112,7 @@ import {
   sameSet,
   type ClickContext,
   isStaged,
+  type SelectionMode,
   type SessionFrame,
   type SessionWorld,
   sessionPaint,
@@ -147,13 +148,16 @@ import {
 import { ViewModeToggle } from '../quoting/plan/view-mode-toggle'
 import { UNANALYZED_ARROW_COLOR } from '../quoting/viewer/plan-arrows'
 import { DEFAULT_MACHINE } from './engine-defaults'
-import { frameWayOf, NOT_ANALYZED } from './frame-way'
+import { frameDirections, frameWayOf, NOT_ANALYZED } from './frame-way'
 import type { PartInputs } from './part-inputs'
 import { addFolderBlocked } from './settings'
 import { LEFT_COLUMN } from './left-column'
 import { RIGHT_COLUMN, RightColumnFrame } from './right-column-frame'
 import { PlanViewer } from './plan-viewer'
+import type { PartFiles } from '../backend/types'
+import type { EditPlanResult } from '../quoting/plan/use-plan-draft'
 import type { LocalDraft } from './use-local-draft'
+import { useTiltAsk } from './use-tilt-ask'
 
 /*
   Plan Part in the add-in: quoting's page (`public-apps/quoting/src/plan/part-plan.tsx`) recomposed
@@ -169,12 +173,14 @@ import type { LocalDraft } from './use-local-draft'
   Mode: a click on a face lists a frame facing it (`quickFrame`), or a 3 axis setup it reaches to
   move in, all added on Confirm as one undo step; features are added inside a frame, from its card.
   Frames are added too by picking their Tool Z on the part (Add frame, under the tree) or by
-  dropping a setup on the 3+2 setup. Not its tilt directions: quoting asks Toolpath to read the
-  part at the setup's tilt, which the add-in can't, so a frame faces one of the part's directions.
+  dropping a setup on the 3+2 setup. A frame snaps to the part's directions and its tilt
+  directions, else faces the face's own axis. As an edit needs it, never as a page or setup opens,
+  the part is read at the 3+2 setups' tilt (`useTiltAsk`, a metered analysis): its tilt directions'
+  features are then offered by a 3+2 setup's Adopt alone, as quoting offers them.
 
   Not yet here: directions not analyzed yet (a new setup must face a direction Toolpath has
-  analyzed), tilt analysis, a 3+2 setup's reach drawn on the part, colours chosen per setup,
-  drawing a hole group alone, DFM.
+  analyzed), a 3+2 setup's reach drawn on the part, colours chosen per setup, drawing a hole group
+  alone, DFM.
 */
 
 /** A direction's colour, as the viewer numbers directions; grey for one not analyzed. */
@@ -228,7 +234,11 @@ const useSameList = <T,>(list: ReadonlyArray<T>): ReadonlyArray<T> => {
 
 export interface PlanPartProps {
   name: string
+  /** The part's key in the add-in's cache: what its tilt analysis is asked for (`useTiltAsk`). */
+  partKey: string
   report: Record<string, unknown>
+  /** Read the part's report again, analyzed anew (at its tilt): its files then. */
+  onAnalyzed: (files: PartFiles) => Promise<void>
   inputs: PartInputs
   enginePlan: EnginePlan | null
   /**
@@ -252,7 +262,9 @@ export interface PlanPartProps {
 
 export const PlanPart: FC<PlanPartProps> = ({
   name,
+  partKey,
   report,
+  onAnalyzed,
   inputs,
   enginePlan,
   autoPlan,
@@ -263,7 +275,7 @@ export const PlanPart: FC<PlanPartProps> = ({
   onFaceGraph,
   status,
 }) => {
-  const { model, rules, featureOf, isTrimmed } = inputs
+  const { model, tiltFeatures, viewerWithout, rules, featureOf, isTrimmed } = inputs
   const draft = local.draft
   const editPlan = local.editPlan
   const { units } = useUnits()
@@ -346,6 +358,56 @@ export const PlanPart: FC<PlanPartProps> = ({
     refusals.current += 1
     setFlash({ text, at: pointer.current, key: Date.now() })
   }, [])
+
+  // --- the part read at the 3+2 setups' tilt ---------------------------------------------------
+  // The page's ask for it (quoting's `useTiltAsk`): its report then lists the features of the
+  // directions the machine tilts to, which a 3+2 setup's Adopt offers.
+  const tiltAsk = useTiltAsk({ partKey, report, onAnalyzed, refuse })
+  /** The tilt the 3+2 setups need: the add-in's one machine's, with any 3+2 setup; else none. */
+  const neededTilt = Math.max(
+    0,
+    ...draft.setups.map((setup) => (setup.process === '3+2' ? tiltOf(setup, rules.maxTiltOf) : 0)),
+  )
+  /** Ask for the part read at the 3+2 setups' tilt, where it is needed and not asked yet. */
+  const ensureTilt = () => {
+    if (neededTilt > 0) {
+      tiltAsk.ensure(neededTilt)
+    }
+  }
+  /*
+    An edit of the person's that can make a 3+2 setup need the tilt — adding one, turning one 3+2 —
+    asks for it as the draft shows the edit; never a page opening, a draft read or restored, or a
+    stage moved.
+  */
+  const tiltEdited = useRef(false)
+  useEffect(() => {
+    if (tiltEdited.current) {
+      tiltEdited.current = false
+      ensureTilt()
+    }
+    // As the draft an edit made is shown; `ensureTilt` is new each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft])
+  /** Ask for that as the draft shows this edit: not where it stays as it was, refused or unchanged. */
+  const askTiltAfter = (done: EditPlanResult | null) => {
+    tiltEdited.current = done !== null && !('refused' in done) && done.before !== done.after
+  }
+  /** Where the part's read at a 3+2 setup's tilt stands; `analyzed` for a 3 axis one. */
+  const tiltStandingOf = (setup: DraftSetup) =>
+    setup.process === '3+2' && neededTilt > 0 ? tiltAsk.standingOf(neededTilt) : 'analyzed'
+  /** Where a 3+2 setup's tilt directions' features stand (`TiltStatus`); absent once in, or 3 axis. */
+  const tiltStateOf = (setup: DraftSetup): TiltState | undefined => {
+    const standing = tiltStandingOf(setup)
+    return standing === 'analyzing'
+      ? { analyzing: true }
+      : standing === 'failed'
+        ? {
+            analyzing: false,
+            refusal: tiltAsk.refusal,
+            onRetry: () => tiltAsk.retry(neededTilt),
+          }
+        : undefined
+  }
 
   // --- the plan as the views read it ----------------------------------------------------------
   const shown = useMemo(() => customView(draft, model.features), [draft, model.features])
@@ -544,6 +606,15 @@ export const PlanPart: FC<PlanPartProps> = ({
       label: featureTypeLabel(feature.featureType),
       unplannable: rules.unplannable?.(tagKey(feature.tag)) === true,
     }))
+    // The tilt directions' features: only a 3+2 setup reaching them offers them (`folderReadings`).
+    const tiltReadings = tiltFeatures.map((feature) => ({
+      key: feature.tag,
+      regions: feature.regionIdxs ?? [],
+      direction: feature.machiningDirection,
+      type: feature.featureType,
+      label: featureTypeLabel(feature.featureType),
+      tilt: true,
+    }))
     // Each setup, its features each from its direction; a 3+2 setup reaching what the add-in's
     // machine tilts to.
     const sessionFolders = draft.setups.map((setup): SessionFrame => {
@@ -594,6 +665,7 @@ export const PlanPart: FC<PlanPartProps> = ({
     )
     return {
       readings,
+      tiltReadings,
       folders: sessionFolders,
       ignored: ignoredNow,
       directionName,
@@ -601,7 +673,18 @@ export const PlanPart: FC<PlanPartProps> = ({
       trimmed,
       holeGroupOf: holeIndex.othersOf,
     }
-  }, [model, enginePlan, autoPlan, draft, featureOf, rules, ignoredNow, staleCustom, holeIndex])
+  }, [
+    model,
+    tiltFeatures,
+    enginePlan,
+    autoPlan,
+    draft,
+    featureOf,
+    rules,
+    ignoredNow,
+    staleCustom,
+    holeIndex,
+  ])
   /** The session's readings by their faces: where a hole's group can be put. */
   const readingsOfFaces = useMemo(
     () => readingsByFaces(sessionWorld.readings),
@@ -642,7 +725,19 @@ export const PlanPart: FC<PlanPartProps> = ({
         }
       : { kind: 'inspect' }
   }, [openId, openAt, aiming])
+  /** The 3+2 setup whose features are staged, in it or in a frame of it. */
+  const sessionTilted =
+    sessionAt.kind === 'folder'
+      ? draft.setups.find((setup) => setup.id === sessionAt.id && setup.process === '3+2')
+      : undefined
   const session = useRegionSession({
+    tiltOut: sessionTilted !== undefined && tiltStandingOf(sessionTilted) !== 'analyzed',
+    // A click on a face is an edit begun, as staging one is (`stagedInTiltedSetup`).
+    onMiss: () => {
+      if (sessionTilted) {
+        ensureTilt()
+      }
+    },
     world: sessionWorld,
     draft,
     rules,
@@ -912,8 +1007,12 @@ export const PlanPart: FC<PlanPartProps> = ({
   }
 
   // --- clicks on the part -----------------------------------------------------------------------
+  // A frame may face a tilt direction of the part's too, which no setup is held along.
   const aimMatch = session.axis
-    ? matchDirection(model.candidateDirections, pickedDirection(session.axis))
+    ? matchDirection(
+        aimFrameOf ? frameDirections(model) : model.candidateDirections,
+        pickedDirection(session.axis),
+      )
     : null
   // A new frame is refused only by its own setup's frames; a new setup by any row facing that way.
   const aimRows = aimFrameOf ? frames.filter((frame) => frame.setupId === aimFrameOf) : frames
@@ -1527,6 +1626,24 @@ export const PlanPart: FC<PlanPartProps> = ({
     part: false,
     locked: false,
   })
+  /*
+    Something staged in an open 3+2 setup's tools, or a frame's — a click on the part, a feature
+    opened to edit — is an edit of the person's: the part read at the setups' tilt is asked for then,
+    where it is not in yet (`ensureTilt`), never as the setup or frame opens. A hole group's edit
+    only takes holes out, reading nothing at the tilt: it asks nothing.
+  */
+  const stagedInTiltedSetup =
+    box === 'folder' &&
+    openAt?.setup.process === '3+2' &&
+    session.group === null &&
+    isStaged(session.staged)
+  useEffect(() => {
+    if (stagedInTiltedSetup) {
+      ensureTilt()
+    }
+    // As something is first staged; `ensureTilt` is new each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stagedInTiltedSetup])
 
   const featureBoxView = ((): FeatureBoxView | null => {
     if (!selectedFeature) {
@@ -1684,7 +1801,8 @@ export const PlanPart: FC<PlanPartProps> = ({
   }
   /**
    * A click on a 3+2 setup's card: the face's own axis (a flat face's normal, a round one's axis)
-   * snapped to the part's directions (`frameWayOf`), and a frame facing it listed (`stageFace`) —
+   * snapped to the part's directions and tilt directions (`frameWayOf`), and a frame facing it
+   * listed (`stageFace`) —
    * or, listed already, taken off. Frames only: features are added in the frame. A face whose frame
    * the setup has already shows what was clicked (`showClicked`), nothing listed.
    */
@@ -1698,12 +1816,9 @@ export const PlanPart: FC<PlanPartProps> = ({
       refuse('Click a flat face or a round one.')
       return
     }
-    const snapped = frameWayOf(faceAxis.direction, model.candidateDirections)
-    if ('refused' in snapped) {
-      refuse(snapped.refused)
-      return
-    }
-    const way = snapped.way
+    // Its tilt directions' features, asked for where not in yet: the frame's, once opened.
+    ensureTilt()
+    const way = frameWayOf(faceAxis.direction, model)
     const had = matchDirection(frameDirectionsOf(setup), way)
     // A face a frame it has faces already: what was clicked shows.
     if (had.index >= 0) {
@@ -1812,6 +1927,7 @@ export const PlanPart: FC<PlanPartProps> = ({
     return {
       existing,
       rows,
+      tilt: tiltStateOf(setup),
       prompt:
         framePrompt && asked
           ? {
@@ -1929,7 +2045,9 @@ export const PlanPart: FC<PlanPartProps> = ({
         }
         onViseGrip={(viseGrip) => act({ kind: 'setViseGrip', setupId: setup.id, viseGrip })}
         onProcess={(process) =>
-          act({ kind: 'setProcess', setupId: setup.id, process, processes: SETUP_PROCESSES })
+          askTiltAfter(
+            act({ kind: 'setProcess', setupId: setup.id, process, processes: SETUP_PROCESSES }),
+          )
         }
       />
     )
@@ -1957,6 +2075,8 @@ export const PlanPart: FC<PlanPartProps> = ({
               effects: session.effects,
               overlaps,
               miss: session.adoptMiss,
+              // A 3+2 setup's tilt as it is read, in its frames too.
+              ...(setup.process === '3+2' ? { tilt: tiltStateOf(setup) } : {}),
             }
           : {
               kind: 'create' as const,
@@ -1993,7 +2113,14 @@ export const PlanPart: FC<PlanPartProps> = ({
           box === 'folder' && !framesCard
             ? {
                 mode: session.mode,
-                onMode: session.setMode,
+                onMode: (mode: SelectionMode) => {
+                  session.setMode(mode)
+                  // An edit of the person's in a 3+2 setup or a frame: its tilt asked for where not
+                  // in yet.
+                  if (setup.process === '3+2') {
+                    ensureTilt()
+                  }
+                },
                 noprep,
                 overlap: session.overlap,
                 onOverlap: session.setOverlap,
@@ -2020,7 +2147,8 @@ export const PlanPart: FC<PlanPartProps> = ({
     if (!aimMatch || aimTaken) {
       return
     }
-    if (inputs.planPart.directionIndex(aimMatch.direction) < 0) {
+    // A setup is held along a direction Toolpath analyzed; a frame faces any its setup reaches.
+    if (!frameAim && inputs.planPart.directionIndex(aimMatch.direction) < 0) {
       refuse(NOT_ANALYZED)
       return
     }
@@ -2030,6 +2158,8 @@ export const PlanPart: FC<PlanPartProps> = ({
         ? { kind: 'addFrame', setupId: frameAim.id, direction: aimMatch.direction }
         : { kind: 'addSetup', direction: aimMatch.direction, id },
     )
+    // A setup added 3+2 needs the tilt, asked as the draft shows it.
+    askTiltAfter(added)
     if (!added || 'refused' in added) {
       if (added) {
         refuse(added.refused)
@@ -2417,6 +2547,7 @@ export const PlanPart: FC<PlanPartProps> = ({
       <div className="relative min-w-0 flex-1">
         <PlanViewer
           report={report}
+          withoutFeatures={viewerWithout}
           regionHighlights={withRegionTools}
           regionHatches={regionHatches}
           pickedRegions={pickedRegions.length > 0 ? pickedRegions : undefined}

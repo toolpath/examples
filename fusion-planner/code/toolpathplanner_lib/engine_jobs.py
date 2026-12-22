@@ -210,6 +210,48 @@ def add_directions(
     return {'partId': engine['partId'], 'preparationId': report.get('preparationId')}
 
 
+def tilt_covers(report: Json, max_tilt_deg: float) -> bool:
+    """Whether a report was read for a machine tilting `max_tilt_deg` or more (its `maxTiltDeg`):
+    one read for a larger tilt lists every tilt direction a smaller one needs (quoting's
+    `tiltCovers`)."""
+    tilt = (report or {}).get('maxTiltDeg')
+    return isinstance(tilt, (int, float)) and tilt > 0 and tilt >= max_tilt_deg
+
+
+def add_tilt(
+    client: Any, cache: PartCache, max_tilt_deg: float, download: Download, progress: Progress = _no_progress,
+) -> Json:
+    """Analyze the part for a machine tilting `max_tilt_deg`: its report then lists the directions
+    such a machine tilts to from the part's own (`tiltDirections`) and their features, which a 3+2
+    setup's frames can face and state. Billed, as any analysis, and kept on the part: every later
+    analysis reads them too. A report read for that tilt or more already answers with no analysis
+    (`covered`). Tilt directions are not added directions, and the regions are numbered as before
+    (the `preparationId` is the same), so the palette's draft stands; it reads the report again.
+
+    Returns `{partId, preparationId, maxTiltDeg, covered}`, `maxTiltDeg` the tilt the report is now
+    read for."""
+    engine = cache.read_json(PartCache.ENGINE)
+    if not engine or not engine.get('partId'):
+        raise RuntimeError('This part has not been sent to Toolpath yet')
+    report = cache.read_json(PartCache.REPORT) or {}
+    if tilt_covers(report, max_tilt_deg):
+        return {'partId': engine['partId'], 'preparationId': report.get('preparationId'),
+                'maxTiltDeg': report.get('maxTiltDeg'), 'covered': True}
+    progress(TILTING, None)
+    queued = client.analyze(
+        engine['partId'], feature_details=True, idempotency_key=str(uuid.uuid4()), max_tilt_deg=max_tilt_deg,
+    )
+    job = client.wait_for_job(queued['jobId'], _waiter(progress, TILTING))
+    report = _read_analysis(client, cache, engine['partId'], job.get('id') or queued['jobId'], download)
+    with_sheets(client, cache, progress)
+    return {'partId': engine['partId'], 'preparationId': report.get('preparationId'),
+            'maxTiltDeg': report.get('maxTiltDeg'), 'covered': False}
+
+
+# The tilt analysis's stage, as the palette shows it.
+TILTING = 'Analyzing the part at its tilt'
+
+
 # Confirm plan's stages: its plan, then its toolpaths. The Engine serves the plan as soon as it is
 # made, a few seconds into a job its toolpaths take the rest of (3.7 s of 40.6 on feature rich part,
 # 2026-12-08), and that plan is the job's final one: only its `level` moves on, `planned` to

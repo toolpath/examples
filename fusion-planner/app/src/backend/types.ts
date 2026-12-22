@@ -102,6 +102,7 @@ export type JobKind =
   | 'plan'
   | 'autoplan'
   | 'directions'
+  | 'tilt'
   | 'load'
   | 'generate'
   | 'pick'

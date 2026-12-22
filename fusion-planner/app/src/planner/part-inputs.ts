@@ -14,13 +14,18 @@ import {
 } from '@toolpath/plan'
 import { featureProfile, type FeatureProfile, type FeatureSheets } from '@toolpath/dfm/model'
 import { formatLength, type Units } from '@toolpath/quoting/units'
-import { directionIndexOf, type PartModel } from '@toolpath/viewer'
+import { directionIndexOf, type PartModel, type PartModelFeature } from '@toolpath/viewer'
 import { normalizePartReport } from '@toolpath/viewer/engine'
 
 import { holeShapeOf } from '../quoting/common/hole-names'
 import { discoveredDirectionsIn, plannableDirections } from '../quoting/common/part-directions'
 import type { FaceGraph } from '../quoting/plan/face-path'
-import { candidateDirectionOf, NO_DEFAULTS, partRulesOf } from '../quoting/plan/part-rules'
+import {
+  candidateDirectionOf,
+  isTiltDirection,
+  NO_DEFAULTS,
+  partRulesOf,
+} from '../quoting/plan/part-rules'
 import { MACHINE_ID, MAX_TILT_DEG } from './engine-defaults'
 import { CUSTOM_TYPE, customNames, namedApart } from '../quoting/plan/region-view'
 import { featureName } from './feature-names'
@@ -49,8 +54,18 @@ export type PartFeatures = Map<string, PartFeature>
 
 /** What the page reads of a part. */
 export interface PartInputs {
-  /** The model read from the report: its directions every one a folder can face. */
+  /**
+   * The model read from the report: its directions every one a folder can face. Without the
+   * features of its tilt directions (`tiltFeatures`), as quoting's `useReportModel` reads it.
+   */
   model: PartModel
+  /**
+   * The features of the report's tilt directions, read for the 3+2 setups' tilt (`add_tilt`), kept
+   * out of `model`: only a 3+2 setup's Adopt offers them (`SessionWorld.tiltReadings`).
+   */
+  tiltFeatures: ReadonlyArray<PartModelFeature>
+  /** The features the viewer leaves out, by lower-cased tag: the tilt directions'. */
+  viewerWithout: ReadonlyArray<string>
   rules: PlanRules
   /** The analysis its regions are numbered by; null for a report from before plan specs. */
   preparationId: string | null
@@ -127,10 +142,22 @@ export const partInputsOf = (
 ): PartInputs | null => {
   let model: PartModel
   let analyzed: ReadonlyArray<PlanDirection>
+  let tiltFeatures: ReadonlyArray<PartModelFeature>
+  let viewerWithout: ReadonlyArray<string>
   try {
-    const read = normalizePartReport(report)
-    analyzed = read.candidateDirections
-    model = { ...read, candidateDirections: plannableDirections(read.candidateDirections, report) }
+    const whole = normalizePartReport(report)
+    analyzed = whole.candidateDirections
+    // Of the directions analyzed alone: a feature read from past them is a tilt direction's, kept
+    // apart, so everything but a 3+2 setup's Adopt reads the part as read for no tilt.
+    tiltFeatures = whole.features.filter((feature) =>
+      isTiltDirection(whole, feature.machiningDirection),
+    )
+    viewerWithout = tiltFeatures.map((feature) => feature.tag.toLowerCase())
+    const read =
+      viewerWithout.length > 0
+        ? normalizePartReport(report, { withoutFeatures: viewerWithout })
+        : whole
+    model = { ...read, candidateDirections: plannableDirections(analyzed, report) }
   } catch {
     return null
   }
@@ -186,6 +213,8 @@ export const partInputsOf = (
     features.get(tagKey(tag)) ?? trimmedFeatures.get(tagKey(tag)) ?? null
   return {
     model,
+    tiltFeatures,
+    viewerWithout,
     rules,
     preparationId,
     kernelVersion: model.kernelVersion ?? stringField(report, 'kernelVersion'),

@@ -683,6 +683,18 @@ def _handle_add_directions(data: dict) -> dict:
     return {'job': _runner.start('directions', cache.key, _engine_job(client, job))}
 
 
+def _handle_add_tilt(data: dict) -> dict:
+    """Analyze the part at a 3+2 setup's tilt (`engine_jobs.add_tilt`): billed, so the palette asks
+    only as an edit needs it. The done event carries the part's files and whether the report was
+    read for the tilt already (`covered`)."""
+    cache, client = _cache(data['key']), _client()
+
+    def job(progress):
+        out = engine_jobs.add_tilt(client, cache, float(data['maxTiltDeg']), engine_api.download, progress)
+        return {**out, 'files': _part_files(cache)}
+    return {'job': _runner.start('tilt', cache.key, _engine_job(client, job))}
+
+
 def _on_main_and_wait(fn: Callable[[], Any]) -> Any:
     """From a worker thread: run `fn` on the main thread (the Fusion API is main-thread only) and
     wait for it, answering what it answered or raising what it raised (`main_thread`)."""
@@ -904,5 +916,6 @@ _handlers: dict[str, Callable[[dict], Any]] = {
     'save_draft': _handle_save_draft,
     'plan': _handle_plan,
     'add_directions': _handle_add_directions,
+    'add_tilt': _handle_add_tilt,
     'load_cam': _handle_load_cam,
 }

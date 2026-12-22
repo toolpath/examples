@@ -176,6 +176,37 @@ describe('planRequestOf', () => {
     expect(tilting).toMatchObject({ machine: { maxTiltDeg: MAX_TILT_DEG } })
   })
 
+  it('states a tilt direction’s feature Adopt took, by its faces, from the tilt direction', () => {
+    const TILT = { x: 0, y: 0.5, z: 0.8660254037844386 }
+    const tilted = folder('f1', UP, [], {
+      process: '3+2',
+      frames: [TILT],
+      features: [
+        { tag: 'pocketA' },
+        {
+          custom: { regions: [4, 5], preparationId: 'prep1', featureType: 'pocket' },
+          direction: TILT,
+        },
+      ],
+    })
+    const request = requestOf(
+      planRequestOf(
+        draft({ setups: [tilted], mayAddSetups: false, kernelVersion: 'k1' }),
+        ANALYSIS,
+      ),
+    )
+    expect(specSetups(request)).toEqual([
+      expect.objectContaining({
+        direction: UP,
+        features: [
+          { regions: [1, 2], featureType: 'pocket' },
+          { regions: [4, 5], featureType: 'pocket', direction: TILT },
+        ],
+        machine: { ...DEFAULT_MACHINE, maxTiltDeg: MAX_TILT_DEG },
+      }),
+    ])
+  })
+
   it('sends a 3+2 setup only in a plan spec: on an analysis numbering no regions it is refused', () => {
     const setups = [folder('f1', UP, ['pocketA'], { process: '3+2' })]
     expect(

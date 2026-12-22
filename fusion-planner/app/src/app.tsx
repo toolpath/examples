@@ -112,6 +112,18 @@ const Pages = () => {
     (files: PartFiles) => setPart((was) => (was ? { ...was, files } : was)),
     [],
   )
+  /** The open part analyzed anew (at its tilt): its files, and its report read again. */
+  const takeAnalysis = useCallback(
+    (files: PartFiles) =>
+      fetchJson<Record<string, unknown>>(files.report!).then((report) =>
+        setPart((was) =>
+          was && was.files.key === files.key
+            ? { ...was, files, report: localReport(report, files) }
+            : was,
+        ),
+      ),
+    [],
+  )
 
   // The palette always follows Fusion's active document: another document in front goes to
   // its Settings, whatever was open — a part in Plan or Review, or one being analyzed (that job runs
@@ -241,6 +253,7 @@ const Pages = () => {
         report={part.report}
         start={part.start}
         onFiles={takeFiles}
+        onAnalyzed={takeAnalysis}
         onOtherBody={otherBody}
         onOtherPart={otherPart}
       />
