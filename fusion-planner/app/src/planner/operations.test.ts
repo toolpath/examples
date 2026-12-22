@@ -56,6 +56,7 @@ describe('operationsOf', () => {
         key: 'setup:0',
         setup: 0,
         name: 'Folder 1',
+        of: null,
         direction: { x: 0, y: 0, z: 1 },
         badge: '+Z',
         hold: null,
@@ -88,6 +89,7 @@ describe('operationsOf', () => {
         setup: 1,
         // No folder faces it: named by its place.
         name: 'Setup 2',
+        of: null,
         direction: { x: 0, y: -1, z: 0 },
         badge: '−Y',
         hold: null,

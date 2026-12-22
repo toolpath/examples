@@ -79,6 +79,11 @@ export interface SetupOperations {
   setup: number
   /** Its folder's name — a frame's ("Frame 2") — else "Setup N". */
   name: string
+  /**
+   * The draft's setup it is of (`ReviewFolder.of`), its colour read from it; null for a setup
+   * Toolpath added.
+   */
+  of: string | null
   direction: PlanDirection | null
   /**
    * `+Z`, `−X` where it faces an axis, else "Tilted" (View program's `directionLabel`); none for a
@@ -207,6 +212,7 @@ export const operationsOf = (
     key: `setup:${setup.idx}`,
     setup: setup.idx,
     name: folders[at]?.name ?? `Setup ${setup.idx + 1}`,
+    of: folders[at]?.of ?? null,
     direction: setup.direction ?? null,
     badge: folders[at]?.hold ? null : directionLabel(setup.direction ?? null),
     hold: holdOf(at),

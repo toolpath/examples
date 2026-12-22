@@ -1,4 +1,5 @@
 import {
+  applyDraftAction,
   customKey,
   type DraftAction,
   type DraftSetup,
@@ -31,7 +32,7 @@ import {
 import { allViews, assignedIn, locate, shownFaces } from '@toolpath/plan/parts'
 import { Button, Tooltip } from '@toolpath/ui'
 import {
-  directionColor,
+  DIRECTION_COLORS,
   type FaceAxis,
   type PartPick,
   type RegionHighlight,
@@ -81,6 +82,13 @@ import {
   type StagedFrame,
 } from '../quoting/plan/quick-frames'
 import { tiltReachOf, withAdded } from '../quoting/plan/tilt-reach-of'
+import {
+  type PickedColors,
+  rowColorKey,
+  rowColorReader,
+  rowColorsOf,
+  rowSetupFrom,
+} from '../quoting/plan/row-colors'
 import {
   cssColor,
   LEVEL_ICONS,
@@ -146,6 +154,7 @@ import {
   viewModesOf,
 } from '../quoting/plan/view-mode'
 import { ViewModeToggle } from '../quoting/plan/view-mode-toggle'
+import type { DirectionColor } from '../quoting/common/direction-colors'
 import { useSameJson } from '../quoting/common/use-same-list'
 import { UNANALYZED_ARROW_COLOR } from '../quoting/viewer/plan-arrows'
 import { shownReach } from '../quoting/viewer/part-paint'
@@ -182,14 +191,13 @@ import type { LocalDraft } from './use-local-draft'
   among them; a frame's row pointed at in the tree standing out.
 
   Not yet here: directions not analyzed yet (a new setup must face a direction Toolpath has
-  analyzed), tilt analysis, colours chosen per setup,
+  analyzed), tilt analysis, picking a row's colour (each row takes its own, as quoting's
+  `rowColorsOf` gives it),
   drawing a hole group alone, DFM.
 */
 
-/** A direction's colour, as the viewer numbers directions; grey for one not analyzed. */
-const colorOfIndex = (index: number): number =>
-  index >= 0 ? directionColor(index) : UNANALYZED_ARROW_COLOR
-const colorOf = (orientation: FaceDirection): number => colorOfIndex(orientation.directionIndex)
+/** The add-in keeps no colours picked for rows: each row takes its own (`rowColorsOf`). */
+const NO_PICKS: PickedColors = { rows: [], directions: [] }
 
 /**
  * The first way a setup or frame cuts from: its own, or — a 3+2 setup, whose rows are its
@@ -197,12 +205,6 @@ const colorOf = (orientation: FaceDirection): number => colorOfIndex(orientation
  */
 const firstWay = (view: PlanSetupView | null | undefined): FaceDirection | undefined =>
   view ? (view.orientations[0] ?? view.frames[0]?.orientations[0]) : undefined
-
-/** A setup's or frame's colour, as its row and dot draw it: its direction's. */
-const rowColorOf: RowColorOf = (view) => {
-  const way = view.orientations[0]
-  return way ? colorOf(way) : null
-}
 
 /** How long a refusal stays by the pointer. */
 const FLASH_MS = 2600
@@ -417,6 +419,58 @@ export const PlanPart: FC<PlanPartProps> = ({
     [folders],
   )
   const open = folders.find((folder) => folder.id === openId) ?? null
+  /**
+   * Every row's colour, as quoting colours them (`rowColorReader`): each setup and frame its own from
+   * the palette, a 3+2 setup sharing its with its frame facing the way it is held; what no row
+   * states, in its direction's loose colour. The tree, the paint, a 3+2 setup's card and reach, the
+   * arrows and Review read the same.
+   */
+  const rowColors = useMemo(
+    () =>
+      rowColorReader({
+        rowSetups: draft.setups.map(rowSetupFrom),
+        resultSetups: [],
+        picks: NO_PICKS,
+        palette: DIRECTION_COLORS,
+        directionIndex: inputs.planPart.directionIndex,
+        directionCount: model.candidateDirections.length,
+      }),
+    [draft.setups, inputs, model],
+  )
+  const colorOf = rowColors.colorOf
+  /** A setup's or frame's colour, as its row, dot and card draw it; null for one with none. */
+  const rowColorOf: RowColorOf = useCallback(
+    (view) =>
+      rowColors.rowColor(
+        view.setupId,
+        view.isFrame ? view.orientations[0]?.direction : undefined,
+      ) ?? (view.orientations[0] ? rowColors.colorOf(view.orientations[0]) : null),
+    [rowColors],
+  )
+  /** The colour of what setup `setupId` cuts from a direction: its row's, else the direction's. */
+  const colorIn =
+    (setupId: string | undefined) =>
+    (direction: PlanDirection): number =>
+      colorOf({ direction, directionIndex: inputs.planPart.directionIndex(direction), setupId })
+  /**
+   * The colour the row of `setupId` facing a direction has, or would have, in `setups`: the draft,
+   * or a preview of what Confirm makes; the row's colour in the draft where the preview has none.
+   */
+  const rowColorIn =
+    (setups: ReadonlyArray<DraftSetup>, setupId: string) =>
+    (direction: PlanDirection): number => {
+      const setup = setups.find((each) => each.id === setupId)
+      const colors = rowColorsOf(
+        setups.map(rowSetupFrom),
+        NO_PICKS,
+        DIRECTION_COLORS,
+        inputs.planPart.directionIndex,
+      )
+      return (
+        (setup ? colors.get(rowColorKey(rowSetupFrom(setup), direction)) : undefined) ??
+        colorIn(setupId)(direction)
+      )
+    }
   /** The open row in the draft: its setup, and the frame of it open, if one is. */
   const openAt = open ? locate(draft.setups, open.id) : undefined
   const coverage = page.constraints.coverage
@@ -631,7 +685,7 @@ export const PlanPart: FC<PlanPartProps> = ({
       readings: readingsOfFaces,
       sessionFolders: sessionWorld.folders,
     }),
-    [homes, folders, page, readingsOfFaces, sessionWorld.folders],
+    [homes, folders, page, readingsOfFaces, sessionWorld.folders, rowColorOf],
   )
   const partRegions = useMemo(() => model.regions.map((region) => region.idx), [model])
   const sessionAt = useMemo((): ClickContext['at'] => {
@@ -941,6 +995,34 @@ export const PlanPart: FC<PlanPartProps> = ({
       ) ?? null)
     : null
   /**
+   * The colour a picked direction gives the row it makes, as the box and the reach show it while
+   * it is picked: the row's own once it is in (`rowColorsOf` of the setups as they would be), a new
+   * setup's or a new frame's. Null where the draft refuses it.
+   */
+  const aimColorOf = (direction: PlanDirection): number | null => {
+    const aimed = '\u0000aimed'
+    const tried = applyDraftAction(
+      draft,
+      aimFrameOf
+        ? { kind: 'addFrame', setupId: aimFrameOf, direction }
+        : { kind: 'addSetup', direction, id: aimed },
+      rules,
+    )
+    if ('refused' in tried) {
+      return null
+    }
+    const after = tried.draft.setups
+    const aimedSetup = aimFrameOf ? after.find((setup) => setup.id === aimFrameOf) : undefined
+    return (
+      rowColorsOf(
+        after.map(rowSetupFrom),
+        NO_PICKS,
+        DIRECTION_COLORS,
+        inputs.planPart.directionIndex,
+      ).get(aimedSetup ? rowColorKey(aimedSetup, direction) : aimed) ?? null
+    )
+  }
+  /**
    * The features a click's face is in, the viewer's pick for the click first, as the plan spells
    * them: what a click on a 3+2 setup's card selects where a frame faces that way (`showClicked`).
    */
@@ -1058,7 +1140,16 @@ export const PlanPart: FC<PlanPartProps> = ({
     })
     const kept = unreachableHere ? faces.filter((face) => face.kind !== 'otherDirection') : faces
     return withJoinShown(facePaints(kept, colorOf, openFolderId !== null))
-  }, [paintFaces, paintMode, selectedFeature, setups, open?.id, unreachableHere, joinShown])
+  }, [
+    paintFaces,
+    paintMode,
+    selectedFeature,
+    setups,
+    open?.id,
+    unreachableHere,
+    joinShown,
+    colorOf,
+  ])
   // The Holes box open under Directions: only its holes coloured, each in its direction's colour, the
   // rest of the part bare.
   const holesInDirections =
@@ -1068,7 +1159,7 @@ export const PlanPart: FC<PlanPartProps> = ({
             const direction = featureOf(row.group.holes[0]!.tag)?.direction
             return {
               regions: row.regions,
-              color: colorOfIndex(direction ? inputs.planPart.directionIndex(direction) : -1),
+              color: direction ? colorIn(undefined)(direction) : UNANALYZED_ARROW_COLOR,
             }
           }),
         )
@@ -1117,7 +1208,7 @@ export const PlanPart: FC<PlanPartProps> = ({
     // The Holes box open, every hole in the selection's teal; a folder open, what Adopt
     // stages in its colour.
     own: folderWay
-      ? { regions: adopted, color: colorOf(folderWay) }
+      ? { regions: adopted, color: colorOf({ ...folderWay, setupId: open?.setupId }) }
       : holesOpen && !selectedFeature && paintMode !== 'directions'
         ? { regions: holesRows.flatMap((row) => row.regions), color: HOLES_TEAL }
         : undefined,
@@ -1151,18 +1242,15 @@ export const PlanPart: FC<PlanPartProps> = ({
       everyFrame: paintMode === 'directions',
     })
     return faceHatches(shared, colorOf)
-  }, [page, open?.id, paintMode])
+  }, [page, open?.id, paintMode, colorOf])
   const regionHatches = useSameList(
     overlay ? hatches.filter((hatch) => !overlay.touched.has(hatch.region)) : hatches,
   )
   /*
     A 3+2 setup's reach round the part, as quoting draws it (`tiltReachOf`, `TiltReachView`): the
     section of a sphere its tool reaches, as wide each way as the machine tilts (`MAX_TILT_DEG`),
-    with a numbered line for each of its frames and one for machine Z. Every line in its
-    direction's colour, as the add-in colours rows (no colour per setup).
+    with a numbered line for each of its frames and one for machine Z, each in its row's colour.
   */
-  const directionColorOf = (direction: PlanDirection): number =>
-    colorOfIndex(inputs.planPart.directionIndex(direction))
   /** The open 3+2 setup, or the setup of the frame open: its reach drawn in place of arrows. */
   const reaching = openAt?.setup.process === '3+2' ? openAt.setup : null
   const reachFrames = reaching ? framesOf(reaching) : []
@@ -1182,7 +1270,7 @@ export const PlanPart: FC<PlanPartProps> = ({
   const tiltReach = reaching
     ? tiltReachOf(reaching, reachFrames, {
         maxTiltOf: rules.maxTiltOf,
-        colorOf: directionColorOf,
+        colorOf: colorIn(reaching.id),
         open: openAt?.frame?.id ?? selectedFrame?.id ?? null,
         // A frame open, or the selected feature's: its line drawn alone.
         alone: true,
@@ -1198,9 +1286,15 @@ export const PlanPart: FC<PlanPartProps> = ({
     const aimed = aimMatch
       ? [{ id: 'aim', name: `Frame ${existing.length + 1}`, direction: aimMatch.direction }]
       : []
+    const inDraft = colorIn(setup.id)
+    const aimColor = aimMatch ? aimColorOf(aimMatch.direction) : null
     return tiltReachOf(setup, withAdded(existing, aimed), {
       maxTiltOf: rules.maxTiltOf,
-      colorOf: directionColorOf,
+      // The frame picked in the colour its card shows (`aimColorOf`), the others in their own.
+      colorOf: (direction) =>
+        aimMatch && aimColor !== null && sameDirection(direction, aimMatch.direction)
+          ? aimColor
+          : inDraft(direction),
       // The hold the frame is picked against.
       picking: true,
     })
@@ -1239,7 +1333,11 @@ export const PlanPart: FC<PlanPartProps> = ({
     })
     return tiltReachOf(quickFramesSetup, withAdded(existing, staged), {
       maxTiltOf: rules.maxTiltOf,
-      colorOf: directionColorOf,
+      // Each in the colour its row will have once added.
+      colorOf: rowColorIn(
+        'draft' in preview ? preview.draft.setups : draft.setups,
+        quickFramesSetup.id,
+      ),
     })
   })()
   /** The reach of the 3+2 setup open: its frames being picked or listed among them. */
@@ -1265,7 +1363,7 @@ export const PlanPart: FC<PlanPartProps> = ({
     hoveredSetup && hoveredOn < 0
       ? tiltReachOf(hoveredSetup, hoveredFrames, {
           maxTiltOf: rules.maxTiltOf,
-          colorOf: directionColorOf,
+          colorOf: colorIn(hoveredSetup.id),
           open: hoveredRow,
         })
       : null
@@ -1289,6 +1387,18 @@ export const PlanPart: FC<PlanPartProps> = ({
     aiming || reaching || reachHovered
       ? []
       : arrowsOf(open ? [open] : setups, draft.setups, inputs.planPart.directionIndex),
+  )
+  /**
+   * The arrows' colours: each of the part's directions in the colour of the first setup held along
+   * it, else its loose colour (`rowColorReader`), as quoting colours them.
+   */
+  const arrowColors = useSameJson(
+    model.candidateDirections.flatMap((direction, index): Array<DirectionColor> => {
+      const facing = draft.setups.find((setup) => sameDirection(setup.direction, direction))
+      const color =
+        (facing ? rowColors.rowColors.get(facing.id) : undefined) ?? rowColors.looseColors[index]
+      return color === undefined ? [] : [{ direction, color }]
+    }),
   )
   const selectedDirection = selectedTag ? (featureOf(selectedTag)?.direction ?? null) : null
   const selectedDirectionIndex = selectedDirection
@@ -1868,9 +1978,9 @@ export const PlanPart: FC<PlanPartProps> = ({
     const preview = tryActions(draft, stagedActions(framesStaged, setup.id), rules)
     const landed = 'draft' in preview ? preview.draft : draft
     const after = landed.setups.find((each) => each.id === setup.id)
-    // Each frame in its direction's colour, as the tree draws its row.
+    // Each frame in its row's colour, those listed as they will be once added (`rowColorIn`).
     const colorFor = (direction: PlanDirection) =>
-      cssColor(colorOfIndex(inputs.planPart.directionIndex(direction)))
+      cssColor(rowColorIn(landed.setups, setup.id)(direction))
     const existing = frameDirectionsOf(setup).map((direction, index) => {
       const count =
         locate(draft.setups, frameIdOf(setup.id, direction))?.frame?.features.length ?? 0
@@ -2157,7 +2267,11 @@ export const PlanPart: FC<PlanPartProps> = ({
             )
       }
       icon={LEVEL_ICONS[frameAim ? 'frame' : 'setup']}
-      color={aimMatch ? cssColor(colorOfIndex(aimMatch.index)) : undefined}
+      color={
+        aimMatch
+          ? cssColor(aimColorOf(aimMatch.direction) ?? colorIn(undefined)(aimMatch.direction))
+          : undefined
+      }
       onClose={stopAiming}
       rowLabel={frameAim ? 'Tool Z' : 'Setup Z'}
       direction={aimMatch && session.axis ? pickLabel(session.axis) : null}
@@ -2526,6 +2640,7 @@ export const PlanPart: FC<PlanPartProps> = ({
           selection={selection.length > 0 ? selection : undefined}
           activeDirection={activeDirection}
           arrows={arrows}
+          arrowColors={arrowColors}
           tiltReach={reachDrawn}
           theme={theme}
           onPick={forwardPick}

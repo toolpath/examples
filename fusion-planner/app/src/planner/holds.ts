@@ -114,6 +114,8 @@ export const fusionLayoutOf = (setups: ReadonlyArray<DraftSetup>): FusionLayout 
 /** Where Review lists one of the plan's setups: its folder's name, and the 3+2 setup it is a frame of. */
 export interface ReviewFolder {
   name: string
+  /** The draft's setup it is of: what its colour is read from (`rowColorReader`). */
+  of?: string
   /** The draft's 3+2 setup it is a frame of, listed over its frames: its id, name and own direction. */
   hold: { id: string; name: string; direction: PlanDirection } | null
 }
@@ -160,11 +162,12 @@ export const reviewFoldersOf = (
     }
     const setup = setups.find((one) => one.id === each.holdId)
     if (setup?.process !== '3+2') {
-      return { name: each.setup.name, hold: null }
+      return { name: each.setup.name, of: each.holdId, hold: null }
     }
     const frame = framesOf(setup).find((one) => sameDirection(one.direction, each.setup.direction))
     return {
       name: frame?.name ?? each.frame ?? each.setup.name,
+      of: setup.id,
       hold: { id: setup.id, name: setup.name, direction: setup.direction },
     }
   }

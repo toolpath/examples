@@ -5,10 +5,12 @@ import {
   sameDirection,
   SETUP_PROCESSES,
 } from '@toolpath/plan'
+import { DIRECTION_COLORS } from '@toolpath/viewer'
 import { describe, expect, it } from 'vitest'
 
 import type { PlanDraft } from '../quoting/plan/plan-draft'
 import { stagedActions, stageFace, stageSetup, tryActions } from '../quoting/plan/quick-frames'
+import { rowColorReader, rowSetupFrom } from '../quoting/plan/row-colors'
 import { fusionLayoutOf, reviewFoldersOf, statedSetupsOf } from './holds'
 import { emptyDraft } from './local-draft'
 import { partInputsOf } from './part-inputs'
@@ -211,6 +213,30 @@ describe('frames from Add frames, loaded into Fusion', () => {
     })
   })
 
+  it('colours each frame its own, Frame 1 the setup’s, and Review reads the same rows', () => {
+    const after = play(confirmed(), adopt('a', TILT, 'hole2'))
+    const colors = rowColorReader({
+      rowSetups: after.setups.map(rowSetupFrom),
+      resultSetups: [],
+      picks: { rows: [], directions: [] },
+      palette: DIRECTION_COLORS,
+      directionIndex: inputs.planPart.directionIndex,
+      directionCount: inputs.model.candidateDirections.length,
+    })
+    const [own, frame2, frame3] = [UP, TILT, BACK].map((way) => colors.rowColor('a', way))
+    expect(own).toBe(colors.rowColor('a'))
+    expect(new Set([own, frame2, frame3]).size).toBe(3)
+    // Review's folders name the setup they are of, so they read the same colours.
+    const planned = statedSetupsOf(after.setups).map((each, idx) => ({
+      idx,
+      statedSetup: idx,
+      direction: each.setup.direction,
+    }))
+    expect(planned.map(reviewFoldersOf(after.setups, planned)).map((folder) => folder?.of)).toEqual(
+      ['a', 'a', 'a'],
+    )
+  })
+
   it('leaves out a frame added empty until a feature is added in it, as any empty frame', () => {
     const layout = fusionLayoutOf(confirmed().setups)
     expect(layout.holds).toEqual([
@@ -296,10 +322,10 @@ describe('reviewFoldersOf', () => {
 
   it('lists a 3 axis setup as its own folder, and each direction of a 3+2 setup as its frame under it', () => {
     expect(folders(told)).toEqual([
-      { name: 'Op 10', hold: null },
-      { name: frameName(UP), hold },
-      { name: frameName(NEAR), hold },
-      { name: frameName(TILT), hold },
+      { name: 'Op 10', of: 'Op 10', hold: null },
+      { name: frameName(UP), of: 'Op 20', hold },
+      { name: frameName(NEAR), of: 'Op 20', hold },
+      { name: frameName(TILT), of: 'Op 20', hold },
     ])
     // The setup's own direction is its first frame; one 1° off it is a frame of its own.
     expect([frameName(UP), frameName(NEAR), frameName(TILT)]).toEqual([
@@ -318,6 +344,7 @@ describe('reviewFoldersOf', () => {
   it('lists each part of one way Toolpath split under the frame it was told', () => {
     expect(folders([...told, { statedSetup: 2, direction: NEAR }]).at(-1)).toEqual({
       name: 'Frame 2',
+      of: 'Op 20',
       hold,
     })
   })
@@ -326,9 +353,9 @@ describe('reviewFoldersOf', () => {
     expect(
       folders([{ direction: DOWN }, { direction: UP }, { direction: TILT }, { direction: SIDE }]),
     ).toEqual([
-      { name: 'Op 10', hold: null },
-      { name: 'Frame 1', hold },
-      { name: 'Frame 3', hold },
+      { name: 'Op 10', of: 'Op 10', hold: null },
+      { name: 'Frame 1', of: 'Op 20', hold },
+      { name: 'Frame 3', of: 'Op 20', hold },
       null,
     ])
   })
@@ -340,14 +367,14 @@ describe('reviewFoldersOf', () => {
         { statedSetup: 0, direction: TILT },
         { statedSetup: 1, direction: SIDE },
       ]),
-    ).toEqual([{ name: 'Frame 3', hold }, null])
+    ).toEqual([{ name: 'Frame 3', of: 'Op 20', hold }, null])
   })
 
   it('lists a 3+2 setup cutting only from its own way as the setup over its one Frame 1', () => {
     const own = setup('Op 30', UP, { process: '3+2', features: [{ tag: 'hole1' }] })
     const planned = [{ idx: 0, statedSetup: 0, direction: UP }]
     expect(planned.map(reviewFoldersOf([own], planned))).toEqual([
-      { name: 'Frame 1', hold: { id: 'Op 30', name: 'Op 30', direction: UP } },
+      { name: 'Frame 1', of: 'Op 30', hold: { id: 'Op 30', name: 'Op 30', direction: UP } },
     ])
     // Fusion loads it as a setup of its own, no folder: one direction is no hold.
     expect(fusionLayoutOf([own]).holds).toEqual([])

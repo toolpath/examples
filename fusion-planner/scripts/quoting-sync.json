@@ -39,6 +39,7 @@
     "api.ts": "only the ActionToolpath type; the add-in has no quoting server",
     "plan/use-plan-draft.ts": "only the contract; the draft is the add-in's own, src/planner/use-local-draft.ts",
     "plan/part-plan.tsx": "the page is the add-in's own, src/planner/plan-part.tsx, recomposed for one part; Add frames (quickFrame, showClicked, holdFrames) ported, without tilt analysis; the 3+2 reach (reachAimed, reachStaged, tiltReach, reachHovered, reachDrawn) ported, coloured by direction",
+    "plan/plan-paint.ts": "only directionPaletteColor, for row-colors.ts; the plan paint (DFM, Not machined) is quoting's alone",
     "estimate/adapter.ts": "only the types View program reads",
     "estimate/types.ts": "only the line types"
   },

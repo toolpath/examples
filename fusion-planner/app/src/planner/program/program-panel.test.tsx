@@ -255,7 +255,7 @@ describe('Review’s program panel: a 3+2 setup’s frames', () => {
     expect(screen.getByRole('checkbox', { name: 'Load Setup 2 Frame 2 Rough' })).toBeTruthy()
   })
 
-  it('gives a frame no direction of its own and the setup’s colour, as quoting’s tree does', () => {
+  it('gives a frame no direction of its own and its own colour, as quoting’s tree does', () => {
     const folderColor = vi.fn((_line: ResolvedLine) => '#3b82f6')
     render(<HeldPanel folderColor={folderColor} />)
     fireEvent.click(screen.getByRole('button', { name: 'Expand Setup 2' }))
@@ -263,7 +263,7 @@ describe('Review’s program panel: a 3+2 setup’s frames', () => {
     expect(screen.getByRole('button', { name: /^Frame 1/ }).textContent).toBe('Frame 1')
     expect(screen.getByRole('button', { name: /^Frame 2/ }).textContent).toBe('Frame 2')
     const painted = new Set(folderColor.mock.calls.map(([line]) => line.sourceKey))
-    expect([...painted].sort()).toEqual(['hold:0', 'setup:2'])
+    expect([...painted].sort()).toEqual(['hold:0', 'setup:0', 'setup:1', 'setup:2'])
   })
 
   it('ticks every frame’s operations by a partly ticked setup’s tick', () => {
