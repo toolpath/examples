@@ -147,7 +147,7 @@ import {
 import { ViewModeToggle } from '../quoting/plan/view-mode-toggle'
 import { UNANALYZED_ARROW_COLOR } from '../quoting/viewer/plan-arrows'
 import { DEFAULT_MACHINE } from './engine-defaults'
-import { frameWayOf, liveStaged, NOT_ANALYZED } from './frame-way'
+import { addFramesFooter, frameWayOf, liveStaged, quickFrameStep } from './frame-way'
 import type { PartInputs } from './part-inputs'
 import { addFolderBlocked } from './settings'
 import { LEFT_COLUMN } from './left-column'
@@ -1688,10 +1688,10 @@ export const PlanPart: FC<PlanPartProps> = ({
     select.placeFeature({ tag: tags[0]!, region, readings: tags, chosen: tags.length < 2 })
   }
   /**
-   * A click on a 3+2 setup's card: the face's own axis (a flat face's normal, a round one's axis)
-   * snapped to the part's directions (`frameWayOf`), and a frame facing it listed (`stageFace`) —
-   * or, listed already, taken off. Frames only: features are added in the frame. A face whose frame
-   * the setup has already shows what was clicked (`showClicked`), nothing listed.
+   * A click on a 3+2 setup's card, as `quickFrameStep` decides it: a frame facing the face listed
+   * (`stageFace`), or, listed already, taken off; refused; what was clicked shown (`showClicked`)
+   * where the setup has that frame; the setup listed to move in that brings it shown; or asked
+   * whether to move in a setup facing that way. Frames only: features are added in the frame.
    */
   const quickFrame = (
     setup: DraftSetup,
@@ -1699,57 +1699,49 @@ export const PlanPart: FC<PlanPartProps> = ({
     faceAxis: FaceAxis | null,
     readings: ReadonlyArray<string>,
   ) => {
-    if (!faceAxis) {
-      refuse('Click a flat face or a round one.')
-      return
-    }
-    const snapped = frameWayOf(faceAxis.direction, model.candidateDirections)
-    if ('refused' in snapped) {
-      refuse(snapped.refused)
-      return
-    }
-    const way = snapped.way
-    const had = matchDirection(frameDirectionsOf(setup), way)
-    // A face a frame it has faces already: what was clicked shows.
-    if (had.index >= 0) {
-      setFramePrompt(null)
-      showClicked(setup, region, frameDirectionsOf(setup)[had.index]!, readings)
-      return
-    }
-    // Nor on a face a setup listed to move in faces: it brings that frame.
-    const movingThatWay = framesStaged.some((frame) => {
-      const direction = frame.kind === 'setup' ? stagedDirection(frame, draft.setups) : null
-      return direction !== null && matchDirection([direction], way).index >= 0
+    const step = quickFrameStep({
+      setup,
+      region,
+      faceAxis,
+      directions: model.candidateDirections,
+      staged: framesStaged,
+      setups: draft.setups,
+      joinableAfter: (staged) => {
+        const preview = tryActions(draft, stagedActions(staged, setup.id), rules)
+        return 'draft' in preview ? joinableInto(setup, preview.draft) : []
+      },
+      // Tried as Confirm would add them, so one beyond the machine's tilt is never listed.
+      refusalOf: (staged) => {
+        const tried = tryActions(draft, stagedActions(staged, setup.id), rules)
+        return 'refused' in tried
+          ? refusalText(tried.refused, { setups: draft.setups, maxTiltOf: rules.maxTiltOf })
+          : null
+      },
     })
-    if (movingThatWay) {
-      return
-    }
-    const pick: AxisPick = { axis: faceAxis.direction, from: faceAxis.kind, flipped: false, region }
-    setFramePrompt(null)
-    // A setup facing this way already, that could move in: asked which.
-    const listedThatWay = framesStaged.some(
-      (frame) => frame.kind === 'face' && matchDirection([frame.direction], way).index >= 0,
-    )
-    if (!listedThatWay) {
-      const preview = tryActions(draft, stagedActions(framesStaged, setup.id), rules)
-      const facing = ('draft' in preview ? joinableInto(setup, preview.draft) : []).find(
-        (other) =>
-          matchDirection([other.direction], way).index >= 0 &&
-          !framesStaged.some((frame) => frame.kind === 'setup' && frame.setupId === other.id),
-      )
-      if (facing) {
-        setFramePrompt({ setupId: setup.id, other: facing.id, direction: way, pick })
+    switch (step.kind) {
+      case 'refuse':
+        refuse(step.words)
         return
-      }
+      case 'show':
+        setFramePrompt(null)
+        showClicked(setup, region, step.way, readings)
+        return
+      case 'ignore':
+        // The setup listed to move in that brings that frame: its row shown, its arrow alone.
+        setShownFrame({ setupId: setup.id, key: step.key })
+        return
+      case 'prompt':
+        setFramePrompt({
+          setupId: setup.id,
+          other: step.other,
+          direction: step.way,
+          pick: step.pick,
+        })
+        return
+      case 'stage':
+        setFramePrompt(null)
+        setStagedFrames({ setupId: setup.id, frames: step.frames })
     }
-    const next = stageFace(framesStaged, { direction: way, pick })
-    // Tried as Confirm would add them, so one beyond the machine's tilt is never listed.
-    const tried = tryActions(draft, stagedActions(next, setup.id), rules)
-    if ('refused' in tried) {
-      refuse(refusalText(tried.refused, { setups: draft.setups, maxTiltOf: rules.maxTiltOf }))
-      return
-    }
-    setStagedFrames({ setupId: setup.id, frames: next })
   }
   /**
    * A 3+2 setup card's Add frames: the frames it has (Edit, Remove), those staged, each named as it
@@ -1804,8 +1796,6 @@ export const PlanPart: FC<PlanPartProps> = ({
       framePrompt && framePrompt.setupId === setup.id
         ? draft.setups.find((each) => each.id === framePrompt.other)
         : undefined
-    const adds = framesStaged.filter((frame) => frame.kind !== 'drop').length
-    const drops = framesStaged.length - adds
     /** Each staged frame's direction: a face's or a moved setup's, or the existing frame's. */
     const directionOfKey = (key: string): PlanDirection | null => {
       const frame = framesStaged.find((each) => stagedKey(each) === key)
@@ -1873,18 +1863,7 @@ export const PlanPart: FC<PlanPartProps> = ({
         }
       },
       onJoin: (id) => setStagedFrames({ setupId: setup.id, frames: stageSetup(framesStaged, id) }),
-      footer: {
-        label:
-          adds > 0 && drops > 0
-            ? 'Confirm'
-            : adds > 0
-              ? `Add ${plural(adds, 'frame')}`
-              : drops > 0
-                ? `Remove ${plural(drops, 'frame')}`
-                : 'Confirm',
-        live: framesStaged.length > 0,
-        tip: framesStaged.length > 0 ? null : 'No frames listed',
-      },
+      footer: addFramesFooter(framesStaged),
       onDiscard: clearAddFrames,
       // Done, the card closes, as a folder's Confirm closes it; refused, it stays open.
       onConfirm: () => {
@@ -2025,15 +2004,17 @@ export const PlanPart: FC<PlanPartProps> = ({
     if (!aimMatch || aimTaken) {
       return
     }
-    if (inputs.planPart.directionIndex(aimMatch.direction) < 0) {
-      refuse(NOT_ANALYZED)
+    // Snapped to the part's directions as a face clicked for a frame is (`frameWayOf`).
+    const snapped = frameWayOf(aimMatch.direction, model.candidateDirections)
+    if ('refused' in snapped) {
+      refuse(snapped.refused)
       return
     }
     const id = crypto.randomUUID()
     const added = editPlan(
       frameAim
-        ? { kind: 'addFrame', setupId: frameAim.id, direction: aimMatch.direction }
-        : { kind: 'addSetup', direction: aimMatch.direction, id },
+        ? { kind: 'addFrame', setupId: frameAim.id, direction: snapped.way }
+        : { kind: 'addSetup', direction: snapped.way, id },
     )
     if (!added || 'refused' in added) {
       if (added) {
@@ -2041,7 +2022,7 @@ export const PlanPart: FC<PlanPartProps> = ({
       }
       return
     }
-    setOpenId(frameAim ? frameIdOf(frameAim.id, aimMatch.direction) : id)
+    setOpenId(frameAim ? frameIdOf(frameAim.id, snapped.way) : id)
   }
   const stopAiming = () => {
     session.discard()
