@@ -52,8 +52,11 @@ import { ToolIcon } from '../tool-icon'
   - No router: the panel opens on Operations.
   - Laid out as the Plan step's tree (`quoting/plan/plan-tree.tsx`, its row styles and caret): the
     part's row on top, its trays (Not machined, Ignore) and folders under it, each folder with its
-    coloured folder glyph, a row's tick at its end where Plan's radio is. The foot is the cycle time
-    and the step's status, as Plan's; the step's actions are the page's, under the right column.
+    coloured folder glyph, a row's tick at its end where Plan's radio is. A 3+2 setup's folder
+    holds its frames' folders ("Frame 1" its own direction), as quoting's Results tree holds a
+    setup's frames: each in its own colour, with no direction badge of its own. The foot is the
+    cycle time and the step's status, as Plan's; the step's actions are the page's, under the right
+    column.
   - Quoting's estimate row keys (`row-keys.ts`) work on the list's rows too: Space ticks or clears
     the row's tick, Enter opens or folds a folder and selects or lets go of an operation, Right and
     Left open and fold a folder. Up and Down move as quoting's list moves.
@@ -62,21 +65,49 @@ import { ToolIcon } from '../tool-icon'
 /** The tool list's columns: name, library, cut time. */
 const TOOL_COLUMNS = 'grid grid-cols-[minmax(0,1fr)_5.5rem_3.75rem] gap-x-2'
 
-/** A folder of the program: its setup line and the operations under it, in machining order. */
+/**
+ * A folder of the program: its setup line and the operations under it, in machining order. A 3+2
+ * setup's (`hold:`) holds its frames' folders, as quoting's Results tree holds a setup's frames,
+ * and its operations are theirs.
+ */
 interface Folder {
   line: ResolvedLine
   actions: Array<ResolvedLine>
+  frames: Array<Folder>
 }
 
-const foldersOf = (lines: ReadonlyArray<ResolvedLine>): Array<Folder> =>
-  lines
-    .filter((line) => line.type === 'setup' && line.sourceKey.startsWith('setup:'))
-    .map((line) => ({
-      line,
-      actions: lines.filter(
-        (each) => each.type === 'action' && each.parentSourceKey === line.sourceKey,
-      ),
-    }))
+/** The folders under the part, in the plan's order: a frame's under its 3+2 setup's. */
+const foldersOf = (lines: ReadonlyArray<ResolvedLine>): Array<Folder> => {
+  const folderOf = (line: ResolvedLine): Folder => ({
+    line,
+    actions: lines.filter(
+      (each) => each.type === 'action' && each.parentSourceKey === line.sourceKey,
+    ),
+    frames: [],
+  })
+  const top: Array<Folder> = []
+  const holds = new Map<string, Folder>()
+  for (const line of lines) {
+    if (line.type !== 'setup') {
+      continue
+    }
+    if (line.sourceKey.startsWith('hold:')) {
+      const hold = folderOf(line)
+      holds.set(line.sourceKey, hold)
+      top.push(hold)
+    } else if (line.sourceKey.startsWith('setup:')) {
+      const folder = folderOf(line)
+      const hold = line.parentSourceKey ? holds.get(line.parentSourceKey) : undefined
+      if (hold) {
+        hold.frames.push(folder)
+        hold.actions.push(...folder.actions)
+      } else {
+        top.push(folder)
+      }
+    }
+  }
+  return top
+}
 
 interface Props {
   label: string
@@ -168,6 +199,8 @@ export const ProgramPanel: FC<ProgramPanelProps> = ({
   const [toolSort, setToolSort] = useState<ToolSort | null>(null)
   const [tab, setTab] = useState<'operations' | 'tools'>('operations')
   const folders = foldersOf(lines)
+  /** Every folder, a 3+2 setup's frames' with them. */
+  const everyFolder = folders.flatMap((folder) => [folder, ...folder.frames])
   const operationCount = lines.filter((line) => line.type === 'action').length
   const tickedCount = lines.filter(
     (line) => line.type === 'action' && !unticked.has(line.sourceKey),
@@ -192,7 +225,7 @@ export const ProgramPanel: FC<ProgramPanelProps> = ({
   const holds = (folder: Folder) =>
     folder.actions.some(
       (action) => selected.has(action.sourceKey) || action.sourceKey === currentKey,
-    )
+    ) || folder.frames.some((frame) => selected.has(frame.line.sourceKey))
   const isOpen = (folder: Folder) => turned.get(folder.line.sourceKey) ?? holds(folder)
   const toggleFolder = (folder: Folder) =>
     setTurned((current) => new Map(current).set(folder.line.sourceKey, !isOpen(folder)))
@@ -201,7 +234,7 @@ export const ProgramPanel: FC<ProgramPanelProps> = ({
   if (selected !== selectionSeen || currentKey !== currentSeen) {
     setSelectionSeen(selected)
     setCurrentSeen(currentKey)
-    const landed = folders.filter(holds).map((folder) => folder.line.sourceKey)
+    const landed = everyFolder.filter(holds).map((folder) => folder.line.sourceKey)
     if (landed.some((key) => turned.has(key))) {
       const next = new Map(turned)
       for (const key of landed) {
@@ -236,6 +269,16 @@ export const ProgramPanel: FC<ProgramPanelProps> = ({
     }
   }
 
+  /** A folder's row and, open, its frames' rows or its operations', as the list shows them. */
+  const rowKeysOf = (folder: Folder): Array<string> => [
+    folder.line.sourceKey,
+    ...(!isOpen(folder)
+      ? []
+      : folder.frames.length > 0
+        ? folder.frames.flatMap(rowKeysOf)
+        : folder.actions.map((action) => action.sourceKey)),
+  ]
+
   /*
     Up and Down through the list on show: the folders and the operations of those open, or
     the tools in their order. The row moved to is selected, focused and kept in view.
@@ -253,7 +296,7 @@ export const ProgramPanel: FC<ProgramPanelProps> = ({
     if (tab !== 'operations' || key === null) {
       return false
     }
-    const folder = folders.find((each) => each.line.sourceKey === key)
+    const folder = everyFolder.find((each) => each.line.sourceKey === key)
     const action = folder
       ? null
       : lines.find((line) => line.type === 'action' && line.sourceKey === key)
@@ -297,13 +340,7 @@ export const ProgramPanel: FC<ProgramPanelProps> = ({
       return
     }
     const step = event.key === 'ArrowDown' ? 1 : -1
-    const keys =
-      tab === 'tools'
-        ? shownTools.map((tool) => tool.key)
-        : folders.flatMap((folder) => [
-            folder.line.sourceKey,
-            ...(isOpen(folder) ? folder.actions.map((action) => action.sourceKey) : []),
-          ])
+    const keys = tab === 'tools' ? shownTools.map((tool) => tool.key) : folders.flatMap(rowKeysOf)
     // From the row with the focus, else the operation shown, else the one row selected: with a
     // folder selected, an operation pressed in it is shown while the folder stays selected.
     const onRow = (event.target as HTMLElement).getAttribute?.('data-nav-key') ?? null
@@ -406,6 +443,137 @@ export const ProgramPanel: FC<ProgramPanelProps> = ({
     </li>
   )
 
+  /**
+   * A folder's row and, open, its operations; a 3+2 setup's, its frames' folders, each in its own
+   * colour with no direction of its own, as quoting's Results tree shows a frame.
+   */
+  const folderRow = (folder: Folder, of: Folder | null): ReactNode => {
+    const direction = isDirection(folder.line.metadata?.direction)
+      ? (folder.line.metadata?.direction as Direction)
+      : null
+    const badge = of ? null : directionLabel(direction)
+    // Lit only while none of its operations, or of its frames, is the one shown or selected.
+    const childOn =
+      folder.actions.some(
+        (action) => action.sourceKey === currentKey || selected.has(action.sourceKey),
+      ) || folder.frames.some((frame) => selected.has(frame.line.sourceKey))
+    const folderSelected = selected.has(folder.line.sourceKey) && !childOn
+    const open = isOpen(folder)
+    const ticks = ticksOf(folder, unticked)
+    const Glyph = open ? FolderOpenIcon : FolderIcon
+    return (
+      <li key={folder.line.sourceKey}>
+        <div
+          className={cn(
+            ROW,
+            folderSelected ? ROW_ACTIVE : ROW_IDLE,
+            !folder.line.enabled && 'opacity-50',
+          )}
+        >
+          <CaretButton open={open} label={folder.line.name} onToggle={() => toggleFolder(folder)} />
+          <Glyph
+            weight="fill"
+            className="size-4 shrink-0"
+            style={{ color: folderColor(folder.line) }}
+            aria-hidden
+          />
+          <button
+            type="button"
+            data-nav-key={folder.line.sourceKey}
+            aria-pressed={folderSelected}
+            onClick={() =>
+              onSelect(
+                folderSelected && selected.size === 1
+                  ? new Set()
+                  : new Set([folder.line.sourceKey]),
+              )
+            }
+            className={cn(
+              'flex min-w-0 flex-1 items-center gap-1.5 rounded text-left text-sm font-medium outline-none',
+              folderSelected ? 'text-gray-600 dark:text-zinc-50' : 'text-gray dark:text-zinc-200',
+            )}
+          >
+            <span className="truncate">{folder.line.name}</span>
+            {badge ? (
+              <span className="rounded bg-gray-100 px-1 text-xs font-semibold text-gray dark:bg-zinc-800 dark:text-zinc-200">
+                {badge}
+              </span>
+            ) : null}
+            {folder.line.enabled ? null : <span className="sr-only"> (not loaded)</span>}
+          </button>
+          <DfmBadge reasons={rules?.folder(folder.line.sourceKey)} onShow={onShowRule} />
+          <span className="shrink-0 text-xs text-gray-300 tabular-nums dark:text-zinc-400">
+            {folder.line.durationSeconds !== null
+              ? formatDuration(folder.line.durationSeconds)
+              : `${folder.actions.length} ${folder.actions.length === 1 ? 'op' : 'ops'}`}
+          </span>
+          <Checkbox
+            name={`tick-${folder.line.sourceKey}`}
+            aria-label={`Load ${of ? `${of.line.name} ` : ''}${folder.line.name}`}
+            size="sm"
+            className="p-0.5"
+            // Never checked and indeterminate together: the Checkbox refuses that.
+            checked={ticks === 'all'}
+            indeterminate={ticks === 'some'}
+            disabled={folder.actions.length === 0}
+            onChange={(checked) =>
+              tick(
+                folder.actions.map((action) => action.sourceKey),
+                checked,
+              )
+            }
+          />
+        </div>
+        {open && folder.frames.length > 0 ? (
+          <ul className={NESTED}>{folder.frames.map((frame) => folderRow(frame, folder))}</ul>
+        ) : open && folder.actions.length > 0 ? (
+          <ul className={NESTED}>
+            {folder.actions.map((action) => {
+              const on = selected.has(action.sourceKey)
+              const loaded = !unticked.has(action.sourceKey)
+              return (
+                <li
+                  key={action.sourceKey}
+                  className={cn(
+                    ROW,
+                    'pl-1.5',
+                    on || action.sourceKey === currentKey ? ROW_ACTIVE : ROW_IDLE,
+                    !action.enabled && 'opacity-50',
+                  )}
+                >
+                  <button
+                    type="button"
+                    data-nav-key={action.sourceKey}
+                    aria-pressed={on}
+                    onClick={() => pressAction(action)}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded text-left outline-none"
+                  >
+                    <span className="truncate text-sm text-gray dark:text-zinc-200">
+                      {action.name}
+                    </span>
+                    {action.enabled ? null : <span className="sr-only"> (not loaded)</span>}
+                  </button>
+                  <DfmBadge reasons={rules?.operation(action.sourceKey)} onShow={onShowRule} />
+                  <span className="shrink-0 text-xs text-gray-300 tabular-nums dark:text-zinc-400">
+                    {formatDuration(action.durationSeconds)}
+                  </span>
+                  <Checkbox
+                    name={`tick-${action.sourceKey}`}
+                    aria-label={`Load ${of ? `${of.line.name} ` : ''}${folder.line.name} ${action.name}`}
+                    size="sm"
+                    className="p-0.5"
+                    checked={loaded}
+                    onChange={(checked) => tick([action.sourceKey], checked)}
+                  />
+                </li>
+              )
+            })}
+          </ul>
+        ) : null}
+      </li>
+    )
+  }
+
   return (
     <section aria-label="Program" className="flex min-h-0 flex-1 flex-col text-sm">
       <Tabs
@@ -497,145 +665,7 @@ export const ProgramPanel: FC<ProgramPanelProps> = ({
                       </li>
                     </>,
                   )}
-                  {folders.map((folder) => {
-                    const direction = isDirection(folder.line.metadata?.direction)
-                      ? (folder.line.metadata?.direction as Direction)
-                      : null
-                    const badge = directionLabel(direction)
-                    // Lit only while none of its operations is the one shown or selected.
-                    const childOn = folder.actions.some(
-                      (action) => action.sourceKey === currentKey || selected.has(action.sourceKey),
-                    )
-                    const folderSelected = selected.has(folder.line.sourceKey) && !childOn
-                    const open = isOpen(folder)
-                    const ticks = ticksOf(folder, unticked)
-                    const Glyph = open ? FolderOpenIcon : FolderIcon
-                    return (
-                      <li key={folder.line.sourceKey}>
-                        <div
-                          className={cn(
-                            ROW,
-                            folderSelected ? ROW_ACTIVE : ROW_IDLE,
-                            !folder.line.enabled && 'opacity-50',
-                          )}
-                        >
-                          <CaretButton
-                            open={open}
-                            label={folder.line.name}
-                            onToggle={() => toggleFolder(folder)}
-                          />
-                          <Glyph
-                            weight="fill"
-                            className="size-4 shrink-0"
-                            style={{ color: folderColor(folder.line) }}
-                            aria-hidden
-                          />
-                          <button
-                            type="button"
-                            data-nav-key={folder.line.sourceKey}
-                            aria-pressed={folderSelected}
-                            onClick={() =>
-                              onSelect(
-                                folderSelected && selected.size === 1
-                                  ? new Set()
-                                  : new Set([folder.line.sourceKey]),
-                              )
-                            }
-                            className={cn(
-                              'flex min-w-0 flex-1 items-center gap-1.5 rounded text-left text-sm font-medium outline-none',
-                              folderSelected
-                                ? 'text-gray-600 dark:text-zinc-50'
-                                : 'text-gray dark:text-zinc-200',
-                            )}
-                          >
-                            <span className="truncate">{folder.line.name}</span>
-                            {badge ? (
-                              <span className="rounded bg-gray-100 px-1 text-xs font-semibold text-gray dark:bg-zinc-800 dark:text-zinc-200">
-                                {badge}
-                              </span>
-                            ) : null}
-                            {folder.line.enabled ? null : (
-                              <span className="sr-only"> (not loaded)</span>
-                            )}
-                          </button>
-                          <DfmBadge
-                            reasons={rules?.folder(folder.line.sourceKey)}
-                            onShow={onShowRule}
-                          />
-                          <span className="shrink-0 text-xs text-gray-300 tabular-nums dark:text-zinc-400">
-                            {folder.line.durationSeconds !== null
-                              ? formatDuration(folder.line.durationSeconds)
-                              : `${folder.actions.length} ${folder.actions.length === 1 ? 'op' : 'ops'}`}
-                          </span>
-                          <Checkbox
-                            name={`tick-${folder.line.sourceKey}`}
-                            aria-label={`Load ${folder.line.name}`}
-                            size="sm"
-                            className="p-0.5"
-                            // Never checked and indeterminate together: the Checkbox refuses that.
-                            checked={ticks === 'all'}
-                            indeterminate={ticks === 'some'}
-                            disabled={folder.actions.length === 0}
-                            onChange={(checked) =>
-                              tick(
-                                folder.actions.map((action) => action.sourceKey),
-                                checked,
-                              )
-                            }
-                          />
-                        </div>
-                        {open && folder.actions.length > 0 ? (
-                          <ul className={NESTED}>
-                            {folder.actions.map((action) => {
-                              const on = selected.has(action.sourceKey)
-                              const loaded = !unticked.has(action.sourceKey)
-                              return (
-                                <li
-                                  key={action.sourceKey}
-                                  className={cn(
-                                    ROW,
-                                    'pl-1.5',
-                                    on || action.sourceKey === currentKey ? ROW_ACTIVE : ROW_IDLE,
-                                    !action.enabled && 'opacity-50',
-                                  )}
-                                >
-                                  <button
-                                    type="button"
-                                    data-nav-key={action.sourceKey}
-                                    aria-pressed={on}
-                                    onClick={() => pressAction(action)}
-                                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded text-left outline-none"
-                                  >
-                                    <span className="truncate text-sm text-gray dark:text-zinc-200">
-                                      {action.name}
-                                    </span>
-                                    {action.enabled ? null : (
-                                      <span className="sr-only"> (not loaded)</span>
-                                    )}
-                                  </button>
-                                  <DfmBadge
-                                    reasons={rules?.operation(action.sourceKey)}
-                                    onShow={onShowRule}
-                                  />
-                                  <span className="shrink-0 text-xs text-gray-300 tabular-nums dark:text-zinc-400">
-                                    {formatDuration(action.durationSeconds)}
-                                  </span>
-                                  <Checkbox
-                                    name={`tick-${action.sourceKey}`}
-                                    aria-label={`Load ${folder.line.name} ${action.name}`}
-                                    size="sm"
-                                    className="p-0.5"
-                                    checked={loaded}
-                                    onChange={(checked) => tick([action.sourceKey], checked)}
-                                  />
-                                </li>
-                              )
-                            })}
-                          </ul>
-                        ) : null}
-                      </li>
-                    )
-                  })}
+                  {folders.map((folder) => folderRow(folder, null))}
                 </ul>
               ) : null}
             </li>

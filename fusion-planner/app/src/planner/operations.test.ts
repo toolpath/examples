@@ -47,13 +47,19 @@ const plan: PlanForOperations = {
 
 describe('operationsOf', () => {
   it('lists each setup as its folder, and its operations, named as quoting’s estimate names them', () => {
-    expect(operationsOf(plan, 'mm', (d) => (d.z === 1 ? 'Folder 1' : null))).toEqual([
+    expect(
+      operationsOf(plan, 'mm', (s) =>
+        s.direction?.z === 1 ? { name: 'Folder 1', hold: null } : null,
+      ),
+    ).toEqual([
       {
         key: 'setup:0',
         setup: 0,
         name: 'Folder 1',
+        of: null,
         direction: { x: 0, y: 0, z: 1 },
         badge: '+Z',
+        hold: null,
         seconds: null,
         operations: [
           {
@@ -83,8 +89,10 @@ describe('operationsOf', () => {
         setup: 1,
         // No folder faces it: named by its place.
         name: 'Setup 2',
+        of: null,
         direction: { x: 0, y: -1, z: 0 },
         badge: '−Y',
+        hold: null,
         // A tool used again keeps the number it was first given.
         operations: [
           {
@@ -134,6 +142,78 @@ describe('humanizePass', () => {
   it('reads a pass as words', () => {
     expect(humanizePass('WholePartRoughing')).toBe('Whole Part Roughing')
     expect(humanizePass('Rough3d')).toBe('Rough3d')
+  })
+})
+
+describe('a 3+2 setup’s frames', () => {
+  // Toolpath's plan of a 3+2 setup held +Z, told as one setup per direction (idx 0 and 1), then a
+  // 3 axis setup (idx 2): the plan's own setups, `plan`'s, and a third.
+  const held = { id: 'Op 20', name: 'Setup 2', direction: { x: 0, y: 0, z: 1 } }
+  const three: PlanForOperations = {
+    ...plan,
+    setups: [
+      { ...plan.setups[0]!, statedSetup: 0 },
+      { ...plan.setups[0]!, idx: 1, direction: { x: 0, y: 0.5, z: 0.866 }, statedSetup: 1 },
+      { ...plan.setups[1]!, idx: 2, statedSetup: 2 },
+    ],
+  }
+  const setups = operationsOf(three, 'mm', (setup) =>
+    setup.statedSetup === 2
+      ? { name: 'Setup 1', hold: null }
+      : { name: `Frame ${setup.statedSetup! + 1}`, hold: held },
+  )
+
+  it('puts each frame under its 3+2 setup, keyed by the setup’s first in the plan', () => {
+    expect(setups.map((setup) => [setup.key, setup.name, setup.hold?.key ?? null])).toEqual([
+      ['setup:0', 'Frame 1', 'hold:0'],
+      ['setup:1', 'Frame 2', 'hold:0'],
+      ['setup:2', 'Setup 1', null],
+    ])
+    expect(setups[1]!.hold).toEqual({
+      key: 'hold:0',
+      name: 'Setup 2',
+      direction: { x: 0, y: 0, z: 1 },
+    })
+  })
+
+  it('gives a frame no direction badge, as quoting’s Results tree gives a frame’s row none', () => {
+    expect(setups.map((setup) => setup.badge)).toEqual([null, null, '−Y'])
+  })
+
+  it('keeps each operation’s key by its own setup, so ticks and Load leave out the same', () => {
+    expect(setups[1]!.operations.map((operation) => operation.key)).toEqual([
+      'action:1:0',
+      'action:1:1',
+    ])
+    expect(leaveOutOf(setups, new Set(['action:1:1']))).toEqual([[1, 1]])
+  })
+
+  it('keys each of two 3+2 setups by its own first frame, a 3 axis setup between them', () => {
+    // Setup 2's frames (idx 0, 1), Setup 1 (idx 2, 3 axis), then Setup 3's frames (idx 3, 4).
+    const other = { id: 'Op 30', name: 'Setup 3', direction: { x: 0, y: -1, z: 0 } }
+    const five: PlanForOperations = {
+      ...plan,
+      setups: [
+        ...three.setups,
+        { ...plan.setups[1]!, idx: 3, statedSetup: 3 },
+        { ...plan.setups[1]!, idx: 4, direction: { x: 0.5, y: -0.866, z: 0 }, statedSetup: 4 },
+      ],
+    }
+    const both = operationsOf(five, 'mm', (setup) =>
+      setup.statedSetup === 2
+        ? { name: 'Setup 1', hold: null }
+        : setup.statedSetup! < 2
+          ? { name: `Frame ${setup.statedSetup! + 1}`, hold: held }
+          : { name: `Frame ${setup.statedSetup! - 2}`, hold: other },
+    )
+    expect(both.map((setup) => [setup.key, setup.name, setup.hold?.key ?? null])).toEqual([
+      ['setup:0', 'Frame 1', 'hold:0'],
+      ['setup:1', 'Frame 2', 'hold:0'],
+      ['setup:2', 'Setup 1', null],
+      ['setup:3', 'Frame 1', 'hold:3'],
+      ['setup:4', 'Frame 2', 'hold:3'],
+    ])
+    expect(both[3]!.hold).toEqual({ key: 'hold:3', name: 'Setup 3', direction: other.direction })
   })
 })
 

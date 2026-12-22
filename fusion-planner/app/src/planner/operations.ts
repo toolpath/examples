@@ -1,9 +1,12 @@
 import type { PlanDirection } from '@toolpath/plan'
 import { formatLength, type Units } from '@toolpath/quoting/units'
 
+import type { ReviewFolder } from './holds'
+
 /*
   The Review step's operations, laid out as the estimate prototype's View program lists them: each
-  setup of Toolpath's plan as its folder and the operations in it, named as quoting's estimate
+  setup of Toolpath's plan as its folder and the operations in it — a 3+2 setup's frames each a
+  folder under the setup's, as quoting's estimate lists a hold's setups — named as quoting's estimate
   names its lines (`estimate/adapter.ts`, `estimate/tool-format.ts`) — a setup
   "Setup 2", an operation by its pass ("Adaptive Rough"), its tool by number, type and diameter
   ("@st-01 · Flat endmill · Ø6.35 mm"), or a shop library's tool by its own name. Times and
@@ -30,6 +33,8 @@ interface PlanAction {
 interface PlanSetup {
   idx: number
   direction?: PlanDirection | null
+  /** The place of the setup Toolpath was told it is planned from; absent for one it added. */
+  statedSetup?: number | null
   actions: ReadonlyArray<PlanAction>
 }
 interface PlanToolEntry {
@@ -72,11 +77,25 @@ export interface SetupOperations {
   key: string
   /** The setup's index in the plan, and in its CAM export. */
   setup: number
-  /** Its folder's name, else "Setup N". */
+  /** Its folder's name — a frame's ("Frame 2") — else "Setup N". */
   name: string
+  /**
+   * The draft's setup it is of (`ReviewFolder.of`), its colour read from it; null for a setup
+   * Toolpath added.
+   */
+  of: string | null
   direction: PlanDirection | null
-  /** `+Z`, `−X` where it faces an axis, else "Tilted" (View program's `directionLabel`). */
+  /**
+   * `+Z`, `−X` where it faces an axis, else "Tilted" (View program's `directionLabel`); none for a
+   * frame, as quoting's Results tree gives a frame's row none.
+   */
   badge: string | null
+  /**
+   * The 3+2 setup it is a frame of, listed over its frames: keyed by its first setup in the plan
+   * (`hold:<idx>`, as quoting's estimate keys a hold), named for it, held in its own direction.
+   * Null for a folder of its own.
+   */
+  hold: { key: string; name: string; direction: PlanDirection } | null
   operations: Array<OperationRow>
   /** Its operations' time, s; null before toolpaths are calculated. */
   seconds: number | null
@@ -167,21 +186,36 @@ export const toolpathActionsByKey = <A extends { idx: number }>(
     ),
   )
 
-/** Each setup and its operations, in the plan's order; a setup named for its folder by `folderName`. */
+/**
+ * Each setup and its operations, in the plan's order; a setup named for its folder, and put under
+ * the 3+2 setup it is a frame of, by `folderOf` (`reviewFoldersOf`).
+ */
 export const operationsOf = (
   plan: PlanForOperations,
   units: Units,
-  folderName: (direction: PlanDirection) => string | null = () => null,
+  folderOf: (setup: PlanSetup) => ReviewFolder | null = () => null,
   toolpaths: PlanToolpaths | null = null,
 ): Array<SetupOperations> => {
   const numbers = numberTools(plan)
   const calculated = toolpathActionsByKey(toolpaths)
-  const rows = plan.setups.map((setup) => ({
+  const folders = plan.setups.map((setup) => folderOf(setup))
+  const holdOf = (at: number): SetupOperations['hold'] => {
+    const hold = folders[at]?.hold
+    if (!hold) {
+      return null
+    }
+    // Keyed by its first setup in the plan, which is at or before this one.
+    const first = plan.setups[folders.findIndex((folder) => folder?.hold?.id === hold.id)]!
+    return { key: `hold:${first.idx}`, name: hold.name, direction: hold.direction }
+  }
+  const rows = plan.setups.map((setup, at) => ({
     key: `setup:${setup.idx}`,
     setup: setup.idx,
-    name: (setup.direction ? folderName(setup.direction) : null) ?? `Setup ${setup.idx + 1}`,
+    name: folders[at]?.name ?? `Setup ${setup.idx + 1}`,
+    of: folders[at]?.of ?? null,
     direction: setup.direction ?? null,
-    badge: directionLabel(setup.direction ?? null),
+    badge: folders[at]?.hold ? null : directionLabel(setup.direction ?? null),
+    hold: holdOf(at),
     operations: setup.actions.map((action, place) => {
       const key = toolKeyOf(action)
       const entry = plan.tools?.[key]

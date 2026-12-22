@@ -11,13 +11,16 @@ import { type SetupOperations, toolpathActionsByKey } from '../operations'
   `toBaselineLines`): a folder line per setup (`setup:N`), and under it an action line per
   operation, in the plan's order, carrying what the panels read in its `metadata` — the Engine's
   action id, its place ("Setup 2 · Operation 3"), its tool and number (`@st-01`, `T9`, numbered by
-  `operationsOf`), its feeds and speeds, its times and lengths, the features it cuts.
+  `operationsOf`), its feeds and speeds, its times and lengths, the features it cuts. A 3+2
+  setup's frames are folders under its own line (`hold:N`, by its first setup), as the estimate
+  puts a hold's setups under it.
 
   What is the estimate's alone is left neutral: no rates, prices or totals (every `total` is 0, no
   patches). An operation unticked (not to load into Fusion) is a disabled line, as an operation of
   a folder unticked on the Estimate is in View program: listed dimmed, hatched on the
   timeline, left out of the folder's and the cycle's time, passed over by the steps and Play. A
-  folder is disabled when none of its operations is ticked.
+  folder is disabled when none of its operations is ticked, a 3+2 setup when none of its frames'
+  is.
 
   The keys are the Review list's (`operationsOf`): `setup:<setup idx>` and
   `action:<setup idx>:<place>`, so a tick is the same key either way. (Quoting keys an action by
@@ -117,7 +120,10 @@ const neutral = (): Pick<
   isUserCreated: false,
 })
 
-/** Whether an action swaps the tool: a setup's first always (no holds here), then on a new tool. */
+/**
+ * Whether an action swaps the tool: a setup's first always (none carried from the frame before
+ * in a 3+2 setup, as the estimate carries one through a hold), then on a new tool.
+ */
 const changesTool = (actions: ReadonlyArray<PlanAction>, position: number): boolean =>
   position === 0 || actions[position - 1]?.toolName !== actions[position]?.toolName
 
@@ -173,6 +179,28 @@ export const toolOf = (
   }
 }
 
+/**
+ * A 3+2 setup's line, over its frames' folder lines as quoting's estimate puts a hold over its
+ * setups' (`hold:<first setup idx>`): held in its own direction, its time its frames', loaded while
+ * any of them is.
+ */
+const holdLine = (
+  hold: NonNullable<SetupOperations['hold']>,
+  frames: ReadonlyArray<ResolvedLine>,
+): ResolvedLine => ({
+  ...neutral(),
+  sourceKey: hold.key,
+  type: 'setup',
+  enabled: frames.length === 0 || frames.some((frame) => frame.enabled),
+  name: hold.name,
+  durationSeconds: frames.some((frame) => frame.durationSeconds !== null)
+    ? frames.reduce((sum, frame) => sum + (frame.durationSeconds ?? 0), 0)
+    : null,
+  sortOrder: 10 + Number(hold.key.slice('hold:'.length)) * 100 - 1,
+  parentSourceKey: 'group:machining',
+  metadata: { direction: hold.direction },
+})
+
 /** View program's lines for the Review list's setups (`operationsOf`), ticks as they stand. */
 export const programLines = (
   operations: ReadonlyArray<SetupOperations>,
@@ -185,7 +213,17 @@ export const programLines = (
   const setups: Array<PlanSetup> = []
   const files = new Map<string, string | null>()
   const calculated = toolpathActionsByKey(toolpaths)
+  /** Each 3+2 setup's line, by its key: where it goes in `lines`, and its frames' folder lines. */
+  const holds = new Map<
+    string,
+    { at: number; hold: NonNullable<SetupOperations['hold']>; frames: Array<ResolvedLine> }
+  >()
   for (const folder of operations) {
+    if (folder.hold && !holds.has(folder.hold.key)) {
+      // Its place, before its first frame; made again once its frames are known.
+      holds.set(folder.hold.key, { at: lines.length, hold: folder.hold, frames: [] })
+      lines.push(holdLine(folder.hold, []))
+    }
     const planSetup = plan.setups.find((setup) => setup.idx === folder.setup)
     const actions = planSetup?.actions ?? []
     const ops: Array<ResolvedLine> = []
@@ -233,7 +271,7 @@ export const programLines = (
     })
     const enabled = ops.filter((op) => op.enabled)
     const timed = ops.some((op) => op.durationSeconds !== null)
-    lines.push({
+    const line: ResolvedLine = {
       ...neutral(),
       sourceKey: folder.key,
       type: 'setup',
@@ -243,18 +281,24 @@ export const programLines = (
         ? enabled.reduce((sum, op) => sum + (op.durationSeconds ?? 0), 0)
         : null,
       sortOrder: 10 + folder.setup * 100,
-      parentSourceKey: 'group:machining',
+      parentSourceKey: folder.hold?.key ?? 'group:machining',
       metadata: {
         ...(folder.direction ? { direction: folder.direction } : {}),
         ...(planSetup?.unmachined?.length ? { unmachined: [...planSetup.unmachined] } : {}),
       },
-    })
-    lines.push(...ops)
+    }
+    lines.push(line, ...ops)
+    if (folder.hold) {
+      holds.get(folder.hold.key)!.frames.push(line)
+    }
     setups.push({
       idx: folder.setup,
       actions: played,
       ...(folder.direction ? { direction: folder.direction } : {}),
     })
+  }
+  for (const { at, hold, frames } of holds.values()) {
+    lines[at] = holdLine(hold, frames)
   }
   return { lines, setups, files }
 }

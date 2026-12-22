@@ -21,12 +21,15 @@ import { SnapshotHook } from '../backend/snapshot'
 import { Toolpaths } from './toolpath-overlay'
 import type { Navigation } from '../backend/types'
 import type { ActionToolpath } from '../quoting/api'
+import type { DirectionColor } from '../quoting/common/direction-colors'
 import { contentCentre, fixtureRotation } from '../quoting/estimate/fixture-rotation'
 import type { RegionFrameRequest } from '../quoting/estimate/part-viewer'
 import type { Direction } from '../quoting/estimate/setup-direction'
 import { type Look, PartHidden, PartSeeThrough } from '../quoting/viewer/part-look'
 import type { FaceGraph } from '../quoting/plan/face-path'
 import { RegionHatch, type RegionHatchInput } from '../quoting/viewer/region-hatch'
+import type { TiltReach } from '../quoting/viewer/tilt-reach'
+import { TiltReachView } from '../quoting/viewer/tilt-reach-view'
 import { FusionMouse } from './plan-viewer-fusion-mouse'
 import { TrackpadSwipe } from './trackpad-swipe'
 import { FaceGraphReport } from './face-graph-report'
@@ -204,6 +207,10 @@ export interface PlanViewerProps {
   hoveredFeatures?: ReadonlyArray<string>
   activeDirection: number | null
   arrows: ReadonlyArray<number>
+  /** Each direction's arrow colour: the row facing it's (`arrowColors`). */
+  arrowColors?: ReadonlyArray<DirectionColor>
+  /** A 3+2 setup's reach, drawn round the part (`TiltReachView`); null for none. */
+  tiltReach?: TiltReach | null
   theme?: Partial<ViewerTheme>
   onPick?: (pick: PartPick) => void
   onHover?: (pick: PartPick | null) => void
@@ -233,6 +240,8 @@ const PlanViewerBase: FC<PlanViewerProps> = ({
   hoveredFeatures,
   activeDirection,
   arrows,
+  arrowColors,
+  tiltReach,
   theme,
   onPick,
   onHover,
@@ -277,7 +286,8 @@ const PlanViewerBase: FC<PlanViewerProps> = ({
           <RegionHatch report={report} hatches={regionHatches} />
         </Suspense>
       ) : null}
-      <PlanArrows report={report} shown={arrows} />
+      <PlanArrows report={report} shown={arrows} colors={arrowColors} />
+      {tiltReach ? <TiltReachView reach={tiltReach} /> : null}
       {frame ? <RegionFrame report={report} request={frame} /> : null}
       <Toolpaths toolpaths={toolpaths} />
     </>

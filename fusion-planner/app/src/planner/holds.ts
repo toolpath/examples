@@ -3,7 +3,10 @@ import {
   directionsOf,
   featureDirection,
   framesOf,
+  type PlanDirection,
+  plannedSetups,
   sameDirection,
+  type Workholding,
 } from '@toolpath/plan'
 
 /*
@@ -108,9 +111,68 @@ export const fusionLayoutOf = (setups: ReadonlyArray<DraftSetup>): FusionLayout 
   }
 }
 
-/** The name of the draft's setup or frame facing `direction`, by which Review names the plan's setup; null for none. */
-export const folderNameOf =
-  (setups: ReadonlyArray<DraftSetup>) =>
-  (direction: { x: number; y: number; z: number }): string | null =>
-    statedSetupsOf(setups).find((each) => sameDirection(each.setup.direction, direction))?.setup
-      .name ?? null
+/** Where Review lists one of the plan's setups: its folder's name, and the 3+2 setup it is a frame of. */
+export interface ReviewFolder {
+  name: string
+  /** The draft's setup it is of: what its colour is read from (`rowColorReader`). */
+  of?: string
+  /** The draft's 3+2 setup it is a frame of, listed over its frames: its id, name and own direction. */
+  hold: { id: string; name: string; direction: PlanDirection } | null
+}
+
+/** One of Toolpath's setups as Review reads it (`EnginePlanSetup`). */
+interface PlannedForReview {
+  idx: number
+  direction?: PlanDirection | null
+  /** The place of the setup Toolpath was told it is planned from; absent for one it added. */
+  statedSetup?: number | null
+  workholding?: Workholding | null
+}
+
+/**
+ * Where Review lists each of Toolpath's setups, as quoting's Results tree lists a 3+2 setup's
+ * frames under it. Each is matched to the setup it was planned from as quoting matches it
+ * (`plannedSetups`), among the setups Toolpath was told (`statedSetupsOf`): by `statedSetup`, or on
+ * a plan made before Toolpath stated it, by direction. A stated setup facing another way than it
+ * was told (a plan of other setups than these) is read by its direction. A 3 axis setup is its own
+ * folder, named for it; a direction of a 3+2 setup's is the frame facing it ("Frame 1" its own),
+ * under the setup. Null for one Toolpath added, whichever way it faces: it loads into Fusion as a
+ * setup of its own.
+ */
+export const reviewFoldersOf = (
+  setups: ReadonlyArray<DraftSetup>,
+  planned: ReadonlyArray<PlannedForReview>,
+): ((setup: { idx: number }) => ReviewFolder | null) => {
+  const stated = statedSetupsOf(setups)
+  const matched = plannedSetups(
+    stated.map((each) => each.setup),
+    planned.map(({ direction, statedSetup, workholding }) => ({
+      directions: direction ? [direction] : [],
+      statedSetup,
+      workholding,
+    })),
+  )
+  const folderOf = (way: PlanDirection | null, told: DraftSetup | null): ReviewFolder | null => {
+    const each =
+      told && way && !sameDirection(told.direction, way)
+        ? stated.find((one) => sameDirection(one.setup.direction, way))
+        : stated.find((one) => one.setup === told)
+    if (!each) {
+      return null
+    }
+    const setup = setups.find((one) => one.id === each.holdId)
+    if (setup?.process !== '3+2') {
+      return { name: each.setup.name, of: each.holdId, hold: null }
+    }
+    const frame = framesOf(setup).find((one) => sameDirection(one.direction, each.setup.direction))
+    return {
+      name: frame?.name ?? each.frame ?? each.setup.name,
+      of: setup.id,
+      hold: { id: setup.id, name: setup.name, direction: setup.direction },
+    }
+  }
+  const folders = new Map(
+    planned.map((one, at) => [one.idx, folderOf(one.direction ?? null, matched[at] ?? null)]),
+  )
+  return (setup) => folders.get(setup.idx) ?? null
+}

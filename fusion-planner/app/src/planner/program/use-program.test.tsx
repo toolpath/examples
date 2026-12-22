@@ -56,7 +56,7 @@ const toolpaths = {
     },
   ],
 }
-const folders = operationsOf(plan, 'mm', () => 'Folder 1', toolpaths)
+const folders = operationsOf(plan, 'mm', () => ({ name: 'Folder 1', hold: null }), toolpaths)
 
 const programOf = (unticked: ReadonlySet<string> = new Set()) => {
   const { lines, setups, files } = programLines(folders, plan, toolpaths, unticked)
@@ -127,5 +127,45 @@ describe('useProgram', () => {
     expect(result.current.focus).toMatchObject({ kind: 'feature', key: 'pocket' })
     expect(result.current.selected).toEqual(new Set(['action:0:0', 'action:0:1']))
     expect(result.current.toolMarks?.label).toBe('Cuts pocket')
+  })
+})
+
+describe('useProgram: a 3+2 setup’s frames', () => {
+  const action = (actionId: string, intent: string, tag: string) => ({
+    actionId,
+    idx: 0,
+    intent,
+    toolName: 'flat',
+    toolKey: 'flat',
+    tool: flat,
+    featureTags: [tag],
+  })
+  // A 3+2 setup held up, planned as its own way and a frame 30° off, then a 3 axis setup below.
+  const held: ProgramPlanInput = {
+    setups: [
+      { idx: 0, direction: { x: 0, y: 0, z: 1 }, actions: [action('a-0', 'Rough', 'pocket')] },
+      { idx: 1, direction: { x: 0.5, y: 0, z: 0.866 }, actions: [action('a-1', 'Drill', 'hole')] },
+      { idx: 2, direction: { x: 0, y: 0, z: -1 }, actions: [action('a-2', 'Wall', 'slot')] },
+    ],
+  }
+  const hold = { id: 'Op 20', name: 'Setup 2', direction: { x: 0, y: 0, z: 1 } }
+  const heldFolders = operationsOf(held, 'mm', (setup) =>
+    setup.idx === 2 ? { name: 'Setup 1', hold: null } : { name: `Frame ${setup.idx + 1}`, hold },
+  )
+
+  it('puts a 3+2 setup selected in focus over its frames’ operations, lighting all they cut', () => {
+    const { lines, setups, files } = programLines(heldFolders, held, null, new Set())
+    const { result } = renderHook(() =>
+      useProgram({ lines, setups, files, base: null, featureName: (tag) => tag, trimmed: [] }),
+    )
+    act(() => result.current.pickInProgram(new Set(['hold:0'])))
+    expect(result.current.focus).toMatchObject({ kind: 'folder', name: 'Setup 2' })
+    expect(result.current.focus?.ops.map((op) => op.sourceKey)).toEqual([
+      'action:0:0',
+      'action:1:0',
+    ])
+    expect(result.current.litTags).toEqual(['pocket', 'hole'])
+    // Turned to the way the setup is held, as its Fusion setup is.
+    expect(result.current.viewDirection).toEqual({ x: 0, y: 0, z: 1 })
   })
 })

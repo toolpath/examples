@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { UnitsProvider } from '../../quoting/common/units-context'
 import { toolsOf } from '../../quoting/estimate/tool-list'
+import type { ResolvedLine } from '../../quoting/estimate/types'
 import { operationsOf } from '../operations'
 import { ProgramPanel, type ProgramPanelProps } from './program-panel'
 import { programLines, type ProgramPlanInput } from './program-lines'
@@ -46,7 +47,7 @@ const toolpaths = {
     },
   ],
 }
-const folders = operationsOf(plan, 'mm', () => 'Folder 1', toolpaths)
+const folders = operationsOf(plan, 'mm', () => ({ name: 'Folder 1', hold: null }), toolpaths)
 
 interface Props extends Partial<ProgramPanelProps> {
   unticked?: ReadonlySet<string>
@@ -208,5 +209,99 @@ describe('Review’s program panel: the list', () => {
     expect(onSelect).toHaveBeenCalledWith(new Set())
     fireEvent.click(screen.getByRole('button', { name: 'Collapse Bracket' }))
     expect(screen.queryByRole('button', { name: /^Folder 1/ })).toBeNull()
+  })
+})
+
+describe('Review’s program panel: a 3+2 setup’s frames', () => {
+  // A 3+2 setup held -Y, planned as two setups (its own way and a frame), then a 3 axis setup.
+  const action = (id: string, idx: number, intent: string) => ({
+    actionId: id,
+    idx,
+    intent,
+    toolName: 'flat',
+    toolKey: 'flat',
+    tool: flat,
+  })
+  const held: ProgramPlanInput = {
+    setups: [
+      {
+        idx: 0,
+        direction: { x: 0, y: -1, z: 0 },
+        actions: [action('a-0', 0, 'AdaptiveRough'), action('a-1', 1, 'FinishFloor')],
+      },
+      { idx: 1, direction: { x: 0, y: -0.5, z: 0.866 }, actions: [action('a-2', 0, 'Rough')] },
+      { idx: 2, direction: { x: 0, y: 0, z: 1 }, actions: [action('a-3', 0, 'FinishWall')] },
+    ],
+    tools: plan.tools,
+  }
+  const hold = { id: 'Op 20', name: 'Setup 2', direction: { x: 0, y: -1, z: 0 } }
+  const heldFolders = operationsOf(held, 'mm', (setup) =>
+    setup.idx === 2 ? { name: 'Setup 1', hold: null } : { name: `Frame ${setup.idx + 1}`, hold },
+  )
+  const HeldPanel = (props: Props) => {
+    const unticked = props.unticked ?? new Set<string>()
+    const { lines } = programLines(heldFolders, held, null, unticked)
+    return <Panel lines={lines} tools={toolsOf(lines)} {...props} unticked={unticked} />
+  }
+
+  it('lists the setup over its frames, as quoting’s Results tree does: folded, then each frame in it', () => {
+    render(<HeldPanel />)
+    expect(screen.getByRole('button', { name: /^Setup 2/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Setup 1/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^Frame/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Setup 2' }))
+    expect(screen.getByRole('button', { name: /^Frame 1/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Frame 2' }))
+    expect(screen.getByRole('checkbox', { name: 'Load Setup 2 Frame 2 Rough' })).toBeTruthy()
+  })
+
+  it('gives a frame no direction of its own and its own colour, as quoting’s tree does', () => {
+    const folderColor = vi.fn((_line: ResolvedLine) => '#3b82f6')
+    render(<HeldPanel folderColor={folderColor} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Setup 2' }))
+    expect(screen.getByRole('button', { name: /^Setup 2/ }).textContent).toBe('Setup 2−Y')
+    expect(screen.getByRole('button', { name: /^Frame 1/ }).textContent).toBe('Frame 1')
+    expect(screen.getByRole('button', { name: /^Frame 2/ }).textContent).toBe('Frame 2')
+    const painted = new Set(folderColor.mock.calls.map(([line]) => line.sourceKey))
+    expect([...painted].sort()).toEqual(['hold:0', 'setup:0', 'setup:1', 'setup:2'])
+  })
+
+  it('ticks every frame’s operations by a partly ticked setup’s tick', () => {
+    const onUnticked = vi.fn()
+    render(<HeldPanel unticked={new Set(['action:1:0'])} onUnticked={onUnticked} />)
+    const tick = screen.getByRole('checkbox', { name: 'Load Setup 2' })
+    expect(tick.getAttribute('aria-checked')).toBe('mixed')
+    fireEvent.click(tick)
+    expect(onUnticked).toHaveBeenCalledWith(new Set())
+  })
+
+  it('clears its frames’ operations by the setup’s tick, and no other setup’s', () => {
+    const onUnticked = vi.fn()
+    render(<HeldPanel onUnticked={onUnticked} />)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Load Setup 2' }))
+    expect(onUnticked).toHaveBeenCalledWith(new Set(['action:0:0', 'action:0:1', 'action:1:0']))
+  })
+
+  it('ticks one frame’s operations by its own tick, and no other frame’s', () => {
+    const onUnticked = vi.fn()
+    const all = new Set(['action:0:0', 'action:0:1', 'action:1:0', 'action:2:0'])
+    render(<HeldPanel unticked={all} onUnticked={onUnticked} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Setup 2' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Load Setup 2 Frame 2' }))
+    expect(onUnticked).toHaveBeenCalledWith(new Set(['action:0:0', 'action:0:1', 'action:2:0']))
+  })
+
+  it('selects the setup by its row, as a folder is selected', () => {
+    const onSelect = vi.fn()
+    render(<HeldPanel onSelect={onSelect} />)
+    fireEvent.click(screen.getByRole('button', { name: /^Setup 2/ }))
+    expect(onSelect).toHaveBeenCalledWith(new Set(['hold:0']))
+  })
+
+  it('opens the setup and the frame holding the selection, and moves through them with Down', () => {
+    const onSelect = vi.fn()
+    render(<HeldPanel selected={new Set(['action:0:1'])} onSelect={onSelect} />)
+    fireEvent.keyDown(screen.getByRole('button', { name: /^Finish Floor/ }), { key: 'ArrowDown' })
+    expect(onSelect).toHaveBeenCalledWith(new Set(['setup:1']))
   })
 })
