@@ -10,7 +10,13 @@ import { describe, expect, it } from 'vitest'
 import type { PlanDraft } from '../quoting/plan/plan-draft'
 import { refusalText } from '../quoting/plan/plan-words'
 import { stagedActions, type StagedFrame, tryActions } from '../quoting/plan/quick-frames'
-import { type ClickContext, hoverRegions } from '../quoting/plan/region-session'
+import {
+  adoptCandidates,
+  type ClickContext,
+  frameWorld,
+  hoverRegions,
+  type SessionWorld,
+} from '../quoting/plan/region-session'
 import {
   addFramesFooter,
   frameDirections,
@@ -21,6 +27,7 @@ import {
   openFromList,
   NOT_ANALYZED,
   quickFrameStep,
+  readFromAt,
 } from './frame-way'
 import { emptyDraft } from './local-draft'
 import { partInputsOf } from './part-inputs'
@@ -64,6 +71,106 @@ describe('frameWayOf', () => {
 
   it('faces a face no direction is read from yet by the face’s own axis: a frame asks no analysis', () => {
     expect(frameWayOf({ x: 0, y: 2, z: 0 }, part)).toEqual({ x: 0, y: 1, z: 0 })
+  })
+
+  it('faces a face its own axis reads from nowhere where it is read from, nearest its axis', () => {
+    const axis = { x: 0, y: 0.5, z: 0.866 }
+    // Read from up, 30° off, and from a tilt direction 3° off; not from its own axis.
+    const near = { x: 0, y: 0.5446390350150271, z: 0.838670567945424 }
+    expect(frameWayOf(axis, part, [up, near])).toBe(near)
+    // Read only from up, 30° off: by its own axis, as quoting frames it.
+    expect(frameWayOf(axis, part, [up])).toEqual(frameWayOf(axis, part))
+    // Read from where its axis snaps: that way, as quoting snaps it.
+    expect(frameWayOf({ x: 0.0005, y: 0, z: 1 }, part, [near, up])).toBe(up)
+  })
+})
+
+/*
+  Faces Toolpath read a few degrees off their own axes, as on a part tested in Fusion. Region 175's
+  normal is 20° off up: it is read as a contour from a setup's way 3° off it, from a tilt direction
+  5° off it, and as a wall from the side. Region 108's normal is 15° off the side: it is read only
+  from tilt directions, the nearest 4° off it. Clicked on a 3+2 setup's card, each face's frame
+  faces the nearest way it is read from, so Adopt in that frame offers it. Framed by its own axis,
+  Adopt offered nothing ("No feature reads region 175 from …").
+*/
+describe('a frame for a face read off its own axis', () => {
+  const face175 = { x: -0.3420201433256691, y: 0, z: 0.9396926207859083 }
+  const contour = { x: -0.32516918038453485, y: 0.04949180367043298, z: 0.9443598707576986 }
+  const tilted15 = { x: -0.25881904510252074, y: 0, z: 0.9659258262890683 }
+  const face108 = { x: 0.9659258262890682, y: 0, z: 0.2588190451025211 }
+  const tiltedSide = { x: 0.9455185755993171, y: 0, z: 0.32556815445715603 }
+  const sideOn = { x: 0, y: 1, z: 0 }
+  const reading = (key: string, region: number, direction: PlanDirection, extra = {}) => ({
+    key,
+    regions: [region],
+    direction,
+    type: 'contour_surface',
+    label: 'Contour',
+    ...extra,
+  })
+  const world: SessionWorld = {
+    readings: [
+      reading('contour', 175, contour),
+      reading('wall', 175, sideOn),
+      reading('skipped', 175, face175, { unplannable: true }),
+    ],
+    tiltReadings: [
+      reading('tilted', 175, tilted15, { tilt: true }),
+      reading('sideways', 108, tiltedSide, { tilt: true }),
+      reading('flat', 108, side, { tilt: true }),
+    ],
+    // The 3+2 setup held from the side, reaching every way.
+    folders: [
+      { id: 'a', name: 'a', direction: sideOn, reaches: () => true, tools: true, held: [] },
+    ],
+    ignored: [],
+    directionName: () => 'that way',
+    preparationId: 'prep1',
+    trimmed: [],
+  }
+  const tiltedSetup = setup('a', sideOn, { process: '3+2', features: [{ tag: 'pocket' }] })
+  const click = (
+    region: number,
+    direction: PlanDirection,
+    joinable: ReadonlyArray<DraftSetup> = [],
+  ) =>
+    quickFrameStep({
+      setup: tiltedSetup,
+      region,
+      faceAxis: { kind: 'plane', direction },
+      directions: [sideOn, contour, tilted15, tiltedSide, side],
+      readFrom: readFromAt(world, region),
+      staged: [],
+      setups: [tiltedSetup, ...joinable],
+      joinableAfter: () => joinable,
+      refusalOf: () => null,
+    })
+  /** The frame a click lists, and what Adopt in it offers on the face, as its card's clicks are. */
+  const framed = (region: number, direction: PlanDirection) => {
+    const step = click(region, direction)
+    const [frame] = step.kind === 'stage' ? step.frames : []
+    const way = frame?.kind === 'face' ? frame.direction : direction
+    const adopt = adoptCandidates(frameWorld(world, 'a', way), 'a', region)
+    return { way, offered: adopt.map((each) => each.key) }
+  }
+
+  it('reads the face’s directions as Adopt offers them: no unplannable one, a tilt one once numbered', () => {
+    expect(readFromAt(world, 175)).toEqual([contour, sideOn, tilted15])
+    expect(readFromAt({ ...world, preparationId: null }, 175)).toEqual([contour, sideOn])
+    expect(readFromAt(world, 9)).toEqual([])
+  })
+
+  it('frames a face where it is read from, nearest its axis, and Adopt there offers it', () => {
+    expect(framed(175, face175)).toEqual({ way: contour, offered: ['contour'] })
+  })
+
+  it('frames a face read only from tilt directions at the nearest, and Adopt there offers it', () => {
+    expect(framed(108, face108)).toEqual({ way: tiltedSide, offered: ['sideways'] })
+  })
+
+  it('asks to move in a 3 axis setup held the way the face is read from, as quoting asks', () => {
+    const held = setup('b', contour, { features: [{ tag: 'contour' }] })
+    expect(click(175, face175, [held])).toMatchObject({ kind: 'prompt', other: 'b', way: contour })
   })
 })
 
