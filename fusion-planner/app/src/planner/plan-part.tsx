@@ -179,6 +179,7 @@ import { PlanViewer } from './plan-viewer'
 import type { EditPlanResult } from '../quoting/plan/use-plan-draft'
 import { arrowsOf } from './setup-arrows'
 import type { LocalDraft } from './use-local-draft'
+import { folderAnalysisOf } from './folder-analysis'
 import type { DirectionAsks } from './use-direction-asks'
 import type { TiltAsk } from './use-tilt-ask'
 
@@ -422,17 +423,12 @@ export const PlanPart: FC<PlanPartProps> = ({
    */
   const partTilt = neededTilt > 0 ? tiltAsk.standingOf(neededTilt) : 'analyzed'
   const tiltPending = partTilt === 'analyzing' || partTilt === 'unanalyzed'
-  /**
-   * Where a folder's own direction stands, as its card shows it: a frame's, or a 3 axis setup's;
-   * null for a 3+2 setup, whose tools stay while its own is analyzed, as quoting's do: it reaches
-   * others already in.
-   */
-  const folderStandingOf = (setup: DraftSetup, frame: DraftFrame | null | undefined) =>
-    frame
-      ? directionAsks.standingOf(frame.direction)
-      : setup.process === '3axis'
-        ? directionAsks.standingOf(setup.direction)
-        : null
+  /** What a folder's card says of its own direction's analysis (`folderAnalysisOf`). */
+  const folderAnalysis = (setup: DraftSetup, frame: DraftFrame | null | undefined) =>
+    folderAnalysisOf(
+      !frame && setup.process === '3+2',
+      directionAsks.standingOf(frame ? frame.direction : setup.direction),
+    )
   /*
     An edit of the person's that can make a 3+2 setup need the tilt — adding one, turning one 3+2 —
     asks for it, as the draft after it needs it; never a page opening, a draft read or restored, or
@@ -812,8 +808,8 @@ export const PlanPart: FC<PlanPartProps> = ({
   )
   const partRegions = useMemo(() => model.regions.map((region) => region.idx), [model])
   /** The open folder's direction being analyzed, or failed: no features to stage from it yet. */
-  const openStanding = openAt ? folderStandingOf(openAt.setup, openAt.frame) : null
-  const openAwaits = openStanding === 'analyzing' || openStanding === 'failed'
+  // Clicks on the part inspect while the open folder's own direction is analyzed, or failed.
+  const openAwaits = openAt ? folderAnalysis(openAt.setup, openAt.frame).box !== null : false
   const sessionAt = useMemo((): ClickContext['at'] => {
     if (aiming) {
       return { kind: 'aim', folderId: null }
@@ -2306,17 +2302,15 @@ export const PlanPart: FC<PlanPartProps> = ({
     }`
     /** A 3+2 setup's own card adds frames by a click (`quickFrame`), but for an edit open in it. */
     const framesCard = quickFramesSetup !== null
-    /** Its own direction's analysis; a 3+2 setup's own is not said (`folderStandingOf`). */
-    const standing = folderStandingOf(setup, frame)
+    /** Its own direction's analysis: a 3+2 setup's own never in its tools' place. */
+    const analysis = folderAnalysis(setup, frame)
     const way = frame ? frame.direction : setup.direction
-    const onAnalyze = () => directionAsks.analyze([way])
+    const onAnalyze = () =>
+      analysis.row === 'retry' ? directionAsks.retry(way) : directionAsks.analyze([way])
     const settings = frame ? (
       <>
         <FrameSettings frame={frame} color={color} />
-        <AnalyzeRow
-          analysis={standing === 'unanalyzed' ? 'unanalyzed' : undefined}
-          onAnalyze={onAnalyze}
-        />
+        <AnalyzeRow analysis={analysis.row ? 'unanalyzed' : undefined} onAnalyze={onAnalyze} />
       </>
     ) : (
       <SetupSettings
@@ -2329,9 +2323,7 @@ export const PlanPart: FC<PlanPartProps> = ({
         }
         machine={{ name: DEFAULT_MACHINE.name, processes: SETUP_PROCESSES }}
         color={color}
-        analysis={
-          directionAsks.standingOf(setup.direction) === 'unanalyzed' ? 'unanalyzed' : undefined
-        }
+        analysis={analysis.row ? 'unanalyzed' : undefined}
         onAnalyze={onAnalyze}
         onWorkholding={(workholding) =>
           act({
@@ -2384,9 +2376,9 @@ export const PlanPart: FC<PlanPartProps> = ({
             }
     return (
       <FolderCard
-        analyzing={standing === 'analyzing' ? `Analyzing ${directionName(way)}…` : null}
+        analyzing={analysis.box === 'analyzing' ? `Analyzing ${directionName(way)}…` : null}
         failed={
-          standing === 'failed'
+          analysis.box === 'failed'
             ? {
                 refusal: directionAsks.refusalOf(way),
                 onRetry: () => directionAsks.retry(way),
