@@ -675,11 +675,14 @@ def _handle_plan(data: dict) -> dict:
 
 
 def _handle_add_directions(data: dict) -> dict:
+    """Analyze the part from the directions of setups and frames made facing ones Toolpath has not
+    analyzed (`engine_jobs.add_directions`): billed, so the palette asks only as an edit makes one.
+    The done event carries the part's files."""
     cache, client = _cache(data['key']), _client()
 
     def job(progress):
-        engine_jobs.add_directions(client, cache, data['directions'], engine_api.download, progress)
-        return _part_files(cache)
+        out = engine_jobs.add_directions(client, cache, data['directions'], engine_api.download, progress)
+        return {**out, 'files': _part_files(cache)}
     return {'job': _runner.start('directions', cache.key, _engine_job(client, job))}
 
 

@@ -201,6 +201,38 @@ class TestPreparePart:
             assert out['covered'] is True and out['maxTiltDeg'] == 90
         assert client.calls == []
 
+    def test_a_parts_further_analyses_run_one_at_a_time(self, cache):
+        # A direction asked for while the tilt is analyzed waits for it: the analysis after reads
+        # the tilt kept on the part, so the report written last holds both.
+        engine_jobs.prepare_part(FakeClient(), cache, fake_download)
+        in_tilt, release = threading.Event(), threading.Event()
+        order: list = []
+
+        class Slow(FakeClient):
+            def wait_for_job(self, job_id, on_update=lambda j: None):
+                if self.tilt is not None and not release.is_set():
+                    in_tilt.set()
+                    release.wait(5)
+                order.append('tilt done' if self.tilt is not None else 'directions done')
+                return super().wait_for_job(job_id, on_update)
+
+            def analyze(self, part_id, **kwargs):
+                order.append('tilt' if kwargs.get('max_tilt_deg') else 'directions')
+                return super().analyze(part_id, **kwargs)
+
+        tilting = threading.Thread(target=engine_jobs.add_tilt, args=(Slow(), cache, 90, fake_download))
+        tilting.start()
+        assert in_tilt.wait(5)
+        directing = threading.Thread(
+            target=engine_jobs.add_directions, args=(Slow(), cache, [{'x': 1, 'y': 0, 'z': 0}], fake_download))
+        directing.start()
+        directing.join(0.2)
+        assert order == ['tilt']
+        release.set()
+        tilting.join(5)
+        directing.join(5)
+        assert order == ['tilt', 'tilt done', 'directions', 'directions done']
+
     def test_add_tilt_before_analysis_is_refused(self, cache):
         cache.ensure()
         with pytest.raises(RuntimeError, match='not been sent'):

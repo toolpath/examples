@@ -2,6 +2,7 @@ import {
   applyDraftAction,
   customKey,
   type DraftAction,
+  type DraftFrame,
   type DraftSetup,
   type DropAt,
   type EnginePlan,
@@ -48,6 +49,7 @@ import { directionName } from '../quoting/plan/direction-name'
 import { faceHatches, facePaints, holePaints, unreachablePaints } from '../quoting/plan/face-colors'
 import type { FaceGraph } from '../quoting/plan/face-path'
 import { featureHomes } from '../quoting/plan/dfm-plan'
+import { AnalyzeRow } from '../quoting/plan/analyze-row'
 import { FrameSettings, SetupSettings, type TiltState } from '../quoting/plan/folder-details'
 import {
   groupRegions,
@@ -165,7 +167,6 @@ import {
   frameDirections,
   hoverLit,
   liveStaged,
-  NOT_ANALYZED,
   openFromList,
   quickFrameStep,
 } from './frame-way'
@@ -178,6 +179,7 @@ import type { PartFiles } from '../backend/types'
 import type { EditPlanResult } from '../quoting/plan/use-plan-draft'
 import { arrowsOf } from './setup-arrows'
 import type { LocalDraft } from './use-local-draft'
+import { useDirectionAsks } from './use-direction-asks'
 import { useTiltAsk } from './use-tilt-ask'
 
 /*
@@ -204,8 +206,10 @@ import { useTiltAsk } from './use-tilt-ask'
   for each frame and machine Z's; the frames listed on its card, or a Tool Z being picked, drawn
   among them; a frame's row pointed at in the tree standing out.
 
-  Not yet here: directions not analyzed yet (a new setup must face a direction Toolpath has
-  analyzed), picking a row's colour (each row takes its own, as quoting's `rowColorsOf` gives
+  A new setup or frame facing a direction Toolpath hasn't analyzed has it analyzed, once
+  (`useDirectionAsks`): its card says "Analyzing…" until its features are in.
+
+  Not yet here: picking a row's colour (each row takes its own, as quoting's `rowColorsOf` gives
   it), drawing a hole group alone, DFM.
 */
 
@@ -394,6 +398,40 @@ export const PlanPart: FC<PlanPartProps> = ({
       tiltAsk.ensure(neededTilt)
     }
   }
+  /*
+    A setup or frame made facing a direction Toolpath hasn't analyzed has it analyzed, as the edit
+    is made (quoting's `analyze`, D-49): once, billed, and kept on the part. One made before stays
+    "Not analyzed yet" on its card until its Analyze direction. Quoting asks only for a setup's
+    direction; the add-in asks for a frame's too, so Adopt there offers what Toolpath reads from it.
+  */
+  const directionAsks = useDirectionAsks({
+    partKey,
+    report,
+    directions: inputs.directions,
+    tiltDirections: model.tiltDirections ?? [],
+    onAnalyzed,
+    refuse,
+  })
+  /**
+   * The directions a pick snaps to, `directions` first, then every one Toolpath detected, each
+   * exactly as served: a direction asked for is then one the part has, never a near copy of it,
+   * which Toolpath would pass over (quoting's server refuses it, `near_known`).
+   */
+  const servedAmong = (directions: ReadonlyArray<PlanDirection>) => [
+    ...directions,
+    ...(inputs.directions.discovered ?? []),
+  ]
+  /**
+   * Where a folder's own direction stands, as its card shows it: a frame's, or a 3 axis setup's;
+   * null for a 3+2 setup, whose tools stay while its own is analyzed, as quoting's do: it reaches
+   * others already in.
+   */
+  const folderStandingOf = (setup: DraftSetup, frame: DraftFrame | null | undefined) =>
+    frame
+      ? directionAsks.standingOf(frame.direction)
+      : setup.process === '3axis'
+        ? directionAsks.standingOf(setup.direction)
+        : null
   /*
     An edit of the person's that can make a 3+2 setup need the tilt — adding one, turning one 3+2 —
     asks for it as the draft shows the edit; never a page opening, a draft read or restored, or a
@@ -778,6 +816,9 @@ export const PlanPart: FC<PlanPartProps> = ({
     [homes, folders, page, readingsOfFaces, sessionWorld.folders, rowColorOf],
   )
   const partRegions = useMemo(() => model.regions.map((region) => region.idx), [model])
+  /** The open folder's direction being analyzed, or failed: no features to stage from it yet. */
+  const openStanding = openAt ? folderStandingOf(openAt.setup, openAt.frame) : null
+  const openAwaits = openStanding === 'analyzing' || openStanding === 'failed'
   const sessionAt = useMemo((): ClickContext['at'] => {
     if (aiming) {
       return { kind: 'aim', folderId: null }
@@ -788,6 +829,11 @@ export const PlanPart: FC<PlanPartProps> = ({
     if (openId === MARK_DONE) {
       return { kind: 'tray', tray: 'ignore' }
     }
+    // A folder awaiting its features: its clicks select, as Inspect's do, as quoting's
+    // `awaitsTools`.
+    if (openAwaits) {
+      return { kind: 'inspect' }
+    }
     // A setup stages its features; a frame of a 3+2 setup its setup's, from the frame's direction.
     return openAt
       ? {
@@ -796,7 +842,7 @@ export const PlanPart: FC<PlanPartProps> = ({
           ...(openAt.frame ? { direction: openAt.frame.direction } : {}),
         }
       : { kind: 'inspect' }
-  }, [openId, openAt, aiming])
+  }, [openId, openAt, aiming, openAwaits])
   /** The 3+2 setup whose features are staged, in it or in a frame of it. */
   const sessionTilted =
     sessionAt.kind === 'folder'
@@ -1087,7 +1133,7 @@ export const PlanPart: FC<PlanPartProps> = ({
   // A frame may face a tilt direction of the part's too, which no setup is held along.
   const aimMatch = session.axis
     ? matchDirection(
-        aimFrameOf ? frameDirections(model) : model.candidateDirections,
+        servedAmong(aimFrameOf ? frameDirections(model) : model.candidateDirections),
         pickedDirection(session.axis),
       )
     : null
@@ -2007,6 +2053,13 @@ export const PlanPart: FC<PlanPartProps> = ({
         return false
       }
     }
+    // Each new frame's direction analyzed where Toolpath hasn't yet: its features follow.
+    for (const frame of framesStaged) {
+      const way = frame.kind === 'drop' ? null : stagedDirection(frame, draft.setups)
+      if (way) {
+        directionAsks.analyze(way)
+      }
+    }
     clearAddFrames()
     return true
   }
@@ -2058,7 +2111,7 @@ export const PlanPart: FC<PlanPartProps> = ({
       setup,
       region,
       faceAxis,
-      directions: frameDirections(model),
+      directions: servedAmong(frameDirections(model)),
       staged: framesStaged,
       setups: draft.setups,
       joinableAfter: (staged) => {
@@ -2251,8 +2304,18 @@ export const PlanPart: FC<PlanPartProps> = ({
     }`
     /** A 3+2 setup's own card adds frames by a click (`quickFrame`), but for an edit open in it. */
     const framesCard = quickFramesSetup !== null
+    /** Its own direction's analysis; a 3+2 setup's own is not said (`folderStandingOf`). */
+    const standing = folderStandingOf(setup, frame)
+    const way = frame ? frame.direction : setup.direction
+    const onAnalyze = () => directionAsks.analyze(way)
     const settings = frame ? (
-      <FrameSettings frame={frame} color={color} />
+      <>
+        <FrameSettings frame={frame} color={color} />
+        <AnalyzeRow
+          analysis={standing === 'unanalyzed' ? 'unanalyzed' : undefined}
+          onAnalyze={onAnalyze}
+        />
+      </>
     ) : (
       <SetupSettings
         setup={setup}
@@ -2264,6 +2327,10 @@ export const PlanPart: FC<PlanPartProps> = ({
         }
         machine={{ name: DEFAULT_MACHINE.name, processes: SETUP_PROCESSES }}
         color={color}
+        analysis={
+          directionAsks.standingOf(setup.direction) === 'unanalyzed' ? 'unanalyzed' : undefined
+        }
+        onAnalyze={onAnalyze}
         onWorkholding={(workholding) =>
           act({
             kind: 'setWorkholding',
@@ -2315,6 +2382,17 @@ export const PlanPart: FC<PlanPartProps> = ({
             }
     return (
       <FolderCard
+        analyzing={standing === 'analyzing' ? `Analyzing ${directionName(way)}…` : null}
+        failed={
+          standing === 'failed'
+            ? {
+                refusal: directionAsks.refusalOf(way),
+                onRetry: () => directionAsks.retry(way),
+                onDelete: () => edits.onRemove(open.id),
+                deleteLabel: `Delete ${level}`,
+              }
+            : undefined
+        }
         name={open.name}
         icon={LEVEL_ICONS[level]}
         subtitle={subtitle}
@@ -2376,11 +2454,6 @@ export const PlanPart: FC<PlanPartProps> = ({
     if (!aimMatch || aimTaken) {
       return
     }
-    // A setup is held along a direction Toolpath analyzed; a frame faces any its setup reaches.
-    if (!frameAim && inputs.planPart.directionIndex(aimMatch.direction) < 0) {
-      refuse(NOT_ANALYZED)
-      return
-    }
     const id = crypto.randomUUID()
     const added = editPlan(
       frameAim
@@ -2396,6 +2469,8 @@ export const PlanPart: FC<PlanPartProps> = ({
       return
     }
     setOpenId(frameAim ? frameIdOf(frameAim.id, aimMatch.direction) : id)
+    // Its direction analyzed where Toolpath hasn't yet: its features follow.
+    directionAsks.analyze(aimMatch.direction)
   }
   const stopAiming = () => {
     session.discard()

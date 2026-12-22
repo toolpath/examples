@@ -19,7 +19,6 @@ import {
   liveStaged,
   NO_FACE_AXIS,
   openFromList,
-  NOT_ANALYZED,
   quickFrameStep,
 } from './frame-way'
 import { emptyDraft } from './local-draft'
@@ -230,7 +229,6 @@ describe('quickFrameStep', () => {
   it('refuses a frame past the machine’s tilt, as Confirm would', () => {
     const step = click(down)
     expect(step.kind).toBe('refuse')
-    expect(step.kind === 'refuse' && step.words).not.toBe(NOT_ANALYZED)
     expect(step.kind === 'refuse' && step.words).toMatch(/tilt/i)
   })
 })

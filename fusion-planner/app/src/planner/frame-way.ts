@@ -20,13 +20,6 @@ import {
   click does, what hover lights, which listed frames still stand, and the card's footer.
 */
 
-/**
- * Said where a Z axis picked for a new setup faces no direction analyzed: a setup is held along one
- * Toolpath analyzed, never a tilt direction.
- */
-export const NOT_ANALYZED =
-  'Toolpath hasn’t analyzed that direction yet: adding new directions comes next'
-
 /** Said where a face clicked on a 3+2 setup's card has no axis of its own. */
 export const NO_FACE_AXIS = 'Click a flat face or a round one.'
 
@@ -40,9 +33,9 @@ export const frameDirections = (
 
 /**
  * The way a frame faces for a face clicked on a 3+2 setup's card (quoting's `quickFrame`), or a
- * Tool Z picked for one: the face's own axis snapped to `directions` (`frameDirections`), else the
- * axis itself, a direction the part has no features from yet. A frame asks no analysis of its own
- * direction: its features are those the part's tilt analysis reads (`useTiltAsk`), and the setup's
+ * Tool Z picked for one: the face's own axis snapped to `directions` (`frameDirections`, then the
+ * directions Toolpath detected), else the axis itself, a direction the part has no features from
+ * yet. Such a frame has its direction analyzed as it is added (`useDirectionAsks`); the setup's
  * reach refuses a way its machine can't tilt to.
  */
 export const frameWayOf = (
