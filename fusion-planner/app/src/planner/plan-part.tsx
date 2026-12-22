@@ -103,7 +103,6 @@ import {
   editPencils,
   footerOf,
   groupOut,
-  hoverRegions,
   ignoreToggleOf,
   pickedDirection,
   pickLabel,
@@ -151,7 +150,7 @@ import { useSameJson } from '../quoting/common/use-same-list'
 import { UNANALYZED_ARROW_COLOR } from '../quoting/viewer/plan-arrows'
 import { shownReach } from '../quoting/viewer/part-paint'
 import { DEFAULT_MACHINE } from './engine-defaults'
-import { addFramesFooter, frameWayOf, liveStaged, quickFrameStep } from './frame-way'
+import { addFramesFooter, frameWayOf, hoverLit, liveStaged, quickFrameStep } from './frame-way'
 import type { PartInputs } from './part-inputs'
 import { addFolderBlocked } from './settings'
 import { LEFT_COLUMN } from './left-column'
@@ -171,10 +170,11 @@ import type { LocalDraft } from './use-local-draft'
   Every setup is on the add-in's one machine and Settings' crib; a setup's card sets its
   workholding and Process Type. A 3+2 setup's card is quoting's Add frames in place of Selection
   Mode: a click on a face lists a frame facing it (`quickFrame`), or a 3 axis setup it reaches to
-  move in, all added on Confirm as one undo step; features are added inside a frame, from its card.
-  Frames are added too by picking their Tool Z on the part (Add frame, under the tree) or by
-  dropping a setup on the 3+2 setup. Not its tilt directions: quoting asks Toolpath to read the
-  part at the setup's tilt, which the add-in can't, so a frame faces one of the part's directions.
+  move in, all added on Confirm as one undo step; hover lights the face alone, not its feature
+  (`hoverLit`). Features are added inside a frame, from its card. Frames are added too by picking
+  their Tool Z on the part (Add frame, under the tree) or by dropping a setup on the 3+2 setup.
+  Not its tilt directions: quoting asks Toolpath to read the part at the setup's tilt, which the
+  add-in can't, so a frame faces one of the part's directions.
   A 3+2 setup open, or one of its frames, draws its reach round the part in place of arrows, as
   quoting does (`tiltReachOf`): a dome as wide each way as the machine tilts, with a numbered line
   for each frame and machine Z's; the frames listed on its card, or a Tool Z being picked, drawn
@@ -1098,9 +1098,10 @@ export const PlanPart: FC<PlanPartProps> = ({
       : sessionAt.kind === 'tray'
         ? trayPaint(sessionAt.tray, session.selection, openRegions, ignoredNow)
         : null
+  // On a 3+2 setup's card, the face under the pointer alone: what a click lists a frame for.
   const toolPreview =
     hovered && !session.choice
-      ? hoverRegions(session.ctx, hovered.region, shiftHeld, altHeld)
+      ? hoverLit(session.ctx, hovered.region, shiftHeld, altHeld, quickFramesSetup !== null)
       : null
   const folderWay = sessionAt.kind === 'folder' ? firstWay(open) : undefined
   const adopted = session.adopt.filter((item) => item.op === 'add').flatMap((item) => item.regions)

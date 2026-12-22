@@ -10,9 +10,11 @@ import { describe, expect, it } from 'vitest'
 import type { PlanDraft } from '../quoting/plan/plan-draft'
 import { refusalText } from '../quoting/plan/plan-words'
 import { stagedActions, type StagedFrame, tryActions } from '../quoting/plan/quick-frames'
+import { type ClickContext, hoverRegions } from '../quoting/plan/region-session'
 import {
   addFramesFooter,
   frameWayOf,
+  hoverLit,
   liveStaged,
   NO_FACE_AXIS,
   NOT_ANALYZED,
@@ -239,5 +241,53 @@ describe('addFramesFooter', () => {
 
   it('is off, with a tip, with nothing listed', () => {
     expect(addFramesFooter([])).toEqual({ label: 'Confirm', live: false, tip: 'No frames listed' })
+  })
+})
+
+describe('hoverLit', () => {
+  // A 3+2 setup held up, reaching 30° each way; a pocket read from up on faces 3 to 5, a hole read
+  // from 30° off on face 7. One reading each, as the add-in reads a face with no tilt analysis.
+  const reading = (key: string, regions: Array<number>, direction: PlanDirection) => ({
+    key,
+    regions,
+    direction,
+    type: key,
+    label: key,
+  })
+  const ctx: ClickContext = {
+    world: {
+      readings: [reading('pocket1', [3, 4, 5], up), reading('hole2', [7], tilt)],
+      folders: [
+        {
+          id: 'a',
+          name: 'Setup 1',
+          direction: up,
+          reaches: (direction) => direction.z > 0.8,
+          tools: true,
+          held: [],
+        },
+      ],
+      ignored: [],
+      directionName: () => 'way',
+      trimmed: [],
+    },
+    // The 3+2 setup's own card, as the page places the session there.
+    at: { kind: 'folder', id: 'a' },
+    mode: 'adopt',
+    editing: false,
+    selection: [],
+    noprep: false,
+  }
+
+  it('lights the face under the pointer alone on a 3+2 setup’s card, not the feature it is in', () => {
+    // Adopt's rule, which hover followed on the card: the one feature reading the face, whole.
+    expect(hoverRegions(ctx, 4, false)).toEqual([3, 4, 5])
+    expect(hoverLit(ctx, 4, false, false, true)).toEqual([4])
+    expect(hoverLit(ctx, 4, true, false, true)).toEqual([4])
+    expect(hoverLit(ctx, 7, false, false, true)).toEqual([7])
+  })
+
+  it('lights what a click would take anywhere else', () => {
+    expect(hoverLit(ctx, 4, false, false, false)).toEqual(hoverRegions(ctx, 4, false))
   })
 })

@@ -7,12 +7,17 @@ import {
 import type { FaceAxis } from '@toolpath/viewer'
 
 import { stagedDirection, type StagedFrame, stageFace } from '../quoting/plan/quick-frames'
-import { type AxisPick, plural } from '../quoting/plan/region-session'
+import {
+  type AxisPick,
+  type ClickContext,
+  hoverRegions,
+  plural,
+} from '../quoting/plan/region-session'
 
 /*
   Add frames' decisions on a 3+2 setup's card, apart from the page's state (`plan-part.tsx` wires
   them, as quoting's `part-plan.tsx` wires its own): the way a clicked face's frame faces, what the
-  click does, which listed frames still stand, and the card's footer.
+  click does, what hover lights, which listed frames still stand, and the card's footer.
 */
 
 /** Said where a Z axis is picked, or a face clicked for a frame, that faces no direction analyzed. */
@@ -162,3 +167,21 @@ export const addFramesFooter = (
     tip: staged.length > 0 ? null : 'No frames listed',
   }
 }
+
+/**
+ * What hover lights on the part. On a 3+2 setup's card (`onCard`), the face under the pointer
+ * alone, as picking a Z axis lights it: a click there lists a frame facing the face's own axis
+ * (`quickFrameStep`), never the feature the face is in. Elsewhere, what a click would take
+ * (`hoverRegions`).
+ *
+ * Quoting's card reads hover as Adopt does, which lights a face alone only where more than one
+ * feature reads it, as its tilt analysis usually makes so on a 3+2 setup. With no tilt analysis
+ * the add-in mostly reads a face one way, and Adopt's rule lit that one feature whole.
+ */
+export const hoverLit = (
+  ctx: ClickContext,
+  region: number,
+  shift: boolean,
+  alone: boolean,
+  onCard: boolean,
+): Array<number> => (onCard ? [region] : hoverRegions(ctx, region, shift, alone))
