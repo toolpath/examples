@@ -20,6 +20,7 @@ from typing import Any, Callable, Optional
 
 from .engine.api import ApiError, JobFailed
 from .part_cache import PartCache
+from .tp_import import plan
 
 Json = Any
 Progress = Callable[[str, Optional[float]], None]
@@ -232,11 +233,22 @@ def add_directions(
 ) -> Json:
     """Analyze the part from more directions (unit `{x,y,z}`): a setup or frame's that Toolpath has
     not analyzed. Billed, and kept on the part for good. The preparation, and so region numbers,
-    may change: the palette must re-read. Run after any other analysis of the part's in progress."""
+    may change: the palette must re-read. Run after any other analysis of the part's in progress;
+    one the cached report lists analyzed already (an earlier ask's) is not asked for again, and
+    with none left nothing is analyzed."""
     with _one_analysis(cache):
         part_id = _engine_part(cache)
-        report = _analyze_again(client, cache, part_id, DIRECTING, download, progress, directions=directions)
+        report = cache.read_json(PartCache.REPORT) or {}
+        listed = [_axis_of(each) for each in report.get('candidateDirections') or []]
+        new = [d for d in directions if not any(plan.same_axis(_axis_of(d), each) for each in listed)]
+        if new:
+            report = _analyze_again(client, cache, part_id, DIRECTING, download, progress, directions=new)
         return {'partId': part_id, 'preparationId': report.get('preparationId')}
+
+
+def _axis_of(direction: Json) -> list:
+    """A direction `{x, y, z}` as the importer's axes are, `[x, y, z]`."""
+    return [direction['x'], direction['y'], direction['z']]
 
 
 # The directions analysis's stage, as the palette shows it.

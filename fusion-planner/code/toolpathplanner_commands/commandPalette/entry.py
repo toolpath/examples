@@ -683,7 +683,9 @@ def _handle_add_directions(data: dict) -> dict:
     def job(progress):
         out = engine_jobs.add_directions(client, cache, data['directions'], engine_api.download, progress)
         return {**out, 'files': _part_files(cache)}
-    return {'job': _runner.start('directions', cache.key, _engine_job(client, job))}
+    # Each ask its own job, run after any other analysis of the part's: never one already running,
+    # which would drop these directions.
+    return {'job': _runner.start('directions', cache.key, _engine_job(client, job), queue=True)}
 
 
 def _handle_add_tilt(data: dict) -> dict:

@@ -13,7 +13,8 @@ Event shape (also `app/src/backend/types.ts`):
 A running event's `result` is what the job has to show before it ends, where it has some (Confirm
 plan's files once its plan is made, its toolpaths still to come); else None.
 
-One job per (kind, key) at a time: starting a second while one runs returns the running one's id.
+One job per (kind, key) at a time: starting a second while one runs returns the running one's id;
+one started to `queue` is its own job always, which waits its turn as its function does.
 
 No `adsk` imports.
 """
@@ -49,17 +50,21 @@ class JobRunner:
 
     def running(self) -> list[dict]:
         with self._lock:
-            return [{'job': j, 'kind': k, 'key': key} for (k, key), j in self._running.items()]
+            # A queued job's slot is its key and id (`start`): its key is the part's.
+            return [{'job': j, 'kind': k, 'key': slot.split('#')[0]} for (k, slot), j in self._running.items()]
 
-    def start(self, kind: str, key: str, fn: Callable[[Callable[[str, Optional[float]], None]], Json]) -> str:
+    def start(self, kind: str, key: str, fn: Callable[[Callable[[str, Optional[float]], None]], Json],
+              queue: bool = False) -> str:
         """Run `fn(progress)` on a thread; its return value is the done event's `result`.
-        `progress(message, fraction, result=None)`: `result`, where given, rides on that event."""
+        `progress(message, fraction, result=None)`: `result`, where given, rides on that event.
+        Where `queue`, never the running job of its kind and key: a job of its own."""
         with self._lock:
             existing = self._running.get((kind, key))
-            if existing:
+            if existing and not queue:
                 return existing
             job_id = uuid.uuid4().hex[:12]
-            self._running[(kind, key)] = job_id
+            slot = (kind, f'{key}#{job_id}') if existing else (kind, key)
+            self._running[slot] = job_id
 
         def event(state: str, **fields: Any) -> Json:
             base = {'job': job_id, 'kind': kind, 'key': key, 'state': state,
@@ -80,12 +85,12 @@ class JobRunner:
                 clock.end('failed')
                 self._log(f'{kind} job failed:\n{traceback.format_exc()}')
                 with self._lock:
-                    self._running.pop((kind, key), None)
+                    self._running.pop(slot, None)
                 self._post(event('failed', error=describe_error(e)))
                 return
             clock.end()
             with self._lock:
-                self._running.pop((kind, key), None)
+                self._running.pop(slot, None)
             self._post(event('done', result=result))
 
         self._post(event('running'))

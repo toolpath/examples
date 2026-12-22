@@ -176,12 +176,11 @@ import { addFolderBlocked } from './settings'
 import { LEFT_COLUMN } from './left-column'
 import { RIGHT_COLUMN, RightColumnFrame } from './right-column-frame'
 import { PlanViewer } from './plan-viewer'
-import type { PartFiles } from '../backend/types'
 import type { EditPlanResult } from '../quoting/plan/use-plan-draft'
 import { arrowsOf } from './setup-arrows'
 import type { LocalDraft } from './use-local-draft'
-import { useDirectionAsks } from './use-direction-asks'
-import { useTiltAsk } from './use-tilt-ask'
+import type { DirectionAsks } from './use-direction-asks'
+import type { TiltAsk } from './use-tilt-ask'
 
 /*
   Plan Part in the add-in: quoting's page (`public-apps/quoting/src/plan/part-plan.tsx`) recomposed
@@ -208,7 +207,8 @@ import { useTiltAsk } from './use-tilt-ask'
   among them; a frame's row pointed at in the tree standing out.
 
   A new setup or frame facing a direction Toolpath hasn't analyzed has it analyzed, once
-  (`useDirectionAsks`): its card says "Analyzing…" until its features are in.
+  (`useDirectionAsks`): its card says "Analyzing…" until its features are in. The page keeps both
+  asks (`PartAnalyses`), so an analysis that ends while Review or Settings is open is still read.
 
   Not yet here: picking a row's colour (each row takes its own, as quoting's `rowColorsOf` gives
   it), drawing a hole group alone, DFM.
@@ -255,13 +255,21 @@ const useSameList = <T,>(list: ReadonlyArray<T>): ReadonlyArray<T> => {
   return kept.current
 }
 
+/**
+ * The part's further analyses, kept by the Plan page so they outlive Plan Part: its tilt's ask, its
+ * directions' asks, and where their refusals are said (Plan Part's, while it is open).
+ */
+export interface PartAnalyses {
+  tilt: TiltAsk
+  directions: DirectionAsks
+  refusals: { current: (text: string) => void }
+}
+
 export interface PlanPartProps {
   name: string
-  /** The part's key in the add-in's cache: what its tilt analysis is asked for (`useTiltAsk`). */
-  partKey: string
   report: Record<string, unknown>
-  /** Read the part's report again, analyzed anew (at its tilt): its files then. */
-  onAnalyzed: (files: PartFiles) => Promise<void>
+  /** The part's further analyses, kept by the page: its tilt's and its directions'. */
+  analyses: PartAnalyses
   inputs: PartInputs
   enginePlan: EnginePlan | null
   /**
@@ -285,9 +293,8 @@ export interface PlanPartProps {
 
 export const PlanPart: FC<PlanPartProps> = ({
   name,
-  partKey,
   report,
-  onAnalyzed,
+  analyses,
   inputs,
   enginePlan,
   autoPlan,
@@ -386,8 +393,15 @@ export const PlanPart: FC<PlanPartProps> = ({
 
   // --- the part read at the 3+2 setups' tilt ---------------------------------------------------
   // The page's ask for it (quoting's `useTiltAsk`): its report then lists the features of the
-  // directions the machine tilts to, which a 3+2 setup's Adopt offers.
-  const tiltAsk = useTiltAsk({ partKey, report, onAnalyzed, refuse })
+  // directions the machine tilts to, which a 3+2 setup's Adopt offers. Its refusals, and the
+  // directions' asks', are said here while Plan Part is open.
+  const { tilt: tiltAsk, directions: directionAsks } = analyses
+  useEffect(() => {
+    analyses.refusals.current = refuse
+    return () => {
+      analyses.refusals.current = () => {}
+    }
+  }, [analyses.refusals, refuse])
   /** The tilt `setups` need: the add-in's one machine's, with any 3+2 setup; else none. */
   const neededTiltOf = (setups: ReadonlyArray<DraftSetup>) =>
     Math.max(
@@ -408,21 +422,6 @@ export const PlanPart: FC<PlanPartProps> = ({
    */
   const partTilt = neededTilt > 0 ? tiltAsk.standingOf(neededTilt) : 'analyzed'
   const tiltPending = partTilt === 'analyzing' || partTilt === 'unanalyzed'
-  /*
-    A setup or frame made facing a direction Toolpath hasn't analyzed has it analyzed, as the edit
-    is made (quoting's `analyze`, D-49): once, billed, and kept on the part. One made before stays
-    "Not analyzed yet" on its card until its Analyze direction. Quoting asks only for a setup's
-    direction; the add-in asks for a frame's too, so Adopt there offers what Toolpath reads from it.
-  */
-  const directionAsks = useDirectionAsks({
-    partKey,
-    report,
-    directions: inputs.directions,
-    tiltDirections: model.tiltDirections ?? [],
-    tilting: partTilt === 'analyzing',
-    onAnalyzed,
-    refuse,
-  })
   /**
    * Where a folder's own direction stands, as its card shows it: a frame's, or a 3 axis setup's;
    * null for a 3+2 setup, whose tools stay while its own is analyzed, as quoting's do: it reaches

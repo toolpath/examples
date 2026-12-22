@@ -32,7 +32,12 @@ const event = (over: Partial<JobEvent>): JobEvent => ({
   error: null,
   ...over,
 })
-const send = (e: JobEvent) => act(() => listeners.forEach((listener) => listener(e)))
+/** A job event, then the add-in's answer to the job's start, which may come after it. */
+const send = (e: JobEvent) =>
+  act(async () => {
+    listeners.forEach((listener) => listener(e))
+    await Promise.resolve()
+  })
 
 const UNREAD = { reportId: 'r1' }
 const READ = { reportId: 'r2', maxTiltDeg: 90 }
@@ -84,18 +89,18 @@ describe('useTiltAsk', () => {
     expect(addTilt).toHaveBeenCalledTimes(1)
     expect(addTilt).toHaveBeenCalledWith('k', 90)
     expect(result.current.standingOf(90)).toBe('analyzing')
-    send(event({ message: 'Analyzing the part at its tilt' }))
-    send(event({ state: 'done', result: { covered: false, files } }))
+    await send(event({ message: 'Analyzing the part at its tilt' }))
+    await send(event({ state: 'done', result: { covered: false, files } }))
     expect(onAnalyzed).toHaveBeenCalledWith(files)
     expect(result.current.standingOf(90)).toBe('analyzing')
     rerender({ report: READ })
     expect(result.current.standingOf(90)).toBe('analyzed')
   })
 
-  it('fails, saying why, and asks again only by Retry', () => {
+  it('fails, saying why, and asks again only by Retry', async () => {
     const { result, refuse } = hook(UNREAD)
     act(() => result.current.ensure(90))
-    send(event({ state: 'failed', error: 'Toolpath is busy' }))
+    await send(event({ state: 'failed', error: 'Toolpath is busy' }))
     expect(refuse).toHaveBeenCalledWith('Toolpath is busy')
     expect(result.current.standingOf(90)).toBe('failed')
     expect(result.current.refusal).toBe('Toolpath is busy')
@@ -107,20 +112,20 @@ describe('useTiltAsk', () => {
     expect(result.current.refusal).toBeNull()
   })
 
-  it('fails where the report read again still isn’t read for the tilt', () => {
+  it('fails where the report read again still isn’t read for the tilt', async () => {
     const { result, rerender } = hook(UNREAD)
     act(() => result.current.ensure(90))
-    send(event({ state: 'done', result: { covered: false, files } }))
+    await send(event({ state: 'done', result: { covered: false, files } }))
     rerender({ report: { ...UNREAD } })
     expect(result.current.standingOf(90)).toBe('failed')
   })
 
-  it('hears only its own part’s tilt job, and only while it is out', () => {
+  it('hears only its own part’s tilt job, and only while it is out', async () => {
     const { result, onAnalyzed } = hook(UNREAD)
-    send(event({ state: 'done', result: { files } }))
+    await send(event({ state: 'done', result: { files } }))
     act(() => result.current.ensure(90))
-    send(event({ key: 'other', state: 'done', result: { files } }))
-    send(event({ kind: 'directions', state: 'done', result: { files } }))
+    await send(event({ key: 'other', state: 'done', result: { files } }))
+    await send(event({ kind: 'directions', state: 'done', result: { files } }))
     expect(onAnalyzed).not.toHaveBeenCalled()
     expect(result.current.standingOf(90)).toBe('analyzing')
   })

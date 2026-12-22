@@ -1,8 +1,8 @@
 import type { FeatureSheets } from '@toolpath/dfm/model'
-import { type EnginePlan, sameJson } from '@toolpath/plan'
+import { type DirectionsKnown, type EnginePlan, type PlanDirection, sameJson } from '@toolpath/plan'
 import { ArrowLeftIcon, ArrowUUpLeftIcon, ArrowUUpRightIcon } from '@phosphor-icons/react'
 import { Button } from '@toolpath/ui'
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { backend, fetchJson } from '../backend/backend'
 import { timed, timing } from '../backend/diagnostics'
@@ -40,7 +40,9 @@ import { fusionLibrariesOf, planRequestOf, specFeaturesOf } from './request'
 import { useLocalDraft } from './use-local-draft'
 import { afterConfirm, loadBlocked } from './confirm-plan'
 import { JobCard, standInJob } from './job-card'
+import { useDirectionAsks } from './use-direction-asks'
 import { usePartJob } from './use-part-job'
+import { useTiltAsk } from './use-tilt-ask'
 
 /*
   The Plan page of one part once it is analyzed, in steps under one header, each reachable from the
@@ -63,6 +65,10 @@ const NOTHING_UNTICKED: ReadonlySet<string> = new Set()
 
 const SETUPS_CHANGED =
   'Plan didn’t match your Fusion setups, so its folders now start from them. Check Plan, then Confirm plan again.'
+
+/** A part with no inputs read yet: no directions to ask about. */
+const NO_DIRECTIONS: DirectionsKnown = { analyzed: [], discovered: [], pending: false }
+const NO_WAYS: ReadonlyArray<PlanDirection> = []
 
 /** The part's plan (Confirm plan) and Load in Fusion jobs. */
 const PLAN_JOBS: ReadonlyArray<JobKind> = ['plan', 'generate']
@@ -246,6 +252,21 @@ export const PlanPage = ({
       ),
     [report, enginePlan, autoPlan, faceGraph, sheets, units],
   )
+  // The part's further analyses, asked from Plan Part but kept here, as Review and Settings take
+  // its place: a job that ends meanwhile is still read, and its direction not asked for again.
+  const refusals = useRef<(text: string) => void>(() => {})
+  const refuse = useCallback((text: string) => refusals.current(text), [])
+  const tiltAsk = useTiltAsk({ partKey: files.key, report, onAnalyzed, refuse })
+  const directionAsks = useDirectionAsks({
+    partKey: files.key,
+    report,
+    directions: inputs?.directions ?? NO_DIRECTIONS,
+    tiltDirections: inputs?.model.tiltDirections ?? NO_WAYS,
+    tilting: tiltAsk.running,
+    onAnalyzed,
+    refuse,
+  })
+  const analyses = { tilt: tiltAsk, directions: directionAsks, refusals }
   // Next starts fresh (`freshDraft`): the draft kept for the part isn't reopened, only its inputs;
   // unless the part is sent as it was before (`start.resume`, `resumesKept`): then its kept draft
   // reopens as it was, folders and edits, on Plan, or on Review where Settings' Review tab opened it
@@ -886,9 +907,8 @@ export const PlanPage = ({
           ) : (
             <PlanPart
               name={files.name ?? 'Part'}
-              partKey={files.key}
               report={report}
-              onAnalyzed={onAnalyzed}
+              analyses={analyses}
               inputs={inputs}
               enginePlan={enginePlan}
               autoPlan={autoPlan}

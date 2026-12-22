@@ -38,7 +38,12 @@ const event = (over: Partial<JobEvent>): JobEvent => ({
   error: null,
   ...over,
 })
-const send = (e: JobEvent) => act(() => listeners.forEach((listener) => listener(e)))
+/** A job event, then the add-in's answer to the job's start, which may come after it. */
+const send = (e: JobEvent) =>
+  act(async () => {
+    listeners.forEach((listener) => listener(e))
+    await Promise.resolve()
+  })
 
 const UP: PlanDirection = { x: 0, y: 0, z: 1 }
 const SIDE: PlanDirection = { x: 1, y: 0, z: 0 }
@@ -120,7 +125,7 @@ describe('useDirectionAsks', () => {
     expect(result.current.standingOf(TILT)).toBe('analyzed')
   })
 
-  it('asks once, is analyzing until the report read again lists the direction', () => {
+  it('asks once, is analyzing until the report read again lists the direction', async () => {
     const { result, rerender, onAnalyzed } = hook()
     expect(result.current.standingOf(FACE)).toBe('unanalyzed')
     act(() => result.current.analyze(FACE))
@@ -128,8 +133,8 @@ describe('useDirectionAsks', () => {
     expect(addDirections).toHaveBeenCalledTimes(1)
     expect(addDirections).toHaveBeenCalledWith('k', [FACE])
     expect(result.current.standingOf(FACE)).toBe('analyzing')
-    send(event({ message: 'Analyzing the new direction' }))
-    send(event({ state: 'done', result: { partId: 'p', preparationId: 'prep-2', files } }))
+    await send(event({ message: 'Analyzing the new direction' }))
+    await send(event({ state: 'done', result: { partId: 'p', preparationId: 'prep-2', files } }))
     expect(onAnalyzed).toHaveBeenCalledWith(files)
     expect(result.current.standingOf(FACE)).toBe('analyzing')
     rerender({
@@ -151,22 +156,22 @@ describe('useDirectionAsks', () => {
     expect(result.current.standingOf(ODD)).toBe('analyzing')
   })
 
-  it('sends what is asked while a job is out together once it ends', () => {
+  it('sends what is asked while a job is out together once it ends', async () => {
     const { result } = hook()
     act(() => result.current.analyze(FACE))
     act(() => result.current.analyze(ODD))
     act(() => result.current.analyze({ ...ODD, x: 1e-9 }))
     expect(addDirections).toHaveBeenCalledTimes(1)
     expect(result.current.standingOf(ODD)).toBe('analyzing')
-    send(event({ state: 'done', result: { files } }))
+    await send(event({ state: 'done', result: { files } }))
     expect(addDirections).toHaveBeenCalledTimes(2)
     expect(addDirections).toHaveBeenLastCalledWith('k', [ODD, { ...ODD, x: 1e-9 }])
   })
 
-  it('fails, saying why, and asks again only by Retry', () => {
+  it('fails, saying why, and asks again only by Retry', async () => {
     const { result, refuse } = hook()
     act(() => result.current.analyze(FACE))
-    send(event({ state: 'failed', error: 'Toolpath is busy' }))
+    await send(event({ state: 'failed', error: 'Toolpath is busy' }))
     expect(refuse).toHaveBeenCalledWith('Toolpath is busy')
     expect(result.current.standingOf(FACE)).toBe('failed')
     expect(result.current.refusalOf(FACE)).toBe('Toolpath is busy')
@@ -178,10 +183,10 @@ describe('useDirectionAsks', () => {
     expect(result.current.refusalOf(FACE)).toBeNull()
   })
 
-  it('fails where the report read again still doesn’t list the direction', () => {
+  it('fails where the report read again still doesn’t list the direction', async () => {
     const { result, rerender } = hook()
     act(() => result.current.analyze(FACE))
-    send(event({ state: 'done', result: { files } }))
+    await send(event({ state: 'done', result: { files } }))
     rerender({
       report: AFTER,
       directions: known([UP, SIDE]),
@@ -220,12 +225,24 @@ describe('useDirectionAsks', () => {
     expect(result.current.refusalOf(near)).toBe(NEAR_KNOWN)
   })
 
-  it('hears only its own part’s directions job, and only while it is out', () => {
+  it('hears only the job it started: another of the part’s, ending first, is not its own', async () => {
+    addDirections.mockReturnValueOnce(Promise.resolve({ job: 'd2' }))
     const { result, onAnalyzed } = hook()
-    send(event({ state: 'done', result: { files } }))
     act(() => result.current.analyze(FACE))
-    send(event({ key: 'other', state: 'done', result: { files } }))
-    send(event({ kind: 'tilt', state: 'done', result: { files } }))
+    // A job from before, as one left running when the palette was opened again.
+    await send(event({ job: 'd1', state: 'done', result: { files } }))
+    expect(onAnalyzed).not.toHaveBeenCalled()
+    expect(result.current.standingOf(FACE)).toBe('analyzing')
+    await send(event({ job: 'd2', state: 'done', result: { files } }))
+    expect(onAnalyzed).toHaveBeenCalledWith(files)
+  })
+
+  it('hears only its own part’s directions job, and only while it is out', async () => {
+    const { result, onAnalyzed } = hook()
+    await send(event({ state: 'done', result: { files } }))
+    act(() => result.current.analyze(FACE))
+    await send(event({ key: 'other', state: 'done', result: { files } }))
+    await send(event({ kind: 'tilt', state: 'done', result: { files } }))
     expect(onAnalyzed).not.toHaveBeenCalled()
     expect(result.current.standingOf(FACE)).toBe('analyzing')
   })

@@ -67,6 +67,8 @@ export interface TiltAsk {
   retry: (tilt: number) => void
   /** The last refusal of the ask, until it is asked again. */
   refusal: string | null
+  /** The ask is out, or its report still to be read: what other analyses of the part wait for. */
+  running: boolean
 }
 
 export const useTiltAsk = ({
@@ -112,5 +114,6 @@ export const useTiltAsk = ({
     },
     retry: send,
     refusal: asked?.state === 'failed' ? asked.refusal : null,
+    running: asked !== null && tiltStanding(asked.tilt, report, asked) === 'analyzing',
   }
 }

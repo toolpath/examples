@@ -182,6 +182,26 @@ class TestPreparePart:
         engine_jobs.add_directions(client, cache, d, fake_download)
         assert client.calls[0] == ('analyze', 'part-1', d)
 
+    def test_add_directions_asks_only_for_those_the_part_has_not_been_analyzed_from(self, cache):
+        # Billed: one the cached report lists already, analyzed by an ask the palette lost track of
+        # (its job ended while Plan was closed), is not analyzed again.
+        engine_jobs.prepare_part(FakeClient(), cache, fake_download)
+        side, up = {'x': 1, 'y': 0, 'z': 0}, {'x': 0, 'y': 0, 'z': 1}
+        new = {'x': 0, 'y': 0.7071067811865476, 'z': 0.7071067811865476}
+
+        def listed(*directions):
+            report = cache.read_json(PartCache.REPORT)
+            cache.write_json({**report, 'candidateDirections': list(directions)}, PartCache.REPORT)
+        listed(up, side)
+        client = FakeClient()
+        engine_jobs.add_directions(client, cache, [side, new], fake_download)
+        assert client.calls[0] == ('analyze', 'part-1', [new])
+        listed(up, side, new)
+        client = FakeClient()
+        out = engine_jobs.add_directions(client, cache, [side], fake_download)
+        assert client.calls == []
+        assert out == {'partId': 'part-1', 'preparationId': 'prep-1'}
+
     def test_add_tilt_analyzes_the_part_at_the_tilt_and_keeps_its_report(self, cache):
         engine_jobs.prepare_part(FakeClient(), cache, fake_download)
         client = FakeClient()
@@ -418,6 +438,16 @@ class TestJobRunner:
         c = runner.start('prepare', 'other', lambda p: None)
         gate.set()
         assert a == b and a != c
+
+    def test_a_job_that_queues_is_its_own_while_another_of_its_kind_runs(self):
+        # Two asks for directions are two jobs, each heard by its own id: the second runs after the
+        # first (`engine_jobs._one_analysis`), not folded into it with its directions dropped.
+        gate = threading.Event()
+        runner = jobs.JobRunner(lambda e: None)
+        a = runner.start('directions', 'k', lambda p: gate.wait(5), queue=True)
+        b = runner.start('directions', 'k', lambda p: None, queue=True)
+        gate.set()
+        assert a != b
 
 
 class TestGenerate:
