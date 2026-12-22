@@ -266,13 +266,36 @@ describe('Review’s program panel: a 3+2 setup’s frames', () => {
     expect([...painted].sort()).toEqual(['hold:0', 'setup:2'])
   })
 
-  it('ticks or clears every frame’s operations by the setup’s tick', () => {
+  it('ticks every frame’s operations by a partly ticked setup’s tick', () => {
     const onUnticked = vi.fn()
     render(<HeldPanel unticked={new Set(['action:1:0'])} onUnticked={onUnticked} />)
     const tick = screen.getByRole('checkbox', { name: 'Load Setup 2' })
     expect(tick.getAttribute('aria-checked')).toBe('mixed')
     fireEvent.click(tick)
     expect(onUnticked).toHaveBeenCalledWith(new Set())
+  })
+
+  it('clears its frames’ operations by the setup’s tick, and no other setup’s', () => {
+    const onUnticked = vi.fn()
+    render(<HeldPanel onUnticked={onUnticked} />)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Load Setup 2' }))
+    expect(onUnticked).toHaveBeenCalledWith(new Set(['action:0:0', 'action:0:1', 'action:1:0']))
+  })
+
+  it('ticks one frame’s operations by its own tick, and no other frame’s', () => {
+    const onUnticked = vi.fn()
+    const all = new Set(['action:0:0', 'action:0:1', 'action:1:0', 'action:2:0'])
+    render(<HeldPanel unticked={all} onUnticked={onUnticked} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Setup 2' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Load Setup 2 Frame 2' }))
+    expect(onUnticked).toHaveBeenCalledWith(new Set(['action:0:0', 'action:0:1', 'action:2:0']))
+  })
+
+  it('selects the setup by its row, as a folder is selected', () => {
+    const onSelect = vi.fn()
+    render(<HeldPanel onSelect={onSelect} />)
+    fireEvent.click(screen.getByRole('button', { name: /^Setup 2/ }))
+    expect(onSelect).toHaveBeenCalledWith(new Set(['hold:0']))
   })
 
   it('opens the setup and the frame holding the selection, and moves through them with Down', () => {

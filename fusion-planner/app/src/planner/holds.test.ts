@@ -226,6 +226,44 @@ describe('frames from Add frames, loaded into Fusion', () => {
       },
     ])
   })
+
+  it('names the frames of a 3+2 setup made only by Add frames the same in Review as in Fusion', () => {
+    // A 3+2 setup with nothing in its own way: two faces' frames added, then a feature in each.
+    const pick = (region: number) => ({
+      axis: TILT,
+      from: 'plane' as const,
+      flipped: false,
+      region,
+    })
+    const empty = play(
+      emptyDraft(),
+      { kind: 'addSetup', direction: UP, id: 'a' },
+      { kind: 'setProcess', setupId: 'a', process: '3+2', processes: SETUP_PROCESSES },
+    )
+    const staged = stageFace(stageFace([], { direction: TILT, pick: pick(1) }), {
+      direction: BACK,
+      pick: pick(2),
+    })
+    const after = play(
+      empty,
+      ...stagedActions(staged, 'a'),
+      adopt('a', TILT, 'hole2'),
+      adopt('a', BACK, 'slot3'),
+    )
+    const [hold] = fusionLayoutOf(after.setups).holds
+    // Toolpath is told the setup's own way too, though nothing is cut from it.
+    const planned = statedSetupsOf(after.setups).map((each, idx) => ({
+      idx,
+      statedSetup: idx,
+      direction: each.setup.direction,
+    }))
+    const review = planned.map(reviewFoldersOf(after.setups, planned))
+    // Its own way is no frame: its frames are the two added, Frame 1 and Frame 2, in both. Fusion
+    // puts the own way's operations in the setup itself; Review lists them as the setup's own.
+    expect(hold?.folders).toEqual([null, 'Frame 1', 'Frame 2'])
+    expect(review.map((folder) => folder?.name)).toEqual(['Setup 1', 'Frame 1', 'Frame 2'])
+    expect(review.every((folder) => folder?.hold?.name === 'Setup 1')).toBe(true)
+  })
 })
 
 describe('reviewFoldersOf', () => {
@@ -303,5 +341,15 @@ describe('reviewFoldersOf', () => {
         { statedSetup: 1, direction: SIDE },
       ]),
     ).toEqual([{ name: 'Frame 3', hold }, null])
+  })
+
+  it('lists a 3+2 setup cutting only from its own way as the setup over its one Frame 1', () => {
+    const own = setup('Op 30', UP, { process: '3+2', features: [{ tag: 'hole1' }] })
+    const planned = [{ idx: 0, statedSetup: 0, direction: UP }]
+    expect(planned.map(reviewFoldersOf([own], planned))).toEqual([
+      { name: 'Frame 1', hold: { id: 'Op 30', name: 'Op 30', direction: UP } },
+    ])
+    // Fusion loads it as a setup of its own, no folder: one direction is no hold.
+    expect(fusionLayoutOf([own]).holds).toEqual([])
   })
 })

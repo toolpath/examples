@@ -185,6 +185,34 @@ describe('a 3+2 setup’s frames', () => {
     ])
     expect(leaveOutOf(setups, new Set(['action:1:1']))).toEqual([[1, 1]])
   })
+
+  it('keys each of two 3+2 setups by its own first frame, a 3 axis setup between them', () => {
+    // Setup 2's frames (idx 0, 1), Setup 1 (idx 2, 3 axis), then Setup 3's frames (idx 3, 4).
+    const other = { id: 'Op 30', name: 'Setup 3', direction: { x: 0, y: -1, z: 0 } }
+    const five: PlanForOperations = {
+      ...plan,
+      setups: [
+        ...three.setups,
+        { ...plan.setups[1]!, idx: 3, statedSetup: 3 },
+        { ...plan.setups[1]!, idx: 4, direction: { x: 0.5, y: -0.866, z: 0 }, statedSetup: 4 },
+      ],
+    }
+    const both = operationsOf(five, 'mm', (setup) =>
+      setup.statedSetup === 2
+        ? { name: 'Setup 1', hold: null }
+        : setup.statedSetup! < 2
+          ? { name: `Frame ${setup.statedSetup! + 1}`, hold: held }
+          : { name: `Frame ${setup.statedSetup! - 2}`, hold: other },
+    )
+    expect(both.map((setup) => [setup.key, setup.name, setup.hold?.key ?? null])).toEqual([
+      ['setup:0', 'Frame 1', 'hold:0'],
+      ['setup:1', 'Frame 2', 'hold:0'],
+      ['setup:2', 'Setup 1', null],
+      ['setup:3', 'Frame 1', 'hold:3'],
+      ['setup:4', 'Frame 2', 'hold:3'],
+    ])
+    expect(both[3]!.hold).toEqual({ key: 'hold:3', name: 'Setup 3', direction: other.direction })
+  })
 })
 
 describe('directionLabel', () => {

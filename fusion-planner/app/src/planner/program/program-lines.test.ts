@@ -274,4 +274,41 @@ describe('programLines: a 3+2 setup’s frames', () => {
     )
     expect(lines[0]).toMatchObject({ sourceKey: 'hold:0', durationSeconds: null })
   })
+
+  it('puts each of two 3+2 setups over its own frames, a 3 axis setup between them', () => {
+    // Setup 2's frame (idx 0), Setup 1 (idx 1, 3 axis), Setup 3's frame (idx 2), each with
+    // `plan`'s second setup's one operation.
+    const one = plan.setups[1]!
+    const five: ProgramPlanInput = {
+      setups: [
+        { ...one, idx: 0 },
+        { ...one, idx: 1 },
+        { ...one, idx: 2 },
+      ],
+    }
+    const other = { id: 'Op 30', name: 'Setup 3', direction: { x: 0, y: -1, z: 0 } }
+    const folders = operationsOf(five, 'mm', (setup) =>
+      setup.idx === 1
+        ? { name: 'Setup 1', hold: null }
+        : { name: 'Frame 1', hold: setup.idx === 0 ? hold : other },
+    )
+    const { lines } = programLines(folders, five, null, new Set())
+    expect(lines.map((line) => [line.type, line.sourceKey, line.parentSourceKey])).toEqual([
+      ['setup', 'hold:0', 'group:machining'],
+      ['setup', 'setup:0', 'hold:0'],
+      ['action', 'action:0:0', 'setup:0'],
+      ['setup', 'setup:1', 'group:machining'],
+      ['action', 'action:1:0', 'setup:1'],
+      ['setup', 'hold:2', 'group:machining'],
+      ['setup', 'setup:2', 'hold:2'],
+      ['action', 'action:2:0', 'setup:2'],
+    ])
+    expect(lines.filter((line) => line.type === 'setup').map((line) => line.name)).toEqual([
+      'Setup 2',
+      'Frame 1',
+      'Setup 1',
+      'Setup 3',
+      'Frame 1',
+    ])
+  })
 })
