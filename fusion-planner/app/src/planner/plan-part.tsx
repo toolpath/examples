@@ -2128,6 +2128,8 @@ export const PlanPart: FC<PlanPartProps> = ({
     })
     switch (step.kind) {
       case 'refuse':
+        // The prompt for an earlier face goes with it, as quoting's does before a refusal.
+        setFramePrompt(null)
         refuse(step.words)
         return
       case 'show':
