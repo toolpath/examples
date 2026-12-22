@@ -46,18 +46,6 @@ export const frameDirections = (
 ): Array<PlanDirection> => [...model.candidateDirections, ...(model.tiltDirections ?? [])]
 
 /**
- * The way a frame faces for a face clicked on a 3+2 setup's card (quoting's `quickFrame`), or a
- * Tool Z picked for one: the face's own axis snapped to `directions` (`frameDirections`: those
- * analyzed or detected, then the tilt's), else the axis itself, a direction the part has no features from
- * yet. Such a frame has its direction analyzed as it is added (`useDirectionAsks`); the setup's
- * reach refuses a way its machine can't tilt to.
- */
-export const frameWayOf = (
-  axis: PlanDirection,
-  directions: ReadonlyArray<PlanDirection>,
-): PlanDirection => matchDirection(directions, axis).direction
-
-/**
  * The frames listed on 3+2 setup `setup`'s card that still stand on the draft's `setups`: a setup
  * to move in that is still there and 3 axis, a frame to remove that the setup still has, a new
  * frame facing a way it still has none. One the draft lost under the list (an undo, a row removed
@@ -115,7 +103,9 @@ export type QuickFrameStep =
 
 /**
  * A click on a face of 3+2 setup `setup`'s card (quoting's `quickFrame`): the face's own axis (a
- * flat face's normal, a round one's axis) snapped to the frame `directions` (`frameWayOf`), then
+ * flat face's normal, a round one's axis) snapped to the frame `directions`, exactly as served, else
+ * the axis itself, a direction the part has no features from yet (asked for as the frame is added,
+ * `useDirectionAsks`); then
  * the frame it would list checked against the frames the setup has, the setups listed to move in,
  * the setups that could, and Confirm's own check (`refusalOf`, which refuses one past the
  * machine's tilt).
@@ -147,7 +137,7 @@ export const quickFrameStep = ({
   if (!faceAxis) {
     return { kind: 'refuse', words: NO_FACE_AXIS }
   }
-  const way = frameWayOf(faceAxis.direction, directions)
+  const way = matchDirection(directions, faceAxis.direction).direction
   const facing = (direction: PlanDirection | null) =>
     direction !== null && matchDirection([direction], way).index >= 0
   const had = frameDirectionsOf(setup).find(facing)

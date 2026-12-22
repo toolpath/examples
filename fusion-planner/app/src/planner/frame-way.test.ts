@@ -2,6 +2,7 @@ import {
   type DraftAction,
   type DraftSetup,
   frameDirectionsOf,
+  matchDirection,
   type PlanDirection,
   SETUP_PROCESSES,
 } from '@toolpath/plan'
@@ -14,7 +15,6 @@ import { type ClickContext, hoverRegions } from '../quoting/plan/region-session'
 import {
   addFramesFooter,
   frameDirections,
-  frameWayOf,
   heldForTilt,
   hoverLit,
   liveStaged,
@@ -50,21 +50,11 @@ const held = setup('Op 20', up, {
 })
 const pick = (region: number) => ({ axis: side, from: 'plane' as const, flipped: false, region })
 
-describe('frameWayOf', () => {
-  const part = frameDirections({ candidateDirections: [side, up] })
-
-  it('snaps a face a hair off one of the part’s directions to it, exactly as served', () => {
-    expect(frameWayOf({ x: 0.0005, y: 0, z: 1 }, part)).toBe(up)
-  })
-
-  it('snaps to a tilt direction the part was read at its tilt for, as quoting’s quickFrame does', () => {
+describe('frameDirections', () => {
+  it('holds the tilt directions the part was read at its tilt for, as quoting’s quickFrame snaps to', () => {
     const model = { candidateDirections: [side, up], tiltDirections: [tilted] }
     expect(frameDirections(model)).toEqual([side, up, tilted])
-    expect(frameWayOf({ x: 0, y: 0.5001, z: 0.866 }, frameDirections(model))).toBe(tilted)
-  })
-
-  it('faces a face no direction is read from yet by the face’s own axis: a frame asks no analysis', () => {
-    expect(frameWayOf({ x: 0, y: 2, z: 0 }, part)).toEqual({ x: 0, y: 1, z: 0 })
+    expect(frameDirections({ candidateDirections: [side, up] })).toEqual([side, up])
   })
 })
 
@@ -107,10 +97,10 @@ describe('a frame listed while the tilt analysis runs', () => {
   const raw = { x: 0, y: Math.sin(Math.PI / 6 + lean), z: Math.cos(Math.PI / 6 + lean) }
   const before = frameDirections({ candidateDirections: [side, up] })
   const after = frameDirections({ candidateDirections: [side, up], tiltDirections: [tilted] })
-  const listed = frameWayOf(raw, before)
+  const listed = matchDirection(before, raw).direction
   const staged: Array<StagedFrame> = [
     { kind: 'face', direction: listed, pick: pick(4) },
-    { kind: 'face', direction: frameWayOf(tilted, before), pick: pick(5) },
+    { kind: 'face', direction: matchDirection(before, tilted).direction, pick: pick(5) },
   ]
 
   it('faces the tilt direction once it lands, not a near copy analyzed apart', () => {
