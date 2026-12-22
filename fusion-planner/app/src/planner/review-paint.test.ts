@@ -9,7 +9,7 @@ import { planFoldersOf } from './holds'
 import { emptyDraft } from './local-draft'
 import { operationsOf } from './operations'
 import { partInputsOf } from './part-inputs'
-import { resultIdOf, reviewColorsOf, reviewOpenId } from './review-paint'
+import { resultIdOf, reviewColorsOf, reviewHatchesOf, reviewOpenId } from './review-paint'
 
 /*
   Review painted as quoting's Review Plan paints it, on a part read from up and from the back, with
@@ -106,21 +106,23 @@ const enginePlan: EnginePlan = {
   ],
 }
 
-/** Review's page as `review-plan.tsx` reads it. */
+/** Review's page of Toolpath's `plan` as `review-plan.tsx` reads it. */
 const shown = customView(saved, model.features)
-const page = planDetails({
-  draft: { ...shown.draft!, kernelVersion: model.kernelVersion },
-  saved: { ...customView(saved, []).draft!, changed: false },
-  plan: enginePlan,
-  part: inputs.planPart,
-  analysis: {
-    regions: model.regions,
-    features: shown.features,
-    kernelVersion: model.kernelVersion,
-    directions: inputs.directions,
-  },
-  planIsOfSaved: true,
-})
+const pageOf = (plan: EnginePlan) =>
+  planDetails({
+    draft: { ...shown.draft!, kernelVersion: model.kernelVersion },
+    saved: { ...customView(saved, []).draft!, changed: false },
+    plan,
+    part: inputs.planPart,
+    analysis: {
+      regions: model.regions,
+      features: shown.features,
+      kernelVersion: model.kernelVersion,
+      directions: inputs.directions,
+    },
+    planIsOfSaved: true,
+  })
+const page = pageOf(enginePlan)
 const results = page.results
 const operations = operationsOf(enginePlan, 'mm', planFoldersOf(saved.setups, enginePlan.setups))
 const colors = reviewColorsOf(
@@ -219,5 +221,28 @@ describe('Review paint, as quoting’s Review Plan paints', () => {
   it('hatches no face that only one row takes', () => {
     const { faces, shared } = page.faces({ tab: 'results', openId: null, everyFrame: true })
     expect(hatchPlan(faces, shared, colors.colorOf)).toEqual([])
+  })
+})
+
+describe('Review hatches, as quoting’s Review Plan draws them: under Directions alone', () => {
+  // Setup 1 also cuts slot3, from its frame on the back: face 2 is taken by two rows.
+  const [first, second] = enginePlan.setups
+  const sharing = pageOf({
+    ...enginePlan,
+    setups: [{ ...first!, actions: [...first!.actions, action(2, BACK, 'slot3')] }, second!],
+  })
+  const hatches = (mode: ViewMode, key: string | null) =>
+    reviewHatchesOf(sharing, mode, reviewOpenId(key, operations, sharing.results), colors.colorOf)
+
+  it('hatches a face two rows take under Directions', () => {
+    expect(hatches('directions', null).map((hatch) => hatch.region)).toEqual([2])
+  })
+
+  it('hatches nothing under Selected, Not Machined or DFM, a folder selected or none', () => {
+    for (const mode of ['selected', 'notMachined', 'dfm'] as const) {
+      expect(hatches(mode, null)).toEqual([])
+      expect(hatches(mode, 'hold:0')).toEqual([])
+      expect(hatches(mode, folderOf(BACK).key)).toEqual([])
+    }
   })
 })

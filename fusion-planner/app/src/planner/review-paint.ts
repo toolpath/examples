@@ -1,5 +1,6 @@
 import {
   type DraftSetup,
+  type PlanDetails,
   type PlanDirection,
   type PlanSetupView,
   type ResultsSetupView,
@@ -7,7 +8,11 @@ import {
 } from '@toolpath/plan'
 import { DIRECTION_COLORS } from '@toolpath/viewer'
 
+import type { DirectionColorOf } from '../quoting/plan/face-colors'
+import { hatchPlan } from '../quoting/plan/plan-paint'
 import { reviewRowSetups, rowColorReader, type RowColorReader } from '../quoting/plan/row-colors'
+import type { ViewMode } from '../quoting/plan/view-mode'
+import type { RegionHatchInput } from '../quoting/viewer/region-hatch'
 import type { SetupOperations } from './operations'
 
 /*
@@ -90,3 +95,22 @@ export const resultIdOf = (
   results: Pick<ReviewResults, 'setups'>,
   setup: number,
 ): string | undefined => results.setups.find((each) => each.idx === setup)?.id
+
+/**
+ * Review's hatches, as quoting's Review Plan draws them: under Directions alone, each other row that
+ * takes a face, as lines across it in that row's colour (`hatchPlan`). Selected, Not Machined and
+ * DFM draw none (quoting's D-63: Selected paints no folder but the open one's, plain). Said here
+ * rather than left to the plan package, which lists no shared face but for every frame.
+ */
+export const reviewHatchesOf = (
+  page: Pick<PlanDetails, 'faces'>,
+  mode: ViewMode,
+  openId: string | null,
+  colorOf: DirectionColorOf,
+): Array<RegionHatchInput> => {
+  if (mode !== 'directions') {
+    return []
+  }
+  const { faces, shared } = page.faces({ tab: 'results', openId, everyFrame: true })
+  return hatchPlan(faces, shared, colorOf)
+}

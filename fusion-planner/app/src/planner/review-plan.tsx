@@ -30,7 +30,7 @@ import { frameRequestFor } from '../quoting/plan/feature-view'
 import { NotMachinedList, type RowGroup } from '../quoting/plan/not-machined-list'
 import { NotMachinedPanel } from '../quoting/plan/plan-tools'
 import type { NotMachinedReason } from '../quoting/plan/plan-words'
-import { hatchPlan, paintPlan } from '../quoting/plan/plan-paint'
+import { paintPlan } from '../quoting/plan/plan-paint'
 import { customView } from '../quoting/plan/region-view'
 import {
   selectionColorsOf,
@@ -50,7 +50,7 @@ import {
 import { ProgramView } from './program/program-view'
 import { useProgram } from './program/use-program'
 import { rowRules } from './program/program-rules'
-import { resultIdOf, reviewColorsOf, reviewOpenId } from './review-paint'
+import { resultIdOf, reviewColorsOf, reviewHatchesOf, reviewOpenId } from './review-paint'
 import { type ListRow, listRowsOf, rowOfRegion } from './review-rows'
 import { checkGeometry, type CheckPlanInput, checkTimes, ruleFlags } from './rule-check'
 import { rulesChecked } from './rule-sets'
@@ -412,15 +412,11 @@ export const ReviewPlan: FC<ReviewPlanProps> = ({
     [ignoredFaces],
   )
   const regionHighlights = ignoredShowing ? ignoredPaint : paint
-  // What other setups and frames take too, as lines across the part in their colours (`hatchPlan`).
-  const hatches = useMemo(() => {
-    const { faces, shared } = page.faces({
-      tab: 'results',
-      openId: openResultId,
-      everyFrame: paintMode === 'directions',
-    })
-    return hatchPlan(faces, shared, rowColors.colorOf)
-  }, [page, paintMode, openResultId, rowColors])
+  // Under Directions, what other setups and frames take too, as lines in their colours.
+  const hatches = useMemo(
+    () => reviewHatchesOf(page, paintMode, openResultId, rowColors.colorOf),
+    [page, paintMode, openResultId, rowColors],
+  )
   // Not Machined: what the plan leaves and what is selected, alone; else a feature isolated.
   const isolated = useMemo(() => {
     if (paintMode === 'notMachined') {
