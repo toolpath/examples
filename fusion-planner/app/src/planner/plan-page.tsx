@@ -70,6 +70,10 @@ const SETUPS_CHANGED =
 const NO_DIRECTIONS: DirectionsKnown = { analyzed: [], discovered: [], pending: false }
 const NO_WAYS: ReadonlyArray<PlanDirection> = []
 
+/** Said while Confirm plan waits for the part's analyses (`PartAnalyses`) to come in. */
+export const ANALYZING_FIRST =
+  'Toolpath is analyzing the part: Confirm plan once its new features are in.'
+
 /** The part's plan (Confirm plan) and Load in Fusion jobs. */
 const PLAN_JOBS: ReadonlyArray<JobKind> = ['plan', 'generate']
 /** Toolpath's own plan (`auto-plan.ts`), for Auto plan and Auto folders. */
@@ -267,6 +271,9 @@ export const PlanPage = ({
     refuse,
   })
   const analyses = { tilt: tiltAsk, directions: directionAsks, refusals }
+  // Confirm plan waits for them: a plan made meanwhile would read the part as it was, and could
+  // name a direction Toolpath has no features of yet.
+  const analyzing = tiltAsk.running || !directionAsks.settled
   // Next starts fresh (`freshDraft`): the draft kept for the part isn't reopened, only its inputs;
   // unless the part is sent as it was before (`start.resume`, `resumesKept`): then its kept draft
   // reopens as it was, folders and edits, on Plan, or on Review where Settings' Review tab opened it
@@ -715,6 +722,7 @@ export const PlanPage = ({
 
   const status =
     refusal ??
+    (analyzing ? ANALYZING_FIRST : null) ??
     jobWords(job) ??
     loadedWords(job) ??
     readError ??
@@ -754,7 +762,7 @@ export const PlanPage = ({
         variant="success"
         size="md"
         isLoading={confirming}
-        disabled={busy || confirming}
+        disabled={busy || confirming || analyzing}
         onClick={() => void confirmPlan()}
       >
         Confirm plan

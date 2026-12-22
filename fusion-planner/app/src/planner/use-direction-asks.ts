@@ -87,6 +87,11 @@ export interface DirectionAsks {
   standingOf: (direction: PlanDirection) => DirectionStanding
   /** The last refusal of a direction's ask, until it is asked again. */
   refusalOf: (direction: PlanDirection) => string | null
+  /**
+   * Every ask in: none waiting, out, or done with the report still to be read again. Confirm plan
+   * waits for it, as quoting's Apply does, so a plan never names a direction not analyzed yet.
+   */
+  settled: boolean
 }
 
 export const useDirectionAsks = ({
@@ -231,6 +236,9 @@ export const useDirectionAsks = ({
       }
     },
     standingOf,
+    settled: Object.values(asked).every(
+      (each) => each.state === 'failed' || (each.state === 'done' && each.report !== report),
+    ),
     refusalOf: (direction) => {
       const was = asked[directionKey(direction)]
       return was?.state === 'failed' ? was.refusal : null

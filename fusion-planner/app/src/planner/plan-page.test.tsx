@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { JobEvent, PartFiles } from '../backend/types'
 import { UnitsProvider } from '../quoting/common/units-context'
 import type { PlanPartProps } from './plan-part'
-import { PlanPage } from './plan-page'
+import { ANALYZING_FIRST, PlanPage } from './plan-page'
 import type { PartSettings } from './settings'
 
 /*
@@ -117,8 +117,7 @@ describe('PlanPage', () => {
     planPart = null
   })
 
-  it('reads the part again when a direction’s job ends while Settings is open', async () => {
-    const onAnalyzed = vi.fn(() => Promise.resolve())
+  const page = (onAnalyzed = vi.fn(() => Promise.resolve())) =>
     render(
       <UnitsProvider>
         <PlanPage
@@ -132,6 +131,10 @@ describe('PlanPage', () => {
         />
       </UnitsProvider>,
     )
+
+  it('reads the part again when a direction’s job ends while Settings is open', async () => {
+    const onAnalyzed = vi.fn(() => Promise.resolve())
+    page(onAnalyzed)
     expect(screen.getByText('Plan Part')).toBeTruthy()
     act(() => planPart!.analyses.directions.analyze([SIDE]))
     expect(addDirections).toHaveBeenCalledWith('k', [SIDE])
@@ -139,5 +142,16 @@ describe('PlanPage', () => {
     expect(screen.queryByText('Plan Part')).toBeNull()
     await send(event({ state: 'done', result: { files } }))
     expect(onAnalyzed).toHaveBeenCalledWith(files)
+  })
+
+  it('holds Confirm plan while the part is analyzed, as quoting’s Apply waits for its directions', async () => {
+    page()
+    const confirm = screen.getByRole('button', { name: 'Confirm plan' })
+    expect(confirm).not.toBeDisabled()
+    act(() => planPart!.analyses.directions.analyze([SIDE]))
+    expect(confirm).toBeDisabled()
+    expect(planPart!.status).toBe(ANALYZING_FIRST)
+    await send(event({ state: 'failed', error: 'Toolpath is busy' }))
+    expect(confirm).not.toBeDisabled()
   })
 })
