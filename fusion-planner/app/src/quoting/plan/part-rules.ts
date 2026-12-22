@@ -1,5 +1,10 @@
 import {
+  type DraftDefaults,
+  type MachineProcess,
+  type MaxTiltOf,
+  type ProcessesOf,
   type PlanDirection,
+  SETUP_PROCESSES,
   planFeaturesOf,
   type PlanRules,
   sameDirection,
@@ -8,25 +13,50 @@ import {
 } from '@toolpath/plan'
 import { directionIndexOf, type PartModel } from '@toolpath/viewer'
 
+import type { AssemblyDefaults } from '../api'
 import type { FaceGraph } from './face-path'
-import { nameFolder } from './plan-words'
 
 /** A feature's direction as the part's own candidate token: Toolpath compares directions bit for bit. */
 export const candidateDirectionOf = (
   model: PartModel | null,
   direction: PlanDirection,
-): PlanDirection =>
-  (model && model.candidateDirections[directionIndexOf(model, direction)]) ?? direction
+): PlanDirection => model?.candidateDirections[directionIndexOf(model, direction)] ?? direction
+
+/**
+ * What a setup added first is made with (`PlanRules.defaults`): the assembly's defaults, a vise
+ * where it holds no workholding and no machine where it holds none, and the first process its
+ * machine runs (`processes`; 3 axis with no machine, or one not listed). A machine known to run
+ * none of them is left out: no machine, 3 axis. A machine running 3+2 alone holds the part in a vise
+ * where the defaults say a vacuum table, which tilts none.
+ */
+export const draftDefaultsOf = (
+  defaults: AssemblyDefaults | null | undefined,
+  processes: ReadonlyArray<MachineProcess> | null = null,
+): DraftDefaults => {
+  const process = SETUP_PROCESSES.find((each) => processes?.includes(each) ?? true)
+  const held = defaults?.workholding ?? 'syntheticVise'
+  return {
+    machineProfileId: process ? (defaults?.machineProfileId ?? '') : '',
+    toolCrib: defaults?.toolCrib ?? [],
+    workholding: held === 'vacuumTable' && process === '3+2' ? 'syntheticVise' : held,
+    process: process ?? '3axis',
+  }
+}
+
+/** The defaults of an assembly that sets none. */
+export const NO_DEFAULTS: DraftDefaults = draftDefaultsOf(null)
 
 /**
  * What pins and ignored faces read of the part (`PlanRules`): each tag's faces, whatever its case,
  * the kernel they are numbered by, and the analysis its regions are (`preparationId`, the report's);
- * a new group is a folder (`nameFolder`). A tag the plan trimmed (`planFeaturesOf`) names its own
+ * a setup added first takes `defaults`, its assembly's (`draftDefaultsOf`). A tag the plan trimmed (`planFeaturesOf`) names its own
  * faces, and is read from its candidate direction (`directionOf`). `unplannable` holds the features
  * no tool cuts, by lower-cased tag (`PlanRules.unplannable`). What's left of a feature that loses
  * regions is cut along the features the report reads from its folder's direction (`readingsFrom`)
  * and, once the viewer has handed over the part's face graph, into runs of faces that touch.
- * With no part read, no tag names any face.
+ * `maxTiltOf` is each machine's tilt, what a 3+2 setup on it reaches, and `processesOf` the
+ * processes it runs. With no part read, no tag
+ * names any face.
  */
 export const partRulesOf = (
   model: PartModel | null,
@@ -34,6 +64,9 @@ export const partRulesOf = (
   plan: WithTrimmedFeatures = null,
   preparationId: string | null = null,
   faceGraph: FaceGraph | null = null,
+  defaults: DraftDefaults = NO_DEFAULTS,
+  maxTiltOf?: MaxTiltOf,
+  processesOf?: ProcessesOf,
 ): PlanRules => {
   const features = new Map(
     planFeaturesOf(model?.features ?? [], plan).map(
@@ -54,6 +87,8 @@ export const partRulesOf = (
         .filter((feature) => sameDirection(feature.machiningDirection, direction))
         .map((feature) => feature.regionIdxs),
     ...(faceGraph ? { touching: (region: number) => faceGraph.get(region)?.keys() ?? [] } : {}),
-    nameGroup: nameFolder,
+    ...(maxTiltOf ? { maxTiltOf } : {}),
+    ...(processesOf ? { processesOf } : {}),
+    defaults,
   }
 }

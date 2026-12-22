@@ -157,7 +157,7 @@ export const notMachinedAdvice = ({
       case 'ToolsRefused':
         return toolAdvice(cause.rejections)
       case 'Revoked':
-        return 'Pin that pocket to a folder to plan it.'
+        return 'Pin that pocket to a frame to plan it.'
       case 'RefusesEveryTool':
         return 'Open up its corners or walls in the CAD model, or ignore its faces if they need no machining.'
       case 'MeasurementFailed':
@@ -168,7 +168,7 @@ export const notMachinedAdvice = ({
     }
   }
   if (why.kind === 'noFeature') {
-    return 'Select it into a custom feature in a folder to machine it, or ignore it if it needs no machining.'
+    return 'Select it into a custom feature in a frame to machine it, or ignore it if it needs no machining.'
   }
   if (why.kind === 'notFinished') {
     return 'Allow a smaller or longer finishing tool, or open the feature up in the CAD model.'
@@ -186,13 +186,13 @@ export const notMachinedAdvice = ({
   }
   // Left out of every setup, Toolpath saying no more: machine it from its own direction.
   if (tag === null || directionName === null) {
-    return 'Pin it to a folder to have it planned.'
+    return 'Pin it to a frame to have it planned.'
   }
   if (folderFacing !== null) {
     return `${folderFacing} faces its way: pin it there to plan it.`
   }
   if (mayAddFolders === false) {
-    return `No folder faces ${directionName}, and Toolpath may only use your folders: add a folder facing ${directionName}, or let Toolpath add folders.`
+    return `No frame faces ${directionName}, and Toolpath may only use your setups: add a setup facing ${directionName}, or turn on Toolpath may add setups.`
   }
   return `Toolpath could machine it from ${directionName} but left it out: pin it there to plan it.`
 }
@@ -364,14 +364,16 @@ const alikeFeatures = (a: NotMachinedFeature, b: NotMachinedFeature): boolean =>
   if (a.tag === null || b.tag === null || a.type !== b.type) {
     return false
   }
-  if (directionKey(a) !== directionKey(b) || (a.hole === undefined) !== (b.hole === undefined)) {
+  if (directionKey(a) !== directionKey(b)) {
     return false
   }
+  if (a.hole === undefined || b.hole === undefined) {
+    return a.hole === b.hole
+  }
   return (
-    a.hole === undefined ||
-    (a.hole.diameter.toFixed(4) === b.hole!.diameter.toFixed(4) &&
-      sameThread(a.hole.thread, b.hole!.thread) &&
-      Math.abs(a.hole.depth - b.hole!.depth) <= 0.05 * Math.max(a.hole.depth, b.hole!.depth))
+    a.hole.diameter.toFixed(4) === b.hole.diameter.toFixed(4) &&
+    sameThread(a.hole.thread, b.hole.thread) &&
+    Math.abs(a.hole.depth - b.hole.depth) <= 0.05 * Math.max(a.hole.depth, b.hole.depth)
   )
 }
 
@@ -417,7 +419,7 @@ export const notMachinedLines = (
     advice,
     count,
     lines: lines.map(({ items, detail, advice: own }) => ({
-      key: `${reason}:${items[0]!.tag ?? `face:${items[0]!.regions[0]}`}`,
+      key: `${reason}:${items[0]!.tag ?? `face:${String(items[0]!.regions[0])}`}`,
       features: items,
       name: nameOf(items[0]!, units),
       hole: holeKindOf(items[0]!.type) !== null,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { planFromResults, type PlannedSetup } from '@toolpath/plan'
+import { NO_DEFAULTS } from '../quoting/plan/part-rules'
 
 import type { PlanFiles } from '../backend/types'
 import {
@@ -11,6 +12,7 @@ import {
   seedFoldersOf,
   userPlans,
 } from './auto-plan'
+import { MACHINE_ID } from './engine-defaults'
 import { emptyDraft } from './local-draft'
 import { planRequestOf } from './request'
 import { startsWithSeeds } from './settings'
@@ -96,24 +98,24 @@ describe('Toolpath’s plan for the user’s Fusion setups', () => {
   })
 
   it('states their setups, empty, so Toolpath plans from them; free to add others only where the draft lets it', () => {
-    const asked = (additionalDirections: null | []) =>
+    const asked = (mayAddSetups: boolean) =>
       planRequestOf(
         {
           ...emptyDraft(),
-          setups: seedFoldersOf(theirs),
-          additionalDirections,
+          setups: seedFoldersOf(theirs, 'syntheticVise'),
+          mayAddSetups,
           kernelVersion: 'k',
         },
         analysis,
       )
-    expect(asked(null)).toMatchObject({
+    expect(asked(true)).toMatchObject({
       request: {
         setupPlan: {
           setups: [{ orientations: [{ direction: up }] }, { orientations: [{ direction: down }] }],
         },
       },
     })
-    expect(asked([])).toMatchObject({
+    expect(asked(false)).toMatchObject({
       request: {
         planSpec: { setups: [{ direction: up }, { direction: down }], additionalDirections: [] },
       },
@@ -141,9 +143,34 @@ describe('Toolpath’s plan for the user’s Fusion setups', () => {
       [{ x: 0, y: 1, z: 0 }, ['c']],
     ])
     let id = 0
-    const folders = planFromResults(order, () => `f${id++}`)
+    const defaults = { ...NO_DEFAULTS, machineProfileId: MACHINE_ID }
+    const folders = planFromResults(order, () => `f${id++}`, defaults, {
+      setups: seedFoldersOf(theirs, 'syntheticVise'),
+      own: { machineProfileId: MACHINE_ID, toolCrib: [] },
+    })
     // Their folders still come first, each its own way: Directions doesn't seed them again over the plan.
     expect(startsWithSeeds(folders, [...theirs, { name: 'Setup3', direction: side }])).toBe(true)
-    expect(folders.map((folder) => folder.features)).toEqual([['a'], ['b'], [], ['c']])
+    expect(folders.map((folder) => folder.features)).toEqual([
+      [{ tag: 'a' }],
+      [{ tag: 'b' }],
+      [],
+      [{ tag: 'c' }],
+    ])
+  })
+
+  it('seeds their setups empty, each on the add-in’s machine, held as Settings holds the part', () => {
+    expect(seedFoldersOf(theirs, 'vacuumTable')).toEqual([
+      {
+        id: 'seed-0',
+        name: 'Setup1',
+        direction: up,
+        machineProfileId: MACHINE_ID,
+        toolCrib: [],
+        workholding: 'vacuumTable',
+        process: '3axis',
+        features: [],
+      },
+      expect.objectContaining({ id: 'seed-1', name: 'Setup2', direction: down }),
+    ])
   })
 })

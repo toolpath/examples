@@ -7,9 +7,9 @@ export interface ToolPanelProps {
   icon: ReactNode
   title: string
   /** Absent, the panel stays: nothing to close. */
-  onClose?: () => void
-  /** The heading, for focus to go to when the panel opens from elsewhere (IN-53). */
-  headingRef?: Ref<HTMLHeadingElement>
+  onClose?: (() => void) | undefined
+  /** The heading, for focus to go to as the panel's own controls close what it shows. */
+  headingRef?: Ref<HTMLHeadingElement> | undefined
   children: ReactNode
 }
 

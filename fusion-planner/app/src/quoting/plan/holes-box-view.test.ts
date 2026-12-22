@@ -11,7 +11,7 @@ import {
   type FolderContext,
   type HolesRowsContext,
 } from './holes-box-view'
-import type { SessionFolder, SessionReading } from './region-session'
+import type { SessionFrame, SessionReading } from './region-session'
 
 const up: PlanDirection = { x: 0, y: 0, z: 1 }
 const down: PlanDirection = { x: 0, y: 0, z: -1 }
@@ -20,7 +20,7 @@ const side: PlanDirection = { x: 1, y: 0, z: 0 }
 const reading = (key: string, regions: Array<number>, direction: PlanDirection) =>
   ({ key, regions, direction, type: 'hole', label: 'Hole' }) satisfies SessionReading
 
-const folder = (id: string, direction: PlanDirection, tools = true): SessionFolder => ({
+const folder = (id: string, direction: PlanDirection, tools = true): SessionFrame => ({
   id,
   name: id,
   direction,
@@ -34,11 +34,21 @@ const context = (over: Partial<FolderContext> = {}): FolderContext => ({
   resultSetups: [],
   homes: new Map(),
   folders: [
-    { id: 'top', orientations: [{ direction: up, directionIndex: 0 }] },
-    { id: 'bottom', orientations: [{ direction: down, directionIndex: 1 }] },
+    {
+      id: 'top',
+      setupId: 'top',
+      isFrame: false,
+      orientations: [{ direction: up, directionIndex: 0 }],
+    },
+    {
+      id: 'bottom',
+      setupId: 'bottom',
+      isFrame: false,
+      orientations: [{ direction: down, directionIndex: 1 }],
+    },
   ],
   pathOf: (id) => `Folder ${id}`,
-  colorOf: (orientation) => (orientation.directionIndex === 0 ? 0xff0000 : 0x0000ff),
+  colorOf: (row) => (row.orientations[0]?.directionIndex === 0 ? 0xff0000 : 0x0000ff),
   readings: readingsByFaces([
     reading('a-up', [2, 1], up),
     reading('a-down', [1, 2], down),
@@ -80,6 +90,26 @@ describe('holeFolderOf', () => {
 
   it('is null for a hole left to Toolpath', () => {
     expect(holeFolderOf('Hole1', context())).toBeNull()
+  })
+
+  it('dots Toolpath’s setup in Review Plan by its whole row, as the tree draws it', () => {
+    // A 3+2 setup, its first way +X: the row's colour, not its first orientation's.
+    const setup = {
+      id: 's1',
+      setupId: 's1',
+      isFrame: false,
+      orientations: [{ direction: side, directionIndex: 1 }],
+    }
+    const at = holeFolderOf(
+      'Hole1',
+      context({
+        inResults: true,
+        resultSetupOf: () => ({ id: 's1', name: 'Folder 1' }),
+        resultSetups: [setup],
+        colorOf: (row) => (row.id === 's1' && !row.isFrame ? 0x00ff00 : 0x0000ff),
+      }),
+    )
+    expect(at).toMatchObject({ id: 's1', number: '1', color: '#00ff00' })
   })
 })
 

@@ -1,3 +1,5 @@
+import { isObject } from './is-record'
+
 /*
   Holes taken out of their group by hand: each a group of its own on the Plan page until
   added back. How the page groups holes only — kept with the plan draft, held in Undo and Discard,
@@ -35,10 +37,10 @@ const regionsOf = (value: unknown): Array<number> | null => {
 
 /** One split as stored or sent, checked; null for anything malformed. */
 const parseHoleSplit = (raw: unknown): HoleSplit | null => {
-  if (typeof raw !== 'object' || raw === null) {
+  if (!isObject(raw)) {
     return null
   }
-  const { regions, preparationId, from } = raw as Record<string, unknown>
+  const { regions, preparationId, from } = raw
   const faces = regionsOf(regions)
   if (!faces || !isId(preparationId) || !(from === null || from === undefined || isId(from))) {
     return null

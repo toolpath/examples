@@ -163,7 +163,7 @@ describe('parseDfmRules', () => {
       { id: 'x', target: 'feature', subject: 'any', metric: 'sharpCorner' },
       { id: 'x', target: 'feature', subject: 'any', metric: 'sharpCorner' },
     ])
-    expect(Array.isArray(rules) && rules[0].id !== rules[1].id).toBe(true)
+    expect(Array.isArray(rules) && rules[0]!.id !== rules[1]!.id).toBe(true)
   })
 })
 

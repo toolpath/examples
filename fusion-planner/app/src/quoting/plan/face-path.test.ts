@@ -5,8 +5,8 @@ import { crossingCost, facePath, type FaceGraph } from './face-path'
 const graph = (edges: Array<[number, number, number?]>): FaceGraph => {
   const out = new Map<number, Map<number, number>>()
   for (const [a, b, degrees = 0] of edges) {
-    out.set(a, (out.get(a) ?? new Map()).set(b, degrees))
-    out.set(b, (out.get(b) ?? new Map()).set(a, degrees))
+    out.set(a, (out.get(a) ?? new Map<number, number>()).set(b, degrees))
+    out.set(b, (out.get(b) ?? new Map<number, number>()).set(a, degrees))
   }
   return out
 }

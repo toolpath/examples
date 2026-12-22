@@ -6,6 +6,7 @@ import type { PlanDraft } from '../quoting/plan/plan-draft'
 import {
   DEFAULT_IMPLICIT_LIBRARY,
   DEFAULT_MACHINE,
+  MACHINE_ID,
   TOOLPATH_DEFAULT_TOOLS,
 } from './engine-defaults'
 import { DEFAULT_INPUTS, emptyDraft } from './local-draft'
@@ -23,6 +24,8 @@ const ANALYSIS: RegionAnalysis = { preparationId: 'prep1', kernelVersion: 'k1', 
 
 const draft = (change: Partial<PlanDraft> = {}) => ({ ...emptyDraft(), ...change })
 
+const SIDE = { x: 1, y: 0, z: 0 }
+
 const folder = (
   id: string,
   direction: typeof UP,
@@ -32,8 +35,11 @@ const folder = (
   id,
   name: id,
   direction,
-  features,
-  groups: [],
+  machineProfileId: MACHINE_ID,
+  toolCrib: [],
+  workholding: 'syntheticVise',
+  process: '3axis',
+  features: features.map((tag) => ({ tag })),
   ...extra,
 })
 
@@ -43,6 +49,10 @@ const requestOf = (result: ReturnType<typeof planRequestOf>) => {
   }
   return result.request
 }
+
+/** The setups a request's plan spec states; none without one. */
+const specSetups = (request: Record<string, unknown>): Array<Record<string, unknown>> =>
+  (request.planSpec as { setups?: Array<Record<string, unknown>> } | undefined)?.setups ?? []
 
 describe('planRequestOf', () => {
   it('leaves an empty draft to Toolpath: no setupPlan, no planSpec, the default crib', () => {
@@ -76,12 +86,12 @@ describe('planRequestOf', () => {
     expect(request.planSpec).toMatchObject({ preparationId: 'prep1', skippedRegions: [3] })
   })
 
-  it('states "Toolpath may not add folders" with the folders, by region', () => {
+  it('states "Toolpath may not add setups" with the setups, by region', () => {
     const request = requestOf(
       planRequestOf(
         draft({
           setups: [folder('f1', UP, ['pocketA'])],
-          additionalDirections: [],
+          mayAddSetups: false,
           kernelVersion: 'k1',
         }),
         ANALYSIS,
@@ -98,7 +108,9 @@ describe('planRequestOf', () => {
   })
 
   it('refuses a custom feature made on another analysis', () => {
-    const setups = [folder('f1', UP, [], { custom: [{ regions: [1], preparationId: 'old' }] })]
+    const setups = [
+      folder('f1', UP, [], { features: [{ custom: { regions: [1], preparationId: 'old' } }] }),
+    ]
     expect(planRequestOf(draft({ setups, kernelVersion: 'k1' }), ANALYSIS)).toEqual({
       refused: REGION_PLAN_REFUSALS.staleCustom,
     })
@@ -116,13 +128,64 @@ describe('planRequestOf', () => {
   it('refuses what only a plan spec says on a report from before plan specs', () => {
     const setups = [folder('f1', UP, ['pocketA'])]
     expect(
-      planRequestOf(draft({ setups, additionalDirections: [] }), {
+      planRequestOf(draft({ setups, mayAddSetups: false }), {
         ...ANALYSIS,
         preparationId: null,
       }),
     ).toEqual({
       refused: REGION_PLAN_REFUSALS.notAnalyzedByRegion,
     })
+  })
+
+  it('tells a 3+2 setup as a 3 axis setup per direction it cuts from, tilting none', () => {
+    const tilted = folder('f1', UP, [], {
+      process: '3+2',
+      features: [{ tag: 'pocketA' }, { tag: 'holeB', direction: SIDE }],
+    })
+    const request = requestOf(
+      planRequestOf(draft({ setups: [tilted], mayAddSetups: false, kernelVersion: 'k1' }), {
+        ...ANALYSIS,
+        features: [FEATURES[0]!, { ...FEATURES[1]!, machiningDirection: SIDE }],
+      }),
+    )
+    expect(request.machine).toEqual(DEFAULT_MACHINE)
+    expect(specSetups(request)).toEqual([
+      {
+        direction: UP,
+        workholding: 'syntheticVise',
+        features: [{ regions: [1, 2], featureType: 'pocket' }],
+      },
+      {
+        direction: SIDE,
+        workholding: 'syntheticVise',
+        features: [{ regions: [3], featureType: 'hole' }],
+      },
+    ])
+  })
+
+  it('sends every setup on the request’s machine and crib, whatever machine or crib it names', () => {
+    const setups = [
+      folder('f1', UP, ['pocketA'], {
+        machineProfileId: 'Local/Other mill',
+        toolCrib: [{ kind: 'explicit', id: 'local://Drills' }],
+      }),
+    ]
+    const request = requestOf(
+      planRequestOf(draft({ setups, mayAddSetups: false, kernelVersion: 'k1' }), ANALYSIS),
+    )
+    const [sent] = specSetups(request)
+    expect(sent).toBeDefined()
+    expect(sent).not.toHaveProperty('machine')
+    expect(sent).not.toHaveProperty('toolCrib')
+    expect(request.toolCrib).toEqual([DEFAULT_IMPLICIT_LIBRARY])
+  })
+
+  it('states a setup’s own workholding in a plan spec, the request keeping the part’s', () => {
+    const setups = [folder('f1', UP, ['pocketA'], { workholding: 'vacuumTable' })]
+    const request = requestOf(planRequestOf(draft({ setups, kernelVersion: 'k1' }), ANALYSIS))
+    expect(request.setupPlan).toBeUndefined()
+    expect(request.workholding).toBe('syntheticVise')
+    expect(specSetups(request)[0]).toMatchObject({ workholding: 'vacuumTable' })
   })
 
   it('sends ignored faces as doneRegions on a report from before plan specs', () => {

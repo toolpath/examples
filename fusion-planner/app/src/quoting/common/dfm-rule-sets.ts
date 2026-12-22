@@ -8,10 +8,13 @@ import {
   readColor,
   readRule,
   type Rule,
+  type RuleComparison,
+  type RuleOp,
   type RuleVocabulary,
   type Units as RuleUnits,
 } from '@toolpath/rules'
 import type { Units } from '@toolpath/quoting/units'
+import { isObject } from './is-record'
 
 /*
   Quoting's DFM rule sets: `@toolpath/rules`' rule with the fields this app keeps (on/off,
@@ -92,13 +95,13 @@ const QUOTING_FEATURES: RuleVocabulary = (() => {
       hint: 'Its share of cutting time, split evenly among the features an operation names',
     }),
   ]
-  const quickMetrics = [...(MILLING_RULES.quickMetrics ?? []), 'cutTime']
+  const quickMetrics = [...MILLING_RULES.quickMetrics, 'cutTime']
   return {
     ...MILLING_RULES,
     metrics: metrics.filter((metric) => FEATURE_MEASURES.includes(metric.key)),
     subjects: MILLING_RULES.subjects.filter((subject) => FEATURE_KINDS.includes(subject.value)),
     quickMetrics: quickMetrics.filter((key) => FEATURE_MEASURES.includes(key)),
-    quickSubjects: MILLING_RULES.quickSubjects?.filter((value) => FEATURE_KINDS.includes(value)),
+    quickSubjects: MILLING_RULES.quickSubjects.filter((value) => FEATURE_KINDS.includes(value)),
     ...(MILLING_RULES.prompt
       ? {
           prompt: {
@@ -117,6 +120,22 @@ const QUOTING_FEATURES: RuleVocabulary = (() => {
 export const vocabularyFor = (target: string): RuleVocabulary =>
   target === 'tool' ? TOOL_RULES : target === 'operation' ? OPERATION_RULES : QUOTING_FEATURES
 
+/** A rule's fields with its comparison as loose as a spread of overrides leaves it. */
+type LooseRule = Omit<DfmRule, keyof RuleComparison> & {
+  op: RuleOp
+  value?: number
+  min?: number
+  max?: number
+  minInclusive?: boolean
+  maxInclusive?: boolean
+}
+
+/** Whether a rule's comparison is whole: a range with both its ends, any other with its value. */
+const isWholeRule = (rule: LooseRule): rule is DfmRule =>
+  rule.op === 'between'
+    ? rule.min !== undefined && rule.max !== undefined
+    : rule.value !== undefined
+
 /** A new rule, with quoting's own fields at their starting values. */
 export const makeRule = (
   target: DfmTarget,
@@ -131,7 +150,11 @@ export const makeRule = (
     color,
     ...(overrides.note ? { note: overrides.note } : {}),
   })
-  return { ...base, enabled: true, materialIds: [], ...overrides, color } as DfmRule
+  const rule = { ...base, enabled: true, materialIds: [], ...overrides, color }
+  if (!isWholeRule(rule)) {
+    throw new Error('A new rule’s overrides must give its whole comparison')
+  }
+  return rule
 }
 
 /**
@@ -202,8 +225,11 @@ const MAX_TIME_SECONDS = 24 * 60 * 60
 const MAX_FACTOR = 20
 
 const parseTime = (raw: unknown): DfmTimeRule | null | string => {
-  if (raw === null || raw === undefined) return null
-  const time = raw as Record<string, unknown>
+  if (raw === null || raw === undefined) {
+    return null
+  }
+  // A value that is no object has no kind: it is neither added nor multiplied.
+  const time = isObject(raw) ? raw : {}
   if (time.kind === 'add') {
     const seconds = typeof time.seconds === 'number' ? time.seconds : Number.NaN
     return Number.isFinite(seconds) && Math.abs(seconds) <= MAX_TIME_SECONDS
@@ -224,13 +250,19 @@ const parseTime = (raw: unknown): DfmTimeRule | null | string => {
  * with them. Returns the sentence saying what is wrong instead.
  */
 export const parseDfmRules = (raw: unknown): Array<DfmRule> | string => {
-  if (!Array.isArray(raw)) return 'Rules must be a list.'
-  if (raw.length > MAX_RULES) return `A set holds at most ${MAX_RULES} rules.`
+  if (!Array.isArray(raw)) {
+    return 'Rules must be a list.'
+  }
+  if (raw.length > MAX_RULES) {
+    return `A set holds at most ${MAX_RULES} rules.`
+  }
   const rules: Array<DfmRule> = []
   const ids = new Set<string>()
   for (const [index, entry] of raw.entries()) {
-    if (typeof entry !== 'object' || entry === null) return `Rule ${index + 1} is not a rule.`
-    const stored = entry as Record<string, unknown>
+    if (!isObject(entry)) {
+      return `Rule ${index + 1} is not a rule.`
+    }
+    const stored = entry
     if (
       stored.target !== undefined &&
       stored.target !== 'feature' &&
@@ -250,9 +282,13 @@ export const parseDfmRules = (raw: unknown): Array<DfmRule> | string => {
       ...(stored.color === undefined && stored.severity === undefined ? { color: 'yellow' } : {}),
     }
     const read = readRule(withDefaults, vocabularyFor(target), index)
-    if ('problem' in read) return read.problem.message
+    if ('problem' in read) {
+      return read.problem.message
+    }
     const time = parseTime(stored.time)
-    if (typeof time === 'string') return `Rule ${index + 1} ${time}.`
+    if (typeof time === 'string') {
+      return `Rule ${index + 1} ${time}.`
+    }
     const id = ids.has(read.rule.id) ? newRuleId() : read.rule.id
     ids.add(id)
     rules.push({

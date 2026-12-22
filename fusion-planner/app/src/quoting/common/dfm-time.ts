@@ -1,5 +1,11 @@
 import type { PartEstimateResponse } from '../estimate/adapter'
-import { dfmFlags, UNMACHINED_METRIC, type DfmFlag, type FeatureGeometry } from './dfm-flags'
+import {
+  dfmFlags,
+  setupsOf,
+  UNMACHINED_METRIC,
+  type DfmFlag,
+  type FeatureGeometry,
+} from './dfm-flags'
 import type { DfmRuleRef } from './dfm-rule-sets'
 
 /** What a pass's DFM rules do to its cutting time: `time × factor + addSeconds`. */
@@ -35,11 +41,16 @@ export const dfmTimeAdjustments = (
   }
   const rulesOf = (key: string): Array<DfmRuleRef> =>
     (byKey.get(key)?.hits ?? [])
-      .filter((hit) => hit.metric !== UNMACHINED_METRIC.key && hit.rule.time)
+      .filter(
+        (hit) =>
+          hit.metric !== UNMACHINED_METRIC.key &&
+          hit.rule.time !== undefined &&
+          hit.rule.time !== null,
+      )
       .map((hit) => hit.rule)
 
   const adjustments: Record<string, DfmTimeAdjustment> = {}
-  for (const action of (times.setups ?? []).flatMap((setup) => setup.actions)) {
+  for (const action of setupsOf(times).flatMap((setup) => setup.actions)) {
     // Each rule once, known by its set and itself.
     const applied = new Map<string, DfmRuleRef>()
     for (const rule of [

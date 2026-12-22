@@ -63,11 +63,11 @@ export const planArrows = (
     })),
   ].filter((each) => drawn(shown, each.index))
   const bouncing =
-    bounced === null
+    bounce === null || bounced === null
       ? null
       : (named.find((each) => each.index === bounced) ??
         (bounced < analyzed.length
-          ? { direction: analyzed[bounced]!, color: bounce!.colorOf(bounced), index: bounced }
+          ? { direction: analyzed[bounced]!, color: bounce.colorOf(bounced), index: bounced }
           : null))
   return {
     directions: analyzed,

@@ -1,5 +1,5 @@
 /** Said on what is carried over another part's subtree: it can't be dropped there. */
-export const OTHER_PART = 'Folders and pins belong to one part'
+export const OTHER_PART = 'Setups and pins belong to one part'
 
 /**
  * Whether `at`, a point in the window, is over another part's place in the assembly's tree than

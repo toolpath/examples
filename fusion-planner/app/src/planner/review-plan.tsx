@@ -1,5 +1,4 @@
 import {
-  additionalDirectionsSent,
   type EnginePlan,
   type FaceGroup,
   holeKindOf,
@@ -10,7 +9,7 @@ import {
 } from '@toolpath/plan'
 import { Alert } from '@toolpath/ui'
 import { directionColor, type PartPick, type RegionHighlight } from '@toolpath/viewer'
-import { shownFaces } from '@toolpath/plan/parts'
+import { allViews, shownFaces } from '@toolpath/plan/parts'
 import { type FC, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
@@ -158,7 +157,8 @@ export const ReviewPlan: FC<ReviewPlanProps> = ({
     [shown, draft.savedDraft, planIsOfSaved, enginePlan, inputs, model],
   )
   const results = page.results
-  const folders = page.constraints.groups
+  // Every setup and frame, for the one a feature's direction would land in (`assignTarget`).
+  const folders = useMemo(() => allViews(page.constraints.setups), [page])
   const resultCoverage = results.coverage
 
   // --- the list's rows and why each is left (quoting's part-plan.tsx) ----------------------------
@@ -206,7 +206,8 @@ export const ReviewPlan: FC<ReviewPlanProps> = ({
       causes: causesOf(tag, enginePlan?.issues),
       directionName: direction ? directionName(direction) : null,
       folderFacing: facing ? (folders.find((folder) => folder.id === facing)?.name ?? null) : null,
-      mayAddFolders: additionalDirectionsSent(draft.draft) === null,
+      // Toolpath may add a setup where no setup is stated, or the plan says it may.
+      mayAddFolders: draft.draft.setups.length === 0 || draft.draft.mayAddSetups,
     })
   }
   const alikeRows = (a: FaceGroup, b: FaceGroup): boolean => {
@@ -370,7 +371,7 @@ export const ReviewPlan: FC<ReviewPlanProps> = ({
         faces: paintFaces,
         setups: resultSetups,
         openId: openResultId,
-        everyGroup: false,
+        everyFrame: false,
         uncovered: false,
       }).filter((face) => face.kind === 'direction')
       return facePaints(own, colorOfFace, true)
@@ -379,7 +380,7 @@ export const ReviewPlan: FC<ReviewPlanProps> = ({
       faces: paintFaces,
       setups: resultSetups,
       openId: openResultId,
-      everyGroup: true,
+      everyFrame: true,
       uncovered: false,
     })
     return facePaints(faces, colorOfFace, openResultId !== null)
@@ -404,7 +405,7 @@ export const ReviewPlan: FC<ReviewPlanProps> = ({
     if (paintMode !== 'directions') {
       return NO_HATCHES
     }
-    const { shared } = page.faces({ tab: 'results', openId: openResultId, everyGroup: true })
+    const { shared } = page.faces({ tab: 'results', openId: openResultId, everyFrame: true })
     return faceHatches(shared, colorOfFace)
   }, [page, paintMode, openResultId])
   // Not Machined: what the plan leaves and what is selected, alone; else a feature isolated.

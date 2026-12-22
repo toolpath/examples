@@ -1,7 +1,8 @@
 import type { PartModelFeature } from '@toolpath/viewer'
 import { describe, expect, it } from 'vitest'
 
-import { customName, customNames } from './region-view'
+import { customName, customNames, customRefs, customView, tiltTypesOf } from './region-view'
+import { threeAxisSetup } from './draft-test-support'
 
 /*
   Region plans: what a folder's own feature is called.
@@ -87,5 +88,67 @@ describe('customNames', () => {
       ['custom:f1:0', 'Profile (custom)'],
       ['custom:f2:0', 'Profile (custom)'],
     ])
+  })
+
+  it('names one picked from a tilt direction by the type it was picked as, as its row was', () => {
+    const tilted = { x: 0.5, y: 0, z: Math.sqrt(3) / 2 }
+    const setups = [
+      {
+        ...threeAxisSetup('f1', UP, []),
+        process: '3+2' as const,
+        features: [
+          { tag: 'wallC' },
+          {
+            custom: { regions: [20], preparationId: 'p', featureType: 'blind_hole' },
+            direction: tilted,
+          },
+          // One of its own from a direction it is held along keeps its own name.
+          { custom: { regions: [21], preparationId: 'p', featureType: 'wall' }, direction: UP },
+        ],
+      },
+    ]
+    const tiltTypes = tiltTypesOf(setups, (direction) => direction.x !== 0)
+    expect([...tiltTypes]).toEqual([['custom:f1:1', 'blind_hole']])
+    const names = customNames(
+      [{ ...own('custom:f1:1', [20]), machiningDirection: tilted }, own('custom:f1:2', [21])],
+      features,
+      tiltTypes,
+    )
+    expect([...names]).toEqual([
+      ['custom:f1:1', 'Blind hole'],
+      ['custom:f1:2', 'Profile (custom)'],
+    ])
+  })
+})
+
+describe('customView', () => {
+  it('lists each setup’s own features by key in their places, each from its direction', () => {
+    const setup = threeAxisSetup('s1', SIDE, ['pocket'])
+    const draft = {
+      setups: [
+        {
+          ...setup,
+          features: [...setup.features, { custom: { regions: [4, 5], preparationId: 'p1' } }],
+        },
+      ],
+    }
+    const shown = customView(draft, [])
+    expect(shown.draft?.setups[0]?.features).toEqual([{ tag: 'pocket' }, { tag: 'custom:s1:1' }])
+    expect(shown.features).toEqual([
+      {
+        tag: 'custom:s1:1',
+        featureType: 'custom',
+        machiningDirection: SIDE,
+        axis: null,
+        regionIdxs: [4, 5],
+      },
+    ])
+    // Read back by its place: the setup it is in.
+    expect(customRefs(['pocket', 'custom:s1:1'])).toEqual([{ setupId: 's1', index: 1 }])
+  })
+
+  it('leaves a draft with no features of a frame’s own as it is', () => {
+    const draft = { setups: [threeAxisSetup('s1', UP, ['pocket'])] }
+    expect(customView(draft, []).draft).toBe(draft)
   })
 })

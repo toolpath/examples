@@ -1,5 +1,6 @@
 import type { Constraints } from '@toolpath/plan'
-import type { PlanStock, ToolCrib } from '@toolpath/quoting/inputs'
+import type { AutomaticStock, PlanStock, ToolCrib } from '@toolpath/quoting/inputs'
+import type { Units } from '@toolpath/quoting/units'
 import type { HoleSplit } from '../common/hole-splits'
 
 /*
@@ -33,6 +34,9 @@ export interface PartInputsHeld {
   processId: string | null
 }
 
+/** Which of the part's inputs an Apply refused is about, so the page can open it. */
+export type InputField = 'material' | 'machine' | 'toolCrib' | 'stock' | 'dfmRules'
+
 export interface PlanDraft extends Constraints {
   /** The kernel whose tags the assignments name; null until something is assigned. */
   kernelVersion: string | null
@@ -49,6 +53,18 @@ export interface PlanDraft extends Constraints {
   inputs: PartInputsHeld
   /** Holes taken out of their group by hand: the page's grouping only, never sent. */
   holeSplits: Array<HoleSplit>
+  /**
+   * Whether its `setups` are ones a person saved. False where the server read them from the part:
+   * a draft saved before setups, upgraded, or none — the part then planned with its own machine
+   * and crib, Toolpath free to add setups. Sent by every read and save; absent only from a
+   * draft the page builds itself.
+   */
+  stated?: boolean
+  /**
+   * Whether the saved draft could not be read: it then holds no setups, and the part is not planned
+   * until a draft is saved over it. Sent by every read and save.
+   */
+  unreadable?: boolean
 }
 
 /**
@@ -56,3 +72,22 @@ export interface PlanDraft extends Constraints {
  * holes taken out of their groups.
  */
 export type Intent = Constraints & Pick<PlanDraft, 'inputs' | 'holeSplits'>
+
+/** A part's saved machining stock and the metadata needed to edit and recalculate it. */
+export interface StockState {
+  /** A policy, or the body of its file it is cut from (`BodyStock`). */
+  policy: PlanStock | null
+  profileId: string | null
+  version: number
+}
+
+/** A stock profile: automatic stock settings the shop saves under a name. */
+export interface StockProfileInput {
+  name: string
+  units: Units
+  settings: AutomaticStock
+}
+
+export interface StockProfileSummary extends StockProfileInput {
+  id: string
+}

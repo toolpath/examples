@@ -53,12 +53,24 @@ interface OrderedAction {
   sourceKey: string
   /** The kernel's machining time, seconds, or null where the runner refused the action. */
   total: number | null
+  /** Program can inspect an operation left out of the estimate. */
+  enabled?: boolean
 }
 
-/** Tool orientation comes from the calculated setup, even if the pricing table re-parents its row. */
-export const actionDirection = (setups: ReadonlyArray<PlanSetup>, actionId: string | null) =>
-  setups.find((setup) => setup.actions.some((action) => action.actionId === actionId))?.direction ??
-  null
+/**
+ * Tool orientation comes from the calculated plan, even if the pricing table re-parents its row:
+ * the action's own direction — in a 3+2 setup, its tilt — else, on a baseline cached before
+ * actions carried one, its setup's.
+ */
+export const actionDirection = (setups: ReadonlyArray<PlanSetup>, actionId: string | null) => {
+  for (const setup of setups) {
+    const action = setup.actions.find((each) => each.actionId === actionId)
+    if (action) {
+      return action.direction ?? setup.direction ?? null
+    }
+  }
+  return null
+}
 
 /**
  * The plan's actions in the order the machine runs them: setup by setup, action by action.
@@ -113,7 +125,10 @@ export const reachableOrder = (
   isEmpty: (actionId: string) => boolean,
 ): ReadonlyArray<string> =>
   order
-    .filter(({ actionId, total }) => actionId === current || (total !== null && !isEmpty(actionId)))
+    .filter(
+      ({ actionId, total, enabled }) =>
+        actionId === current || (enabled !== false && total !== null && !isEmpty(actionId)),
+    )
     .map(({ actionId }) => actionId)
 
 /**

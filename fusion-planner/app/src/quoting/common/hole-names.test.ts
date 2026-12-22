@@ -111,7 +111,8 @@ describe('holeShapeOf', () => {
   it('reads no shape for a feature that is no hole, or whose bore is not read', () => {
     expect(holeShapeOf('open_pocket', sheet, up)).toBeNull()
     expect(holeShapeOf('blind_hole', undefined, up)).toBeNull()
-    expect(holeShapeOf('blind_hole', { ...sheet, diameter: undefined }, up)).toBeNull()
+    const { diameter: _diameter, ...noBore } = sheet
+    expect(holeShapeOf('blind_hole', noBore, up)).toBeNull()
     expect(holeShapeOf('blind_hole', { ...sheet, diameter: 0 }, up)).toBeNull()
     expect(holeShapeOf('blind_hole', { ...sheet, diameter: Number.NaN }, up)).toBeNull()
   })

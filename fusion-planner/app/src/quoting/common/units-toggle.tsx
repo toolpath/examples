@@ -6,7 +6,7 @@ import { useUnits } from './units-context'
 export const UnitsToggle: FC = () => {
   const { units, setUnits } = useUnits()
   return (
-    <Toggle value={units} onValueChange={(next) => setUnits(next === 'in' ? 'in' : 'mm')} size="lg">
+    <Toggle value={units} onValueChange={(next) => setUnits(next === 'in' ? 'in' : 'mm')} size="md">
       <Toggle.Item value="in">in</Toggle.Item>
       <Toggle.Item value="mm">mm</Toggle.Item>
     </Toggle>

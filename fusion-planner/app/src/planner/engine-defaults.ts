@@ -1,3 +1,10 @@
+import { DEFAULT_TILT_DEG } from '@toolpath/quoting/inputs'
+
+import { WORKHOLDING_CHOICES } from '../quoting/profiles/workholding'
+
+export { isWorkholding, type Workholding } from '@toolpath/plan'
+export { DEFAULT_WORKHOLDING, WORKHOLDING_LABELS } from '../quoting/profiles/workholding'
+
 // What a plan request carries besides the plan itself, until the part's own settings say otherwise
 // (material, machine, crib and stock pickers).
 
@@ -73,20 +80,18 @@ export const DEFAULT_MACHINE: MachineSent = {
 export const DEFAULT_STOCK = { mode: 'automaticFlatBar' } as const
 
 /**
- * How the part is held as Toolpath plans it (the Engine's `workholding`): a vise it makes for each
- * setup, a vacuum table, or nothing (`thinAir`: no fixture, so nothing keeps a cut off where one is).
- * The Engine takes no fixture body of the user's.
+ * How the part is held as Toolpath plans it (the Engine's `workholding`, `@toolpath/plan`'s): a vise
+ * it makes for each setup, a vacuum table, or nothing (`thinAir`: no fixture, so nothing keeps a cut
+ * off where one is). The Engine takes no fixture body of the user's. Named as quoting names them
+ * (`profiles/workholding.tsx`), in the order Settings offers them.
  */
-export const WORKHOLDINGS = ['syntheticVise', 'vacuumTable', 'thinAir'] as const
-export type Workholding = (typeof WORKHOLDINGS)[number]
+export const WORKHOLDINGS = WORKHOLDING_CHOICES.map((choice) => choice.id)
 
-export const DEFAULT_WORKHOLDING: Workholding = 'syntheticVise'
+/** The tilt of the add-in's one machine: what a 3+2 setup reaches, as quoting's machines tilt by default. */
+export const MAX_TILT_DEG = DEFAULT_TILT_DEG
 
-export const WORKHOLDING_LABELS: Record<Workholding, string> = {
-  syntheticVise: 'Vise',
-  vacuumTable: 'Vacuum table',
-  thinAir: 'None',
-}
-
-export const isWorkholding = (value: unknown): value is Workholding =>
-  (WORKHOLDINGS as ReadonlyArray<unknown>).includes(value)
+/**
+ * The add-in's one machine (`DEFAULT_MACHINE`) as a setup names it (`DraftSetup.machineProfileId`):
+ * every setup is on it. Not `''`, which plan reads as no machine chosen, one that tilts none.
+ */
+export const MACHINE_ID = 'default'

@@ -17,28 +17,40 @@ export interface RightColumnFrameProps {
 /**
  * The column floating over the part's right side: its boxes. The step's actions are in the step
  * bar above (`StepHeader`), not here. Clicks between the boxes reach the part. `onWidth` hears the
- * width it is drawn at, so what is centred over the rest of the part (the view toggle) stays
- * centred as it is dragged.
+ * width it covers, so what is centred over the rest of the part (the view toggle) stays centred as
+ * it is dragged — and 0 while it shows no box, so that centres over the whole part.
  */
 export const RightColumnFrame = ({ onWidth, children }: RightColumnFrameProps) => {
   const aside = useRef<HTMLElement>(null)
+  const boxes = useRef<HTMLDivElement>(null)
   const heard = useRef(onWidth)
   heard.current = onWidth
   useLayoutEffect(() => {
     const element = aside.current
-    if (!element) {
+    const content = boxes.current
+    if (!element || !content) {
       return
     }
-    const tell = () => heard.current(element.getBoundingClientRect().width)
+    // A box that renders nothing leaves no element, so empty is read off the DOM, not `children`.
+    const tell = () =>
+      heard.current(content.childElementCount === 0 ? 0 : element.getBoundingClientRect().width)
     tell()
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(tell)
-    observer?.observe(element)
-    return () => observer?.disconnect()
+    const resized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(tell)
+    resized?.observe(element)
+    const changed = new MutationObserver(tell)
+    changed.observe(content, { childList: true })
+    return () => {
+      resized?.disconnect()
+      changed.disconnect()
+    }
   }, [])
   return (
     <aside ref={aside} className="pointer-events-none absolute inset-y-0 right-0 z-20 flex">
       <ResizablePanel id="right-column" side="right" {...RIGHT_COLUMN} widthOnly>
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 [&>*]:pointer-events-auto">
+        <div
+          ref={boxes}
+          className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 [&>*]:pointer-events-auto"
+        >
           {children}
         </div>
       </ResizablePanel>

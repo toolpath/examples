@@ -1,4 +1,4 @@
-import type { FeatureState, Refusal } from '@toolpath/plan'
+import type { DraftSetup, FeatureState, Refusal } from '@toolpath/plan'
 import { describe, expect, it } from 'vitest'
 import {
   PART_BODY_LOST,
@@ -11,68 +11,217 @@ import {
 import {
   checkText,
   COVERAGE_LABELS,
-  draftInvalidText,
+  joinText,
+  plainClause,
   planRefusalClauses,
   refusalClauseText,
   refusalText,
   regionLabel,
   regionsWords,
+  specClauseWords,
   stateText,
   type ShownCheck,
 } from './plan-words'
+import { tiltName } from './direction-name'
 
-/*
-  The Plan page's words for the kinds `@toolpath/plan` gives. Each sentence here is the one the
-  package wrote before it gave kinds, so the screen reads as it did.
-*/
+/* The Plan page's words for the kinds `@toolpath/plan` gives. */
+
+const UP = { x: 0, y: 0, z: 1 }
 
 describe('refusalText', () => {
-  const top = { id: 's1', name: 'Top' }
-  const wall = { id: 'g1', name: 'Wall' }
+  const onEnd = { id: 's1', name: 'On end' }
+  const back = { id: 's2', name: 'Back face' }
+  const side = { x: 1, y: 0, z: 0 }
   /** Every refusal, by kind: a kind the package adds fails to compile here until it is worded. */
   const said: { [K in Refusal['kind']]: [Extract<Refusal, { kind: K }>, string] } = {
-    groupGone: [{ kind: 'groupGone' }, 'That folder is gone.'],
-    tooDeep: [{ kind: 'tooDeep', max: 6 }, 'Folders sit at most 6 below their setup.'],
-    tooManySetups: [{ kind: 'tooManySetups', max: 6 }, 'A plan holds at most 6 setups.'],
-    idTaken: [{ kind: 'idTaken' }, 'That id is taken: each folder needs an id of its own.'],
+    gone: [{ kind: 'gone' }, 'That setup or frame is no longer in the plan.'],
+    tooManyGroups: [
+      { kind: 'tooManyGroups', max: 16 },
+      'A plan can change machine, tool crib or workholding at most 15 times. Give more setups in a row the same ones.',
+    ],
+    tooManySetups: [
+      { kind: 'tooManySetups', max: 64 },
+      'A plan holds at most 64 setups. Remove a setup first.',
+    ],
+    tooManyFusionLibraries: [
+      { kind: 'tooManyFusionLibraries', max: 16 },
+      'The setups’ tool cribs hold at most 16 Fusion libraries in all. Remove some first.',
+    ],
+    idTaken: [{ kind: 'idTaken' }, 'That id is taken: each setup needs an id of its own.'],
     notAnAction: [{ kind: 'notAnAction' }, 'That is not a plan action.'],
     noTool: [{ kind: 'noTool' }, 'No tool can cut that feature, so a pin machines nothing.'],
     needsSaved: [{ kind: 'needsSaved' }, 'This needs the plan as applied.'],
-    notEmpty: [{ kind: 'notEmpty' }, 'Start from Toolpath’s plan while the plan holds no folders.'],
-    notWholeMove: [{ kind: 'notWholeMove' }, 'A folder moves a whole number of places.'],
+    notEmpty: [{ kind: 'notEmpty' }, 'Start from Toolpath’s plan while the plan holds no setups.'],
+    notWholeMove: [{ kind: 'notWholeMove' }, 'A setup moves a whole number of places.'],
     directionTaken: [
-      { kind: 'directionTaken', group: wall },
-      'Wall is cut from that direction already.',
+      { kind: 'directionTaken', setup: onEnd },
+      'On end already holds the part that way, on the same machine, tool crib and workholding. Use it, or change one setup’s workholding.',
     ],
-    directionIsSetup: [
-      { kind: 'directionIsSetup', setup: top },
-      'It is cut from Top’s direction, a setup already.',
-    ],
-    noGroupFacing: [
-      { kind: 'noGroupFacing', group: top },
-      'No folder in Top is cut from that direction.',
-    ],
-    otherWay: [{ kind: 'otherWay' }, 'Rows stay in folders cut from their own direction.'],
-    intoItself: [{ kind: 'intoItself' }, 'A folder can’t go inside itself.'],
-    hasOrientations: [{ kind: 'hasOrientations' }, 'Move or delete its tool orientations first.'],
-    orientationOutsideSetup: [
-      { kind: 'orientationOutsideSetup' },
-      'Only a folder inside a setup can be a tool orientation.',
-    ],
-    orientationNeedsAxes: [
-      { kind: 'orientationNeedsAxes' },
-      'Only a 3+1 or 3+2 setup has tool orientations.',
-    ],
-    holdOnlySetup: [{ kind: 'holdOnlySetup' }, 'Only a setup has a hold.'],
     notByRegion: [
       { kind: 'notByRegion' },
       'Analyzed before regions could make features: analyze it again.',
     ],
     staleFeature: [{ kind: 'staleFeature' }, 'Made on an older analysis: re-create it.'],
+    directionsJoined: [
+      { kind: 'directionsJoined', setup: onEnd, other: back },
+      'On end and Back face would hold the part the same way, one after the other on the same machine, tool crib and workholding. Change one’s direction or workholding first.',
+    ],
+    tooManyLibraries: [
+      { kind: 'tooManyLibraries', max: 16 },
+      'A tool crib holds at most 16 libraries. Remove some first.',
+    ],
+    tooManyFeatures: [
+      { kind: 'tooManyFeatures', max: 5000 },
+      'A setup holds at most 5000 features. Unpin some first.',
+    ],
+    machineLacksProcess: [
+      { kind: 'machineLacksProcess', process: '3+2' },
+      'That machine can’t run 3+2. Change this setup’s process type first.',
+    ],
+    processNotOnMachine: [
+      { kind: 'processNotOnMachine', process: '3+2' },
+      'This setup’s machine can’t run 3+2. Pick a process it runs, or change the setup’s machine.',
+    ],
+    beyondTilt: [{ kind: 'beyondTilt', setup: onEnd, direction: side }, 'On end can’t reach +X.'],
+    tiltedFeatures: [
+      { kind: 'tiltedFeatures', setup: onEnd },
+      'On end has tilted features. Remove them first.',
+    ],
+    tiltOnVacuumTable: [
+      { kind: 'tiltOnVacuumTable', setup: back },
+      'Back face is on a vacuum table, which doesn’t tilt. Change its workholding first.',
+    ],
   }
 
   it.each(Object.values(said))('words %o', (refusal, text) => {
     expect(refusalText(refusal)).toBe(text)
+  })
+
+  it('names the machine chosen', () => {
+    expect(
+      refusalText({ kind: 'machineLacksProcess', process: '3+2' }, { machine: 'DMU 50' }),
+    ).toBe('DMU 50 can’t run 3+2. Change this setup’s process type first.')
+  })
+
+  describe('a feature’s direction its setup doesn’t reach', () => {
+    const setupOf = (over: Partial<DraftSetup>): DraftSetup => ({
+      id: 's1',
+      name: 'On end',
+      machineProfileId: 'dmu',
+      toolCrib: [],
+      workholding: 'syntheticVise',
+      process: '3+2',
+      direction: UP,
+      features: [],
+      ...over,
+    })
+    const tilted = { x: 0, y: 0.5, z: Math.sqrt(3) / 2 }
+    const said = (setup: DraftSetup, direction = tilted) =>
+      refusalText(
+        { kind: 'beyondTilt', setup: onEnd, direction },
+        { setups: [setup], maxTiltOf: () => 20 },
+      )
+
+    it('says a 3 axis setup is 3 axis', () => {
+      expect(said(setupOf({ process: '3axis' }))).toBe(
+        'On end is 3 axis. Make it 3+2, or use a setup held that way.',
+      )
+    })
+
+    it('asks for a machine where a 3+2 setup has none', () => {
+      expect(said(setupOf({ machineProfileId: '' }))).toBe('Choose a machine for On end first.')
+    })
+
+    it('names the direction once, from the setup, and its machine’s max tilt', () => {
+      expect(said(setupOf({}))).toBe(
+        'On end can’t reach 30° toward +Y: its machine tilts at most 20°.',
+      )
+      expect(said(setupOf({}), side)).toBe(
+        'On end can’t reach 90° toward +X: its machine tilts at most 20°.',
+      )
+    })
+  })
+})
+
+describe('joinText', () => {
+  const up = { x: 0, y: 0, z: 1 }
+  const side = { x: 1, y: 0, z: 0 }
+  const front = { x: 0, y: 1, z: 0 }
+  /** On end, 3+2 held +Z, stating `features`. */
+  const onEnd = (features: DraftSetup['features']): DraftSetup => ({
+    id: 's',
+    name: 'On end',
+    machineProfileId: 'dmu',
+    toolCrib: [],
+    workholding: 'syntheticVise',
+    process: '3+2',
+    direction: up,
+    features,
+  })
+  const before = onEnd([{ tag: 'a' }, { tag: 'b', direction: side }])
+
+  it('names the one frame a drop adds, or the run of them', () => {
+    expect(joinText(before, onEnd([...before.features, { tag: 'c', direction: front }]))).toBe(
+      'Add as Frame 3',
+    )
+    expect(
+      joinText(
+        before,
+        onEnd([
+          ...before.features,
+          { tag: 'c', direction: front },
+          { tag: 'd', direction: { x: -1, y: 0, z: 0 } },
+        ]),
+      ),
+    ).toBe('Add as Frames 3–4')
+  })
+
+  it('names the one frame a drop adds to, else its setup', () => {
+    expect(joinText(before, onEnd([...before.features, { tag: 'c', direction: side }]))).toBe(
+      'Add to Frame 2',
+    )
+    expect(
+      joinText(before, onEnd([...before.features, { tag: 'c' }, { tag: 'd', direction: side }])),
+    ).toBe('Add to On end')
+  })
+})
+
+describe('tiltName', () => {
+  it('names a setup’s own direction plainly, and any other by its tilt from it', () => {
+    expect(tiltName(UP, UP)).toBe('+Z')
+    expect(tiltName({ x: 0, y: 1, z: 0 }, { x: 0.5, y: Math.sqrt(3) / 2, z: 0 })).toBe(
+      '30° toward +X',
+    )
+    expect(tiltName(UP, { x: 0, y: -1, z: 0 })).toBe('90° toward −Y')
+  })
+})
+
+describe('plainClause and specClauseWords', () => {
+  const beyond =
+    "is machined from direction [1, 0, 0], which is not one its setup, along [0, 0, 1], machines: beyond its machine's `maxTiltDeg`, or on a vacuum table, which does not tilt"
+
+  it('says the Engine’s refusal of a feature its setup doesn’t reach without its field names', () => {
+    const said = plainClause(`setup 0: feature 2 ${beyond}`)
+    expect(said).toBe(
+      'setup 0: feature 2 is cut from +X, which its setup doesn’t reach: beyond its machine’s max tilt, or on a vacuum table',
+    )
+    expect(said).not.toMatch(/maxTiltDeg|\[/)
+  })
+
+  it('names the setup and feature of such a clause by their rows', () => {
+    const words = specClauseWords(
+      { text: `setup 0: feature 2 ${beyond}`, setup: 0, feature: 2 },
+      () => 'On end',
+      'Pocket',
+    )
+    expect(words.text).toBe(
+      'On end: Pocket is cut from +X, which its setup doesn’t reach: beyond its machine’s max tilt, or on a vacuum table',
+    )
+    expect(words.text).not.toMatch(/maxTiltDeg/)
+  })
+
+  it('says it as a clause of the Results banner too', () => {
+    expect(refusalClauseText({ kind: 'clause', text: `Top ${beyond}` })).not.toMatch(/maxTiltDeg/)
   })
 })
 
@@ -99,29 +248,8 @@ describe('refusalClauseText', () => {
   })
 })
 
-describe('draftInvalidText', () => {
-  it.each([
-    [{ kind: 'noSetups' } as const, 'The plan has no list of setups.'],
-    [{ kind: 'tooManySetups', max: 64 } as const, 'A plan can state at most 64 setups.'],
-    [{ kind: 'setupDirection' } as const, 'A setup needs a direction.'],
-    [{ kind: 'setupProcess' } as const, 'A setup is held 3 axis, 3+1 or 3+2.'],
-    [{ kind: 'groupId' } as const, 'A folder needs an id of its own and a name.'],
-    [{ kind: 'tooDeep', max: 6 } as const, 'A folder can sit at most 6 below its setup.'],
-    [{ kind: 'groupDirection' } as const, 'A folder’s direction is three numbers.'],
-    [{ kind: 'notFeatureTags' } as const, 'A folder’s features are feature tags.'],
-    [
-      { kind: 'notCustomFeatures' } as const,
-      'A folder’s own features are lists of the part’s regions.',
-    ],
-    [{ kind: 'assignedTwice' } as const, 'A feature can be pinned in one folder only.'],
-    [{ kind: 'directionTwice' } as const, 'Each direction can be a setup only once.'],
-  ])('words %o', (why, said) => {
-    expect(draftInvalidText(why)).toBe(said)
-  })
-})
-
 describe('checkText', () => {
-  const wall = { id: 'g1', name: 'Wall' }
+  const wall = { id: 's1', name: 'Wall' }
   const show = { kind: 'notMachined' } as const
   /**
    * Every check that found something, by kind, each way it is worded: a kind the package adds fails
@@ -132,21 +260,39 @@ describe('checkText', () => {
   } = {
     unknownFeature: [
       [
-        { kind: 'unknownFeature', severity: 'blocking', group: wall, tag: '2a' },
+        { kind: 'unknownFeature', severity: 'blocking', setup: wall, tag: '2a' },
         'A feature pinned in Wall is not one of this part’s. Unpin it.',
       ],
     ],
     notAnalyzed: [
       [
-        { kind: 'notAnalyzed', severity: 'blocking', group: wall, analysis: 'undetected' },
+        {
+          kind: 'notAnalyzed',
+          severity: 'blocking',
+          setup: wall,
+          direction: UP,
+          analysis: 'undetected',
+        },
         'Wall faces a direction Toolpath could not analyze. Open Wall and retry, or delete it.',
       ],
       [
-        { kind: 'notAnalyzed', severity: 'warning', group: wall, analysis: 'analyzing' },
+        {
+          kind: 'notAnalyzed',
+          severity: 'warning',
+          setup: wall,
+          direction: UP,
+          analysis: 'analyzing',
+        },
         'Wall’s direction is still being analyzed. Its features arrive when it is done.',
       ],
       [
-        { kind: 'notAnalyzed', severity: 'blocking', group: wall, analysis: 'unanalyzed' },
+        {
+          kind: 'notAnalyzed',
+          severity: 'blocking',
+          setup: wall,
+          direction: UP,
+          analysis: 'unanalyzed',
+        },
         'Wall’s direction is not analyzed. Open Wall and analyze it.',
       ],
     ],
@@ -155,10 +301,10 @@ describe('checkText', () => {
         {
           kind: 'otherWay',
           severity: 'blocking',
-          group: wall,
+          setup: wall,
           feature: { tag: '2a', label: 'Pocket 2' },
         },
-        'Pocket 2 is cut from another direction than Wall. Move it to a folder facing its way, or unpin it.',
+        'Pocket 2 is pinned in Wall from another direction than it is read from. Pin it again, or unpin it.',
       ],
     ],
     kernelMoved: [
@@ -195,11 +341,14 @@ describe('checkText', () => {
         '2 features can’t be cut as planned.',
       ],
     ],
-    emptyGroups: [
-      [{ kind: 'emptyGroups', severity: 'warning', count: 1, show }, '1 folder has nothing in it.'],
+    emptySetups: [
       [
-        { kind: 'emptyGroups', severity: 'warning', count: 3, show },
-        '3 folders have nothing in them.',
+        { kind: 'emptySetups', severity: 'warning', count: 1, show: { kind: 'setup', id: 's1' } },
+        '1 setup has nothing in it.',
+      ],
+      [
+        { kind: 'emptySetups', severity: 'warning', count: 3, show: { kind: 'setup', id: 's1' } },
+        '3 setups have nothing in them.',
       ],
     ],
   }
@@ -210,27 +359,27 @@ describe('checkText', () => {
 })
 
 describe('stateText', () => {
-  const f = (n: number) => ({ id: `f${n}`, name: `Folder ${n}` })
+  const f = (n: number) => ({ id: `f${n}`, name: `Frame ${n}` })
   const pocket = { tag: 'pocket', label: 'POCKET' }
   const text = (state: FeatureState) => stateText(state, 'f1')
 
-  it('says where a feature is in the glossary’s words, from the open folder', () => {
-    expect(text({ kind: 'open', groups: [] })).toBe('Toolpath Decides')
-    expect(text({ kind: 'done', groups: [] })).toBe('Ignored')
+  it('says where a feature is in the glossary’s words, from the open frame', () => {
+    expect(text({ kind: 'open', places: [] })).toBe('Toolpath Decides')
+    expect(text({ kind: 'done', places: [] })).toBe('Ignored')
     // Pinned in the open folder: it is not named.
-    expect(text({ kind: 'assigned', groups: [f(1)] })).toBe('Pinned')
-    expect(text({ kind: 'assigned', groups: [f(2)] })).toBe('Pinned in Folder 2')
+    expect(text({ kind: 'assigned', places: [f(1)] })).toBe('Pinned')
+    expect(text({ kind: 'assigned', places: [f(2)] })).toBe('Pinned in Frame 2')
   })
 
-  it('says a feature inside another is part of it, and names the first of several folders', () => {
-    expect(text({ kind: 'partOf', whole: pocket, groups: [f(3)] })).toBe(
-      'Part of POCKET in Folder 3',
+  it('says a feature inside another is part of it, and names the first of several frames', () => {
+    expect(text({ kind: 'partOf', whole: pocket, places: [f(3)] })).toBe(
+      'Part of POCKET in Frame 3',
     )
-    expect(text({ kind: 'partOf', whole: pocket, groups: [f(2), f(3)] })).toBe(
-      'Part of POCKET in Folder 2 +1',
+    expect(text({ kind: 'partOf', whole: pocket, places: [f(2), f(3)] })).toBe(
+      'Part of POCKET in Frame 2 +1',
     )
-    expect(text({ kind: 'partOf', whole: pocket, groups: [f(2), f(3), f(4)] })).toBe(
-      'Part of POCKET in Folder 2 +2',
+    expect(text({ kind: 'partOf', whole: pocket, places: [f(2), f(3), f(4)] })).toBe(
+      'Part of POCKET in Frame 2 +2',
     )
   })
 })

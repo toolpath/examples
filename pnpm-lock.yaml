@@ -57,11 +57,11 @@ importers:
         specifier: 0.1.0
         version: 0.1.0(react@19.2.8)
       '@toolpath/plan':
-        specifier: 1.8.0
-        version: 1.8.0
+        specifier: 2.0.0
+        version: 2.0.0
       '@toolpath/quoting':
-        specifier: ^2.4.0
-        version: 2.4.0
+        specifier: ^3.1.0
+        version: 3.1.0
       '@toolpath/rules':
         specifier: 0.1.0
         version: 0.1.0
@@ -72,11 +72,11 @@ importers:
         specifier: 1.1.0
         version: 1.1.0
       '@toolpath/ui':
-        specifier: 2.0.0
-        version: 2.0.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.8))(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(tailwindcss@4.3.3)
+        specifier: 2.1.0
+        version: 2.1.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.8))(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(tailwindcss@4.3.3)
       '@toolpath/viewer':
-        specifier: 3.16.0
-        version: 3.16.0(@react-three/drei@10.7.8(@react-three/fiber@9.7.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(@types/react@19.3.0)(@types/three@0.185.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(@react-three/fiber@9.7.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1)
+        specifier: 3.18.0
+        version: 3.18.0(@react-three/drei@10.7.8(@react-three/fiber@9.7.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(@types/react@19.3.0)(@types/three@0.185.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(@react-three/fiber@9.7.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1)
       react:
         specifier: 19.2.8
         version: 19.2.8
@@ -999,12 +999,12 @@ packages:
     peerDependencies:
       react: ^19.0.0
 
-  '@toolpath/plan@1.8.0':
-    resolution: {integrity: sha512-jCG9y/HQ8Y0wWtMVeylKUBPuRfMjNJi/qoCwyq73mbsmr+tYSeY2evU9k65+dWtd6kyugzGyBuYTCaXYaJxhtQ==}
+  '@toolpath/plan@2.0.0':
+    resolution: {integrity: sha512-I0SQs5ERxZFDkcsTsdV8BOMMnuGWcKXqNuYIBIodFDcrP+PuhHfdKaJMJrsfAxp+FVBs5RU0g8Mr9UKHeAaJlQ==}
     engines: {node: '>=20'}
 
-  '@toolpath/quoting@2.4.0':
-    resolution: {integrity: sha512-+W8fKjAPxxH6mThMGtGXn7qT9sgp9nRR1eDyzYGo8tloMRgr1l/ViG5ujtWrWyVBXBbT7/Ib+V11d1ek5XrBSA==}
+  '@toolpath/quoting@3.1.0':
+    resolution: {integrity: sha512-FXdV6Oc1J34/13CJTNz3/iSqkeqX0XTl4jJj4vPRi4aI7KcENX76p4ULDYwnsY6zcqpcIitMmrNblG6r3p0yUA==}
     engines: {node: '>=20'}
 
   '@toolpath/rules@0.1.0':
@@ -1034,16 +1034,16 @@ packages:
       react-dom: ^19.2.0
       tailwindcss: ^4.0.0
 
-  '@toolpath/ui@2.0.0':
-    resolution: {integrity: sha512-AsKhpakITMUH94BT5vhtIdu8QHB7+rQwypfg0BdZCig99n0dEma+GRfiBD/Oo6H2M6G+97MXCiPYxeAmCacsFw==}
+  '@toolpath/ui@2.1.0':
+    resolution: {integrity: sha512-LfIxcqotTkG6hVjaiVhVc+NXayTZmL0+jn1Uqeqb4kXkOMHwGucv3AXdUxVENFfFCpVqOIWAU2YLgYp7ZJ+Ilg==}
     engines: {node: '>=20'}
     peerDependencies:
       react: ^19.2.0
       react-dom: ^19.2.0
       tailwindcss: ^4.0.0
 
-  '@toolpath/viewer@3.16.0':
-    resolution: {integrity: sha512-0mFofL6kKJUlT5Ms3rz74bwMTfdX1PGAGbLqWVC2bkvRolVeZj99bAeu6Ec1Hwu5RXIcqtL+UNg6ywJOvQUWXw==}
+  '@toolpath/viewer@3.18.0':
+    resolution: {integrity: sha512-W7ZId04oNZ1pKKVRJ4WGnd68ySd6zIIDTyHpXkj4DMWvgTlwcryg07EEjJ6o559+NU58YonwqU1/yuLsrSwuMg==}
     engines: {node: '>=20'}
     peerDependencies:
       '@react-three/drei': ^10.7.8
@@ -3826,13 +3826,13 @@ snapshots:
     dependencies:
       react: 19.2.8
 
-  '@toolpath/plan@1.8.0':
+  '@toolpath/plan@2.0.0':
     dependencies:
       '@toolpath/tool-support': 1.1.0
 
-  '@toolpath/quoting@2.4.0':
+  '@toolpath/quoting@3.1.0':
     dependencies:
-      '@toolpath/plan': 1.8.0
+      '@toolpath/plan': 2.0.0
       '@toolpath/tool-support': 1.1.0
 
   '@toolpath/rules@0.1.0':
@@ -3869,7 +3869,7 @@ snapshots:
       - '@emotion/react'
       - '@types/react'
 
-  '@toolpath/ui@2.0.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.8))(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(tailwindcss@4.3.3)':
+  '@toolpath/ui@2.1.0(@emotion/react@11.14.0(@types/react@19.3.0)(react@19.2.8))(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(tailwindcss@4.3.3)':
     dependencies:
       '@base-ui/react': 1.2.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       '@phosphor-icons/react': 2.1.10(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
@@ -3887,7 +3887,7 @@ snapshots:
       - '@emotion/react'
       - '@types/react'
 
-  '@toolpath/viewer@3.16.0(@react-three/drei@10.7.8(@react-three/fiber@9.7.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(@types/react@19.3.0)(@types/three@0.185.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(@react-three/fiber@9.7.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1)':
+  '@toolpath/viewer@3.18.0(@react-three/drei@10.7.8(@react-three/fiber@9.7.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(@types/react@19.3.0)(@types/three@0.185.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(@react-three/fiber@9.7.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1)':
     dependencies:
       '@react-three/drei': 10.7.8(@react-three/fiber@9.7.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(@types/react@19.3.0)(@types/three@0.185.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1)
       '@react-three/fiber': 9.7.0(@types/react@19.3.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1)

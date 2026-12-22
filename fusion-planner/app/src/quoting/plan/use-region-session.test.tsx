@@ -3,6 +3,8 @@ import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { SessionHeld, SessionWorld } from './region-session'
 import { useRegionSession } from './use-region-session'
+import { NO_DEFAULTS } from './part-rules'
+import { threeAxisSetup } from './draft-test-support'
 
 const world: SessionWorld = {
   readings: [],
@@ -15,6 +17,7 @@ const rulesOf = (preparationId: string): PlanRules => ({
   regionsOf: () => [],
   kernel: 'k1',
   preparationId,
+  defaults: NO_DEFAULTS,
 })
 const propsOf = (preparationId: string) => ({
   world,
@@ -39,7 +42,9 @@ describe('useRegionSession', () => {
     const next = propsOf('p2')
     rerender(next)
     expect(result.current.selection).toEqual([])
-    act(() => result.current.confirm())
+    act(() => {
+      result.current.confirm()
+    })
     expect(next.editPlan).not.toHaveBeenCalled()
   })
 
@@ -197,7 +202,7 @@ describe('useRegionSession', () => {
     expect(result.current.selection).toEqual([3])
     act(() => result.current.click(7, false, null))
     expect(props.refuse).not.toHaveBeenCalled()
-    expect([...result.current.selection].sort()).toEqual([3, 7])
+    expect([...result.current.selection].sort((a, b) => a - b)).toEqual([3, 7])
   })
 
   it('lets staged work go when the feature its ref names is no longer the one it was', () => {
@@ -246,9 +251,10 @@ describe('useRegionSession', () => {
       ],
     }
     const draft = {
+      mayAddSetups: false,
       setups: [
-        { id: 'f1', name: 'Folder 1', direction: up, groups: [], features: [] },
-        { id: 'f2', name: 'Folder 2', direction: down, groups: [], features: ['holeDown'] },
+        threeAxisSetup('f1', up, [], 'Folder 1'),
+        threeAxisSetup('f2', down, ['holeDown'], 'Folder 2'),
       ],
       done: [],
       doneKernel: null,
@@ -258,6 +264,7 @@ describe('useRegionSession', () => {
         regionsOf: (tag) => w.readings.find((reading) => reading.key === tag)?.regions ?? [],
         kernel: 'k1',
         preparationId: noprep ? null : 'p1',
+        defaults: NO_DEFAULTS,
       }
       const { result } = renderHook(() =>
         useRegionSession({ ...inFolder(w), draft, rules, noprep }),
@@ -273,7 +280,7 @@ describe('useRegionSession', () => {
   })
 
   it('tries the staged action on the draft once per change, not on every render', () => {
-    const draft = { setups: [], done: [], doneKernel: null }
+    const draft = { setups: [], mayAddSetups: false, done: [], doneKernel: null }
     const props = { ...propsOf('p1'), draft }
     const { result, rerender } = renderHook((each) => useRegionSession(each), {
       initialProps: props,
@@ -292,7 +299,9 @@ describe('useRegionSession', () => {
     const props = { ...propsOf('p1'), editPlan: vi.fn(() => ({ refused: 'That folder is gone.' })) }
     const { result } = renderHook(() => useRegionSession(props))
     act(() => result.current.click(3, false, null))
-    act(() => result.current.confirm())
+    act(() => {
+      result.current.confirm()
+    })
     expect(props.editPlan).toHaveBeenCalledWith({
       kind: 'ignoreRegions',
       ignore: [3],
@@ -358,5 +367,30 @@ describe('useRegionSession', () => {
     act(() => result.current.clickOffChoice(press))
     act(() => result.current.click(3, false, { x: 300, y: 200 }))
     expect(result.current.choice).not.toBeNull()
+  })
+
+  it('stages a 3+2 setup’s reading of a face along the face’s own direction', () => {
+    const up = { x: 0, y: 0, z: 1 }
+    const tilted = { x: 0, y: Math.SQRT1_2, z: Math.SQRT1_2 }
+    const props = inFolder({
+      ...world,
+      readings: [
+        { key: 'faceUp', regions: [3], direction: up, type: 'face', label: 'Face' },
+        { key: 'faceTilted', regions: [3], direction: tilted, type: 'face', label: 'Face' },
+      ],
+      folders: [
+        {
+          id: 'f1',
+          name: 'Folder 1',
+          direction: up,
+          reaches: (direction) => direction.z > 0,
+          tools: true,
+          held: [],
+        },
+      ],
+    })
+    const { result } = renderHook(() => useRegionSession(props))
+    act(() => result.current.click(3, false, null, false, tilted))
+    expect(result.current.adopt.map((item) => item.key)).toEqual(['faceTilted'])
   })
 })

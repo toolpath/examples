@@ -1,5 +1,6 @@
 import {
   ArrowDownIcon,
+  ArrowsInLineHorizontalIcon,
   ArrowsSplitIcon,
   ArrowUpIcon,
   CaretDownIcon,
@@ -7,10 +8,9 @@ import {
   CheckSquareIcon,
   CubeIcon,
   DotsThreeIcon,
-  FolderIcon,
-  FolderOpenIcon,
-  FolderPlusIcon,
   PencilSimpleIcon,
+  type Icon,
+  VectorTwoIcon,
   WarningCircleIcon,
   WarningOctagonIcon,
   XIcon,
@@ -19,6 +19,7 @@ import { FeatureIcon } from './feature-icons'
 import { cn, IconButton, Input, Menu, Tooltip } from '@toolpath/ui'
 import { countedName } from '../common/hole-names'
 import { ReturnIcon } from '../common/return-icon'
+import { focusOnMount } from '../common/focus-on-mount'
 import {
   useEffect,
   useRef,
@@ -26,28 +27,26 @@ import {
   type Dispatch,
   type FC,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
   type Ref,
   type SetStateAction,
 } from 'react'
-import { allGroups } from '@toolpath/plan/parts'
+import { allViews } from '@toolpath/plan/parts'
 import {
   type DirectionAnalysis,
   type DropAt,
   featureSections,
   type FeatureSectionView,
   isReadHole,
-  MAX_DEPTH,
   type PlanDirection,
   type PlanFeatureRow,
-  type PlanOrientationView,
   type PlanSetupView,
   rowsOf,
   tagKey,
 } from '@toolpath/plan'
-import { directionName } from './direction-name'
 import { flattenFolders } from './drag-list'
-import { dropRowOf, isTopDrop, PART_ROW } from './tree-rows'
+import { dropRowOf, isTopDrop, levelOf, PART_ROW, type TreeLevel } from './tree-rows'
 import { OTHER_PART, overOtherPart } from './tree-slots'
 import { DndContext, DragOverlay } from '@dnd-kit/core'
 import { SortableContext, useSortable, type SortingStrategy } from '@dnd-kit/sortable'
@@ -66,18 +65,22 @@ import { DropRow } from './drop-row'
 import { FolderGhost } from './folder-ghost'
 import { FolderColorPicker } from './folder-color-picker'
 import { FeaturesTip } from './features-tip'
+import { Summary } from './summary'
 
 /** A viewer colour (`0xRRGGBB`) as CSS. */
 export const cssColor = (color: number): string => `#${color.toString(16).padStart(6, '0')}`
 
-/** A folder's colour, its first direction's (`colorOf`, grey while its features are not in); null with none. */
-const folderColor = (
-  folder: PlanSetupView,
-  colorOf: (orientation: PlanOrientationView) => number,
-): number | null => {
-  const first = folder.orientations[0]
-  return first ? colorOf(first) : null
+/** Each level's icon, wherever a setup or frame is shown: the tree, its card, Review Plan. */
+export const LEVEL_ICONS: Record<TreeLevel, Icon> = {
+  setup: ArrowsInLineHorizontalIcon,
+  frame: VectorTwoIcon,
 }
+
+/** Each level in a sentence: a row's menu and tips name what it acts on. */
+const LEVEL_WORDS: Record<TreeLevel, string> = { setup: 'setup', frame: 'frame' }
+
+/** The deepest a row sits: a frame, in a setup. */
+const TREE_DEPTH = 1
 
 /** Said by every control that would change the plan in a way it cannot be changed yet. */
 export const NOT_YET = 'Not something a plan can change yet'
@@ -85,32 +88,28 @@ export const NOT_YET = 'Not something a plan can change yet'
 /** Said by the controls of a revision that can no longer be changed. */
 const LOCKED = 'Read-only revision'
 
-/** The changes the tree can make to the plan's setups. Absent, it is read-only. */
+/** The changes the tree can make to the plan's setups and frames. Absent, it is read-only. */
 export interface PlanEdits {
-  /** Edit a folder's feature region by region, from its row's pencil. */
-  onEditFeature?: (folderId: string, tag: string) => void
+  /** Edit a frame's feature region by region, from its row's pencil. */
+  onEditFeature?: ((folderId: string, tag: string) => void) | undefined
   /** Edit a hole group — take holes out of it — from its row's pencil, by its holes' tags. */
-  onEditGroup?: (folderId: string, tags: ReadonlyArray<string>) => void
-  /** Start adding a setup: the next arrow clicked on the model is the way it holds the part. */
-  onAddSetup: () => void
-  addingSetup: boolean
-  /** Why no folder can be added yet — the part's model still loading — or null when one can. */
-  addBlocked: string | null
+  onEditGroup?: ((folderId: string, tags: ReadonlyArray<string>) => void) | undefined
   onRemove: (setupId: string) => void
   onRemoveAll: () => void
-  /** A folder inside another, following it (FLD6). */
-  onAddFolder: (parentId: string) => void
   onMove: (setupId: string, by: number) => void
   /** Drop the folders and rows carried (`carriedWith`) where they were carried to. */
   onDrop: (carried: ReadonlyArray<Carried>, at: DropAt) => void
-  /** Why they can't land there, or null where they can — said on the ghost as they are carried. */
-  dropRefusal: (carried: ReadonlyArray<Carried>, at: DropAt) => string | null
+  /**
+   * What landing there would do, said as they are carried: why they can't (`refused`, on the ghost),
+   * or what a setup dropped on a 3+2 setup's row adds to it (`joins`, on that row); null otherwise.
+   */
+  dropCheck: (carried: ReadonlyArray<Carried>, at: DropAt) => DropCheck | null
   onRename: (setupId: string, name: string) => void
   /**
-   * Choose a folder's colour — its direction's, on the part and every folder facing it. Saved at
-   * once, not held for Apply: it is no constraint.
+   * Pick a setup's or frame's colour, by its id: saved on the part at once, not held for Apply —
+   * it is no constraint.
    */
-  onRecolor: (setupId: string, color: number) => void
+  onRecolor: (id: string, color: number) => void
   /**
    * Take pinned features out of a folder: each is unpinned, left to Toolpath. A list, so a line
    * standing for several features takes them all.
@@ -126,7 +125,7 @@ export const parseRowKey = (
   key: RowKey,
 ): { kind: 'folder'; setupId: string } | { kind: 'feature'; setupId: string; tag: string } => {
   // A tag may hold ':' itself (a folder's own feature's key, `custom:<folder>:<n>`): it is the rest.
-  const [kind, setupId, ...tag] = key.split(':')
+  const [kind, setupId = '', ...tag] = key.split(':')
   return kind === 'f'
     ? { kind: 'feature', setupId, tag: tag.join(':') }
     : { kind: 'folder', setupId }
@@ -136,16 +135,17 @@ export const parseRowKey = (
  * A row of a part group: a feature, by its name and kind, and — Ignore's — its region; or — Not
  * machined's — a reason, with how many features it leaves.
  */
-export type PartGroupRow = Pick<PlanFeatureRow, 'label' | 'type'> & {
+export type PartGroupRow = Pick<PlanFeatureRow, 'label'> & {
+  type?: PlanFeatureRow['type'] | undefined
   key: string
-  region?: number
+  region?: number | undefined
   /** A row of features, by tag: a group of identical holes, the first of them what it selects. */
-  tags?: ReadonlyArray<string>
+  tags?: ReadonlyArray<string> | undefined
   /** A hole taken out of its group by hand: where from, for its split mark. */
-  split?: string | null
-  count?: number
+  split?: string | null | undefined
+  count?: number | undefined
   /** A reason's features, by name, for its tooltip. */
-  features?: ReadonlyArray<string>
+  features?: ReadonlyArray<string> | undefined
 }
 
 /** The part's own lists: what Toolpath does not machine, and the faces it ignores. */
@@ -163,35 +163,35 @@ export interface PartGroupView {
   /** Its panel is open: the Not machined list, or Ignore. */
   active: boolean
   /** How many features it holds, where its rows are not one each: else its rows are counted. */
-  count?: number
+  count?: number | undefined
   /** What its row's tooltip says, where its own doesn't. */
-  tip?: string
+  tip?: string | undefined
 }
 
 /** What the part's lists do, from the page. Each is absent where it can't be done now. */
 export interface PartTray {
   /** Open or close the Not machined list. */
-  onToggleList?: () => void
+  onToggleList?: (() => void) | undefined
   /** Open the Not machined list at one of its reasons. */
-  onShowNotMachined?: (index: number) => void
+  onShowNotMachined?: ((index: number) => void) | undefined
   /** Open or close Ignore's panel. */
-  onToggleIgnoring?: () => void
+  onToggleIgnoring?: (() => void) | undefined
   /** Show or hide Open's panel. */
-  onToggleOpen?: () => void
+  onToggleOpen?: (() => void) | undefined
   /** Show or hide the Holes box. */
-  onToggleHoles?: () => void
+  onToggleHoles?: (() => void) | undefined
   /** Empty the ignored faces, from Ignore's menu. Absent, it has no menu. */
-  onClearIgnored?: () => void
+  onClearIgnored?: (() => void) | undefined
   /** Select an ignored region on the part, from its Ignore row: nothing edited. */
-  onShowIgnored?: (region: number) => void
+  onShowIgnored?: ((region: number) => void) | undefined
   /** Select a feature, from a row of Toolpath Decides that lists one: nothing edited. */
-  onShowFeature?: (tag: string) => void
+  onShowFeature?: ((tag: string) => void) | undefined
   /** Stop ignoring a region, from its Ignore row's ✕. Absent, the rows have none. */
-  onUnignore?: (region: number) => void
+  onUnignore?: ((region: number) => void) | undefined
   /** The Not machined row's button, where focus goes back as the list closes. */
-  listButton?: Ref<HTMLButtonElement>
+  listButton?: Ref<HTMLButtonElement> | undefined
   /** The feature or face selected: the row listing it is drawn selected. */
-  shown?: { tag: string | null; region: number | null } | null
+  shown?: { tag: string | null; region: number | null } | null | undefined
 }
 
 /** Whether a part group's row lists what is selected: its feature, else its face. */
@@ -257,55 +257,83 @@ export const NESTED =
 const RADIO =
   'ml-0.5 size-3.5 shrink-0 cursor-pointer appearance-none rounded-full border border-gray-300 bg-white transition checked:border-[4px] checked:border-info focus-visible:outline-none dark:border-zinc-500 dark:bg-zinc-900 dark:checked:border-info'
 
+/**
+ * A row's own button pressed keeps the keys, as a browser that focuses no button it clicks (Safari,
+ * Firefox on macOS) would not: caught round a tree, so a row's other controls — its caret, menu,
+ * colour picker, rename field — keep their own focus.
+ */
+const focusPressedRow = (event: MouseEvent<HTMLElement>) => {
+  const row =
+    event.target instanceof Element ? event.target.closest<HTMLElement>('[data-tree-row]') : null
+  if (row && event.currentTarget.contains(row)) {
+    row.focus()
+  }
+}
+
 export interface PlanTreeProps {
   partName: string
+  /** The part's one-line summary, beside its name: its stock and material. */
+  partSummary?: string | undefined
+  /** Each row's one-line summary, by id (`treeSummaries`). */
+  summaries?: ReadonlyMap<string, string> | undefined
   /** The part's own lists, first under it and set apart from its folders. */
-  groups?: ReadonlyArray<PartGroupView>
+  groups?: ReadonlyArray<PartGroupView> | undefined
   /** What the part's lists do. */
-  tray?: PartTray
+  tray?: PartTray | undefined
+  /** The setups as the tree lists them (`draftView`). */
   setups: ReadonlyArray<PlanSetupView>
-  /** The open folder's id, or `PART_ROW`, the part active. */
+  /** The open row's id, or `PART_ROW`, the part active. */
   openId: string
   selection: PlanSelection | null
-  colorOf: (orientation: PlanOrientationView) => number
+  /**
+   * A row's colour: a 3+2 setup's, for it and each of its frames, else its direction's (grey while
+   * its features are not in); null with none.
+   */
+  colorOf: (folder: PlanSetupView) => number | null
   onOpenPart: () => void
   onOpen: (setupId: string) => void
   onSelect: (selection: PlanSelection) => void
   /** The rows picked together — ⌘/Ctrl or Shift clicks — which Delete removes. */
   picked: ReadonlySet<RowKey>
   onPick: (picked: ReadonlySet<RowKey>) => void
-  edits?: PlanEdits
+  edits?: PlanEdits | undefined
   /** Why the tree can't be edited, without `edits`: {@link LOCKED}, or Toolpath working on the part. */
-  lockedTip?: string
+  lockedTip?: string | undefined
   /** Where Toolpath's analysis of a direction stands: a folder facing one not in yet says so. */
-  analysisOf?: (direction: PlanDirection) => DirectionAnalysis
+  analysisOf?: ((direction: PlanDirection) => DirectionAnalysis) | undefined
   /** Whether a folder facing a direction reads as failed: not analyzed, nor on its way. */
-  failedOf?: (direction: PlanDirection) => boolean
+  failedOf?: ((direction: PlanDirection) => boolean) | undefined
   /** The folder whose row the pointer is on, or null as it leaves: its arrow bounces. */
-  onHoverFolder?: (setupId: string | null) => void
+  onHoverFolder?: ((setupId: string | null) => void) | undefined
   /** Marks after the part's name: in an assembly's tree, its count and pipeline. */
-  partNote?: ReactNode
-  /** More of the part's own actions, in its row's menu after New folder: in an assembly, its stock. */
-  partActions?: ReactNode
+  partNote?: ReactNode | undefined
+  /**
+   * More of the part's own actions, in its row's menu before Delete all setups: in an assembly, its
+   * stock and marking; null where none applies. With none and no setups, the row has no menu.
+   */
+  partActions?: ReactNode | undefined
   /**
    * The part is the one active: its open folder, selection and picks read as such. Another part of
    * an assembly keeps its own, shown plain until it is active again.
    */
-  current?: boolean
+  current?: boolean | undefined
   /**
    * The other folders holding a row's regions (its multi-touch tag and
    * "Also pinned to …"), and what a folder row says of its own features made on an older analysis.
    */
-  notes?: RowNotes
+  notes?: RowNotes | undefined
 }
 
 /**
- * The plan as a tree, the way the prototype lays it out: the part, then each setup as a top-level
- * folder — one way the part is held — then the features it machines. A 3+2 setup holds a folder per
- * direction. Opening a setup (its name, or its radio) is what the rest of the page follows.
+ * The plan as a tree: the part, then its setups — each one way the part is held — and each
+ * 3+2 setup its frames (`framesOf`), then the features each machines. A 3 axis setup lists its
+ * features itself. Opening a row (its name, or its radio) is what the rest of the
+ * page follows.
  */
 export const PlanTree: FC<PlanTreeProps> = ({
   partName,
+  partSummary,
+  summaries,
   partNote,
   partActions,
   current = true,
@@ -335,7 +363,7 @@ export const PlanTree: FC<PlanTreeProps> = ({
   useUnfoldForList(groups, PART_ROW, setFolded)
   /** The folders what is looked at is in, itself included. */
   const lookedAt = (ids: ReadonlyArray<string | null | undefined>) => {
-    const folders = allGroups(setups)
+    const folders = allViews(setups)
     const within = new Set<string>()
     for (const id of ids) {
       let at = folders.find((folder) => folder.id === id)
@@ -350,27 +378,42 @@ export const PlanTree: FC<PlanTreeProps> = ({
   /** The feature groups the selected feature is listed under, in its folder. */
   const selectedGroups = (): Array<string> => {
     const folder = selection
-      ? allGroups(setups).find((each) => each.id === selection.setupId)
+      ? allViews(setups).find((each) => each.id === selection.setupId)
       : undefined
     return folder && selection ? groupsHolding(folder, selection.tag) : []
   }
   const unfolded = lookedAt([openId, selection?.setupId])
-  // A feature group starts open: the rows are what a folder is for.
+  /** Rows holding rows — setups holding frames — start open: the plan's shape shows. */
+  const holding = new Set(
+    allViews(setups)
+      .filter((row) => row.frames.length > 0)
+      .map((row) => row.id),
+  )
+  // A feature group starts open: the rows are what a frame is for.
   const isOpen = (key: string) =>
-    folded.get(key) ?? (key === PART_ROW || unfolded.has(key) || isGroupKey(key))
+    folded.get(key) ??
+    (key === PART_ROW || unfolded.has(key) || holding.has(key) || isGroupKey(key))
   const toggle = (key: string) => setFolded((was) => new Map(was).set(key, !isOpen(key)))
-  useEffect(() => {
-    setFolded((was) => {
-      const next = new Map(was)
-      for (const key of [...lookedAt([openId, selection?.setupId]), ...selectedGroups()]) {
-        next.delete(key)
-      }
-      return next.size === was.size ? was : next
-    })
-    // Only a new thing looked at unfolds what was folded by hand; an edit to the tree does not.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openId, selection?.setupId, selection?.tag])
+  // Only a new thing looked at unfolds what was folded by hand; an edit to the tree does not.
+  // Unfolded while rendering, the thing last looked at kept to tell a new one.
+  const looking = { openId, setupId: selection?.setupId, tag: selection?.tag }
+  const [unfoldedFor, setUnfoldedFor] = useState<typeof looking | null>(null)
+  if (
+    unfoldedFor?.openId !== looking.openId ||
+    unfoldedFor.setupId !== looking.setupId ||
+    unfoldedFor.tag !== looking.tag
+  ) {
+    setUnfoldedFor(looking)
+    const next = new Map(folded)
+    for (const key of [...lookedAt([openId, selection?.setupId]), ...selectedGroups()]) {
+      next.delete(key)
+    }
+    if (next.size !== folded.size) {
+      setFolded(next)
+    }
+  }
   const partActive = current && openId === PART_ROW
+  const hasPartActions = Boolean(partActions)
 
   // The rows as they are listed, for a Shift click's range: each folder, then — open — the rows of
   // its open feature groups and the folders inside it.
@@ -383,7 +426,7 @@ export const PlanTree: FC<PlanTreeProps> = ({
           ...featureSections(rowsOf(folder))
             .flatMap((group) => shownIn(folder.id, group))
             .map((row) => featureKey(folder.id, row.tag)),
-          ...folder.groups.flatMap(listedIn),
+          ...folder.frames.flatMap(listedIn),
         ]
       : []),
   ]
@@ -399,7 +442,7 @@ export const PlanTree: FC<PlanTreeProps> = ({
     if (selection && listedOn) {
       return featureKey(selection.setupId, listedOn.feature.tag)
     }
-    return allGroups(setups).some((folder) => folder.id === openId) ? folderKey(openId) : null
+    return allViews(setups).some((folder) => folder.id === openId) ? folderKey(openId) : null
   }
   /** A click on a row: picked with a modifier, else the row is what the page follows. */
   const choose = (key: RowKey, click: PickClick, activate: () => void) => {
@@ -445,7 +488,7 @@ export const PlanTree: FC<PlanTreeProps> = ({
   const byId = new Map<string, PlanSetupView>()
   const index = (folder: PlanSetupView) => {
     byId.set(folder.id, folder)
-    folder.groups.forEach(index)
+    folder.frames.forEach(index)
   }
   setups.forEach(index)
   const shown = (carried: string | null) =>
@@ -479,9 +522,9 @@ export const PlanTree: FC<PlanTreeProps> = ({
         ? rowsCarried(lookup, taken.setupId, taken.tag, taken.name)
         : [taken]
     }
-    const all = allGroups(setups)
+    const all = allViews(setups)
     const folders = all.filter((folder) => picked.has(folderKey(folder.id)))
-    const going = new Set(allGroups(folders).map((folder) => folder.id))
+    const going = new Set(allViews(folders).map((folder) => folder.id))
     return [
       ...folders
         .filter((folder) => !folder.parentId || !going.has(folder.parentId))
@@ -501,13 +544,23 @@ export const PlanTree: FC<PlanTreeProps> = ({
     rowCentres: () =>
       [...(list.current?.querySelectorAll<HTMLElement>('[data-folder-row]') ?? [])].map((row) => {
         const rect = row.getBoundingClientRect()
-        return { id: row.dataset.folderRow ?? '', centreY: rect.top + rect.height / 2 }
+        return {
+          id: row.dataset.folderRow ?? '',
+          centreY: rect.top + rect.height / 2,
+          top: rect.top,
+          bottom: rect.bottom,
+        }
       }),
     bounds: () => list.current?.getBoundingClientRect() ?? null,
-    maxDepth: MAX_DEPTH,
+    maxDepth: TREE_DEPTH,
     onDrop: (carried, at) => edits?.onDrop(carriedWith(carried), at),
     // In an assembly's tree, another part's subtree takes nothing of this part's.
     strayed: (at) => overOtherPart(list.current, at),
+    // A setup dropped on a 3+2 setup's row becomes its frames.
+    takesInside: (carriedId, id) => {
+      const target = byId.get(id)
+      return carriedId !== id && target?.isFrame === false && target.process === '3+2'
+    },
   })
   const carrying = drag ? carriedWith(drag.carried) : []
   const carriedId = drag?.carried.kind === 'folder' ? drag.carried.id : null
@@ -520,25 +573,23 @@ export const PlanTree: FC<PlanTreeProps> = ({
     drag?.over && drag.overId === id && drag.edge && drag.depth !== null
       ? { edge: drag.edge, depth: drag.depth }
       : undefined
-  /** The folders beside one, its parent's or the setups, for moving it earlier or later. */
-  const siblingsOf = (folder: PlanSetupView) =>
-    folder.parentId ? (byId.get(folder.parentId)?.groups ?? []) : setups
-  // Why what is carried can't land where it is, or null where it can.
-  const refusal = drag?.strayed
-    ? OTHER_PART
+  // What landing where it is would do: why it can't, or what it adds to a 3+2 setup.
+  const check = drag?.strayed
+    ? { refused: OTHER_PART }
     : drag?.over
-      ? (edits?.dropRefusal(carrying, drag.over) ?? null)
+      ? (edits?.dropCheck(carrying, drag.over) ?? null)
       : null
+  const refusal = check && 'refused' in check ? check.refused : null
   /** Over another part, the pointer says no. */
   const carriedCursor = drag?.strayed ? 'cursor-not-allowed' : 'cursor-grabbing'
   // The ghost names what is carried, or counts it when several are.
-  const carriedName = carrying.length === 1 ? carrying[0].name : `${carrying.length} rows`
+  const carriedName = carrying.length === 1 ? carrying[0]!.name : `${carrying.length} rows`
   const rows: TreeRows = {
     openId,
     current,
     selection,
     colorOf,
-    used: new Set(allGroups(setups).flatMap((folder) => folderColor(folder, colorOf) ?? [])),
+    used: new Set(allViews(setups).flatMap((folder) => colorOf(folder) ?? [])),
     isOpen,
     toggle,
     onOpen,
@@ -547,12 +598,15 @@ export const PlanTree: FC<PlanTreeProps> = ({
     onChoose: choose,
     drag,
     refused: refusal !== null,
+    refusal,
+    joins: check && 'joins' in check ? check.joins : null,
     edits,
     lockedTip,
     analysisOf,
     failedOf,
     onHoverFolder,
     notes,
+    summaries,
   }
 
   /*
@@ -561,14 +615,16 @@ export const PlanTree: FC<PlanTreeProps> = ({
     folders beside it: the keyboard's way to do what a drag does. Only the rows' own
     buttons take part: a row's menus keep their keys.
   */
-  const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!['ArrowUp', 'ArrowDown', 'Home', 'End', 'ArrowRight', 'ArrowLeft'].includes(event.key)) {
       return
     }
-    const rows = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-tree-row]')].filter(
+    // Kept now: React lets go of `currentTarget` once the key's handlers have run.
+    const tree = event.currentTarget
+    const rows = [...tree.querySelectorAll<HTMLElement>('[data-tree-row]')].filter(
       (row) => !(row as HTMLButtonElement).disabled,
     )
-    const at = rows.indexOf(document.activeElement as HTMLElement)
+    const at = rows.findIndex((row) => row === document.activeElement)
     if (at < 0) {
       return
     }
@@ -599,7 +655,7 @@ export const PlanTree: FC<PlanTreeProps> = ({
       edits.onMove(folderId, event.key === 'ArrowUp' ? -1 : 1)
       // The row is drawn again in its new place: keep it the one with the keys.
       requestAnimationFrame(() =>
-        event.currentTarget?.querySelector<HTMLElement>(`[data-folder-id="${folderId}"]`)?.focus(),
+        tree.querySelector<HTMLElement>(`[data-folder-id="${folderId}"]`)?.focus(),
       )
       return
     }
@@ -616,133 +672,136 @@ export const PlanTree: FC<PlanTreeProps> = ({
 
   return (
     <DndContext {...context}>
-      <ul
-        ref={list}
-        data-plan-tree
-        className="flex flex-col gap-0.5"
+      {/* The rows' keys and the pointer leaving the tree, caught round the list, which keeps its role. */}
+      <div
+        role="presentation"
         onKeyDown={onKeyDown}
+        onClick={focusPressedRow}
         // Out of the tree, no folder is pointed at — even one whose row went while the pointer was on it.
         onPointerLeave={() => onHoverFolder?.(null)}
       >
-        <li>
-          <DropRow
-            id={PART_ROW}
-            data-part-row
-            className={cn(
-              ROW,
-              ROW_FOCUS,
-              partActive ? ROW_ACTIVE : ROW_IDLE,
-              drag?.over && isTopDrop(drag.over) && !refusal && 'border-blue-500/40',
-            )}
-          >
-            <CaretButton
-              open={isOpen(PART_ROW)}
-              label={partName}
-              onToggle={() => toggle(PART_ROW)}
-            />
-            <CubeIcon
-              weight="duotone"
-              className="size-4 shrink-0 text-gray dark:text-zinc-300"
-              aria-hidden
-            />
-            <button
-              type="button"
-              data-tree-row
-              onClick={() => {
-                anchor.current = null
-                onPick(new Set())
-                onOpenPart()
-              }}
-              aria-pressed={partActive}
-              className="min-w-0 flex-1 truncate rounded text-left text-sm font-semibold text-gray-600 outline-none dark:text-zinc-100"
+        <ul ref={list} data-plan-tree className="flex flex-col gap-0.5">
+          <li>
+            <DropRow
+              id={PART_ROW}
+              data-part-row
+              className={cn(
+                ROW,
+                ROW_FOCUS,
+                partActive ? ROW_ACTIVE : ROW_IDLE,
+                drag?.over && isTopDrop(drag.over) && !refusal && 'border-blue-500/40',
+              )}
             >
-              {partName}
-            </button>
-            {partNote}
-            {edits ? (
-              <Menu>
-                <RowMenuTrigger label={`Actions for ${partName}`}>
+              <CaretButton
+                open={isOpen(PART_ROW)}
+                label={partName}
+                onToggle={() => toggle(PART_ROW)}
+              />
+              <CubeIcon
+                weight="duotone"
+                className="size-4 shrink-0 text-gray dark:text-zinc-300"
+                aria-hidden
+              />
+              <button
+                type="button"
+                data-tree-row
+                onClick={() => {
+                  anchor.current = null
+                  onPick(new Set())
+                  onOpenPart()
+                }}
+                aria-pressed={partActive}
+                className="min-w-0 flex-1 truncate rounded text-left text-sm font-semibold text-gray-600 outline-none dark:text-zinc-100"
+              >
+                {partName}
+              </button>
+              {partSummary ? <Summary text={partSummary} /> : null}
+              {partNote}
+              {edits ? (
+                hasPartActions || setups.length > 0 ? (
+                  <Menu>
+                    <RowMenuTrigger label={`Actions for ${partName}`}>
+                      <DotsThreeIcon weight="bold" />
+                    </RowMenuTrigger>
+                    <Menu.Popover className="min-w-48">
+                      {partActions}
+                      {setups.length > 0 ? (
+                        <>
+                          {hasPartActions ? <Menu.Divider /> : null}
+                          <Menu.Item onClick={edits.onRemoveAll}>
+                            <span className="text-danger">Delete all setups</span>
+                          </Menu.Item>
+                        </>
+                      ) : null}
+                    </Menu.Popover>
+                  </Menu>
+                ) : null
+              ) : (
+                <DisabledAction label={`Actions for ${partName}`} tip={lockedTip}>
                   <DotsThreeIcon weight="bold" />
-                </RowMenuTrigger>
-                <Menu.Popover className="min-w-48">
-                  <Menu.Item disabled={edits.addBlocked !== null} onClick={edits.onAddSetup}>
-                    <span className="flex items-center gap-2">
-                      <FolderPlusIcon className="size-3.5" aria-hidden />
-                      New folder
-                    </span>
-                  </Menu.Item>
-                  {partActions}
-                  {setups.length > 0 ? (
-                    <>
-                      <Menu.Divider />
-                      <Menu.Item onClick={edits.onRemoveAll}>
-                        <span className="text-danger">Remove all folders</span>
-                      </Menu.Item>
-                    </>
-                  ) : null}
-                </Menu.Popover>
-              </Menu>
-            ) : (
-              <DisabledAction label={`Actions for ${partName}`} tip={lockedTip}>
-                <DotsThreeIcon weight="bold" />
-              </DisabledAction>
-            )}
-            <input
-              type="radio"
-              name="plan-active-folder"
-              checked={partActive}
-              onChange={onOpenPart}
-              tabIndex={-1}
-              aria-label={`Show all of ${partName}`}
-              className={RADIO}
-            />
-          </DropRow>
-          {/* The part folded folds all under it: its own lists with its folders. */}
-          {isOpen(PART_ROW) ? (
-            <ul className={NESTED}>
-              {/* The part's own lists, on a tray of their own: the part's, and not folders. */}
-              {groups.length > 0 ? (
-                <li>
-                  <ul className={PART_TRAY}>
-                    {groups.map((group) => (
-                      <PartGroupBlock
-                        key={group.kind}
-                        group={group}
-                        tray={tray}
-                        open={isOpen(`group:${group.kind}`)}
-                        onToggle={() => toggle(`group:${group.kind}`)}
-                      />
-                    ))}
-                  </ul>
-                </li>
-              ) : null}
-              {/* Nothing slides under what is carried: a line says where it would land. */}
-              <SortableContext items={flat.map((item) => item.id)} strategy={inPlace}>
-                {flat.flatMap((item) => {
-                  const folder = byId.get(item.id)
-                  if (!folder) {
-                    return []
-                  }
-                  const siblings = siblingsOf(folder)
-                  return [
-                    <FolderBlock
-                      key={folder.id}
-                      folder={folder}
-                      depth={item.depth}
-                      landing={landingAt(item.id)}
-                      place={{
-                        first: siblings[0]?.id === folder.id,
-                        last: siblings[siblings.length - 1]?.id === folder.id,
-                      }}
-                      tree={rows}
-                    />,
-                  ]
-                })}
-              </SortableContext>
-            </ul>
-          ) : null}
-        </li>
-      </ul>
+                </DisabledAction>
+              )}
+              <input
+                type="radio"
+                name="plan-active-folder"
+                checked={partActive}
+                onChange={onOpenPart}
+                tabIndex={-1}
+                aria-label={`Show all of ${partName}`}
+                className={RADIO}
+              />
+            </DropRow>
+            {/* The part folded folds all under it: its own lists with its folders. */}
+            {isOpen(PART_ROW) ? (
+              <ul className={NESTED}>
+                {/* The part's own lists, on a tray of their own: the part's, and not folders. */}
+                {groups.length > 0 ? (
+                  <li>
+                    <ul className={PART_TRAY}>
+                      {groups.map((group) => (
+                        <PartGroupBlock
+                          key={group.kind}
+                          group={group}
+                          tray={tray}
+                          open={isOpen(`group:${group.kind}`)}
+                          onToggle={() => toggle(`group:${group.kind}`)}
+                        />
+                      ))}
+                    </ul>
+                  </li>
+                ) : null}
+                {/* Nothing slides under what is carried: a line says where it would land. */}
+                <SortableContext items={flat.map((item) => item.id)} strategy={inPlace}>
+                  {flat.flatMap((item) => {
+                    const folder = byId.get(item.id)
+                    if (!folder) {
+                      return []
+                    }
+                    return [
+                      <FolderBlock
+                        key={folder.id}
+                        folder={folder}
+                        depth={item.depth}
+                        landing={landingAt(item.id)}
+                        // Setups move earlier or later; frames are read from their setup.
+                        place={
+                          folder.parentId
+                            ? undefined
+                            : {
+                                first: setups[0]?.id === folder.id,
+                                last: setups[setups.length - 1]?.id === folder.id,
+                              }
+                        }
+                        tree={rows}
+                      />,
+                    ]
+                  })}
+                </SortableContext>
+              </ul>
+            ) : null}
+          </li>
+        </ul>
+      </div>
       {/*
         Under the pointer, what is carried: a folder as its row, lifted, with how many folders go
         with it; a feature as its name. And why it can't land where it is, if it can't. A folder
@@ -753,6 +812,7 @@ export const PlanTree: FC<PlanTreeProps> = ({
           drag.carried.kind === 'folder' ? (
             <FolderGhost
               name={carriedName}
+              level={levelOf(byId.get(drag.carried.id) ?? { depth: 0 })}
               holds={carrying.reduce(
                 (sum, each) => sum + (each.kind === 'folder' ? countFolders(byId.get(each.id)) : 0),
                 0,
@@ -823,7 +883,7 @@ type RowLookup = (setupId: string, tag: string) => ListedRow | undefined
  * the group's row. Each folder's rows are read once, on the first look in it.
  */
 export const lookUpRows = (setups: ReadonlyArray<PlanSetupView>): RowLookup => {
-  const folders = new Map(allGroups(setups).map((folder) => [folder.id, folder]))
+  const folders = new Map(allViews(setups).map((folder) => [folder.id, folder]))
   const read = new Map<string, Map<string, ListedRow>>()
   const rowsIn = (setupId: string): Map<string, ListedRow> | undefined => {
     const folder = folders.get(setupId)
@@ -863,9 +923,9 @@ const groupsHolding = (folder: PlanSetupView, tag: string): Array<string> => {
 /** No sliding aside: what is carried is lifted off the list, and a line shows where it goes. */
 const inPlace: SortingStrategy = () => null
 
-/** How many folders a folder holds, all the way down: what goes with it when it is carried. */
+/** How many rows a row holds, all the way down: what goes with it when it is carried. */
 const countFolders = (folder: PlanSetupView | undefined): number =>
-  folder ? folder.groups.reduce((sum, child) => sum + 1 + countFolders(child), 0) : 0
+  folder ? folder.frames.reduce((sum, child) => sum + 1 + countFolders(child), 0) : 0
 
 /** Where a carried folder's landing line goes on the folder it is over. */
 interface Landing {
@@ -873,13 +933,16 @@ interface Landing {
   depth: number
 }
 
+/** What a drop would do, as the page checks it while carried (`PlanEdits.dropCheck`). */
+export type DropCheck = { refused: string } | { joins: string }
+
 /** What every folder row needs from the tree it is in. */
 export interface TreeRows {
   openId: string
   /** The part is the one active: its open folder, selection and picks read as such. */
   current: boolean
   selection: PlanSelection | null
-  colorOf: (orientation: PlanOrientationView) => number
+  colorOf: (folder: PlanSetupView) => number | null
   /** Every folder's colour: the picker marks those another direction is drawn in. */
   used: ReadonlySet<number>
   isOpen: (id: string) => boolean
@@ -891,12 +954,17 @@ export interface TreeRows {
   drag: FolderDrag | null
   /** The carried folder or row can't land where it is. */
   refused: boolean
-  edits?: PlanEdits
+  /** Why, or null where it can. */
+  refusal: string | null
+  /** What a setup carried onto a 3+2 setup's row adds to it (`PlanEdits.dropCheck`). */
+  joins: string | null
+  edits?: PlanEdits | undefined
   lockedTip: string
-  analysisOf?: (direction: PlanDirection) => DirectionAnalysis
-  failedOf?: (direction: PlanDirection) => boolean
-  onHoverFolder?: (setupId: string | null) => void
-  notes?: RowNotes
+  analysisOf?: ((direction: PlanDirection) => DirectionAnalysis) | undefined
+  failedOf?: ((direction: PlanDirection) => boolean) | undefined
+  onHoverFolder?: ((setupId: string | null) => void) | undefined
+  notes?: RowNotes | undefined
+  summaries?: ReadonlyMap<string, string> | undefined
 }
 
 /** What the tree says of rows beyond their names. */
@@ -906,7 +974,7 @@ export interface RowNotes {
   /** What a folder row says of its own features made on an older analysis, or null. */
   stale: (folderId: string) => string | null
   /** What the page changed in a folder by itself, until the next edit, or null. */
-  changed?: (folderId: string) => string | null
+  changed?: ((folderId: string) => string | null) | undefined
   /** Whether a row is one of those: its regions are that analysis's, so it has no pencil. */
   staleRow: (tag: string) => boolean
   /** What a pin's row says where the plan can't state it, the part's report not having it; or null. */
@@ -917,31 +985,23 @@ export interface RowNotes {
    */
   refused: (folderId: string, tag: string | null) => string | null
   /** A hole taken out of its group by hand: where from, for its split mark; null for none. */
-  split?: (tag: string) => string | null
+  split?: ((tag: string) => string | null) | undefined
 }
-
-/** How a folder's hold, or tilt, reads on its row: `3+2`, or the direction a tool orientation faces. */
-const processMark = (folder: PlanSetupView): string | null =>
-  folder.orientation
-    ? directionName(folder.orientations[0].direction)
-    : folder.depth === 0 && folder.process !== '3axis'
-      ? folder.process
-      : null
 
 interface Props {
   folder: PlanSetupView
   depth: number
   /** A carried folder's landing line, drawn on this one: above or below it, at a depth. */
-  landing?: Landing
+  landing?: Landing | undefined
   /** Its place among the folders beside it, for moving it earlier or later. */
-  place?: { first: boolean; last: boolean }
+  place?: { first: boolean; last: boolean } | undefined
   tree: TreeRows
 }
 
 /**
- * One folder of the tree — a setup at the top, the folders inside it below — with its rows, as one
- * block of the sorted list: indented to its depth, with a guide for each level it is in. The
- * folders inside it are blocks of their own, after it.
+ * One row of the tree — a setup or a frame — with its features, as one block of the sorted
+ * list: indented to its depth, with a guide for each level it is in. The rows inside it are blocks
+ * of their own, after it.
  */
 const FolderBlock: FC<Props> = ({ folder, depth, landing, place, tree }) => {
   const { selection, picked, onChoose, onSelect, colorOf, edits, lockedTip } = tree
@@ -954,32 +1014,49 @@ const FolderBlock: FC<Props> = ({ folder, depth, landing, place, tree }) => {
   /** A row's click: picked with a modifier, else selected. */
   const chooseRow = (tag: string, click: PickClick) =>
     onChoose(featureKey(folder.id, tag), click, () => onSelect({ setupId: folder.id, tag }))
-  const FolderGlyph = open ? FolderOpenIcon : FolderIcon
+  const level = levelOf(folder)
+  const FolderGlyph = LEVEL_ICONS[level]
+  const word = LEVEL_WORDS[level]
+  const summary = tree.summaries?.get(folder.id)
   const first = folder.orientations[0]
-  const analysis = first ? tree.analysisOf?.(first.direction) : undefined
-  const failed = first ? tree.failedOf?.(first.direction) === true : false
-  const color = folderColor(folder, colorOf)
+  // A frame of a tilt direction — a 3+2 setup's, none the part can be held along (`directionIndex`
+  // -1) — is read from features in already: no analysis of its own to say.
+  const analyzed = level === 'frame' && first?.directionIndex === -1 ? undefined : first
+  const analysis = analyzed ? tree.analysisOf?.(analyzed.direction) : undefined
+  const failed = analyzed ? tree.failedOf?.(analyzed.direction) === true : false
+  const color = colorOf(folder)
   const rows = first?.features ?? []
-  const mark = processMark(folder)
+  // A leaf has nothing under it to fold: no rows of its own, no features.
+  const leaf = folder.frames.length === 0 && rows.length === 0
   const carried: Carried = { kind: 'folder', id: folder.id, name: folder.name }
   const refused = tree.notes?.refused(folder.id, null) ?? null
   const stale = tree.notes?.stale(folder.id) ?? null
   const changed = tree.notes?.changed?.(folder.id) ?? null
   // A refused row outlines its folder too, so a folded folder still shows it; why stays on the row.
   const rowRefused = rows.some((row) => tree.notes?.refused(folder.id, row.tag))
+  // A setup moves and is renamed; a frame, read from its setup's features, does neither.
+  const movable = edits !== undefined && top
   const { setNodeRef, setActivatorNodeRef, listeners, transform, transition, isDragging } =
-    useSortable({ id: folder.id, data: carried, disabled: !edits })
+    useSortable({ id: folder.id, data: carried, disabled: !movable })
   const nameLook = cn(
     'min-w-0 truncate rounded text-left text-sm outline-none',
     top ? 'font-medium' : 'font-normal',
     active ? 'text-gray-600 dark:text-zinc-50' : 'text-gray dark:text-zinc-200',
   )
+  // A setup carried onto this 3+2 setup's row, to become its frames.
+  const joining =
+    tree.drag?.carried.kind === 'folder' &&
+    tree.drag.over !== null &&
+    'id' in tree.drag.over &&
+    tree.drag.over.zone === 'inside' &&
+    tree.drag.over.id === folder.id
   // What is carried would go into this folder: a row over it, or a folder dropped inside it.
   const into =
     !tree.refused &&
-    ((tree.drag?.carried.kind === 'row' &&
-      tree.drag.over !== null &&
-      dropRowOf(tree.drag.over) === folder.id) ||
+    (joining ||
+      (tree.drag?.carried.kind === 'row' &&
+        tree.drag.over !== null &&
+        dropRowOf(tree.drag.over) === folder.id) ||
       (tree.drag?.carried.kind === 'folder' &&
         tree.drag.over !== null &&
         tree.drag.parentId === folder.id))
@@ -1019,7 +1096,7 @@ const FolderBlock: FC<Props> = ({ folder, depth, landing, place, tree }) => {
         ref={setActivatorNodeRef}
         data-folder-row={folder.id}
         // Not the sortable's attributes: they would make the row a button around its own controls.
-        {...(edits ? listeners : {})}
+        {...(movable ? listeners : {})}
         onPointerEnter={() => tree.onHoverFolder?.(folder.id)}
         onPointerLeave={() => tree.onHoverFolder?.(null)}
         className={cn(
@@ -1027,15 +1104,20 @@ const FolderBlock: FC<Props> = ({ folder, depth, landing, place, tree }) => {
           ROW_FOCUS,
           active ? ROW_ACTIVE : ROW_IDLE,
           tree.current && picked.has(key) && 'ring-1 ring-info/60',
-          (refused || rowRefused) && 'ring-1 ring-danger',
+          (Boolean(refused) || rowRefused) && 'ring-1 ring-danger',
           into && 'border-info/60 bg-info/10',
           // Carried, it stays where it was, faint, while its lifted copy follows the pointer.
           isDragging &&
             'border-dashed border-gray-200 bg-transparent opacity-40 dark:border-zinc-700',
         )}
       >
-        <CaretButton open={open} label={folder.name} onToggle={() => tree.toggle(folder.id)} />
-        {edits ? (
+        {leaf ? (
+          <span aria-hidden className="size-4 shrink-0 p-0.5" />
+        ) : (
+          <CaretButton open={open} label={folder.name} onToggle={() => tree.toggle(folder.id)} />
+        )}
+        {/* A setup's and a frame's colour, picked from its icon alike. */}
+        {edits && color !== null ? (
           <FolderColorPicker
             folderName={folder.name}
             color={color}
@@ -1043,26 +1125,25 @@ const FolderBlock: FC<Props> = ({ folder, depth, landing, place, tree }) => {
             onPick={(next) => edits.onRecolor(folder.id, next)}
           >
             <FolderGlyph
-              weight={top ? 'fill' : 'duotone'}
               className="size-4 shrink-0"
-              style={color !== null ? { color: cssColor(color) } : undefined}
+              style={{ color: cssColor(color) }}
               aria-hidden
             />
           </FolderColorPicker>
         ) : (
           <FolderGlyph
-            weight={top ? 'fill' : 'duotone'}
-            className="size-4 shrink-0"
+            className={cn('size-4 shrink-0', color === null && 'text-gray dark:text-zinc-300')}
             style={color !== null ? { color: cssColor(color) } : undefined}
             aria-hidden
           />
         )}
-        {renaming && edits ? (
+        {renaming && movable ? (
           // The kit's field, with its ⏎: Enter is what saves the name.
           <Input
             id={`folder-name-${folder.id}`}
             name="folderName"
-            autoFocus
+            // The field opens only when the person chooses Rename: focus goes where they asked.
+            ref={focusOnMount}
             variant="secondary"
             size="lg"
             icon={ReturnIcon}
@@ -1092,7 +1173,7 @@ const FolderBlock: FC<Props> = ({ folder, depth, landing, place, tree }) => {
             data-tree-row
             data-folder-id={folder.id}
             onClick={openThis}
-            onDoubleClick={() => edits && setRenaming(true)}
+            onDoubleClick={() => movable && setRenaming(true)}
             aria-pressed={active}
             className={nameLook}
           >
@@ -1108,7 +1189,7 @@ const FolderBlock: FC<Props> = ({ folder, depth, landing, place, tree }) => {
           />
         ) : null}
         {/* Shown on the row's hover, or with focus in it, so a list of folders is their names. */}
-        {renaming ? null : edits ? (
+        {renaming || !top ? null : edits ? (
           <IconButton
             aria-label={`Rename ${folder.name}`}
             variant="muted"
@@ -1126,24 +1207,18 @@ const FolderBlock: FC<Props> = ({ folder, depth, landing, place, tree }) => {
         {renaming ? null : (
           <span aria-hidden className="min-w-0 flex-1 self-stretch" onClick={openThis} />
         )}
-        {mark ? (
-          <Tooltip
-            tip={
-              folder.orientation
-                ? `Tool orientation: cut from ${mark}, the part turned in its setup`
-                : `${mark} — held once, turned to each tilt inside it`
-            }
-          >
-            <span className="flex shrink-0 items-center whitespace-nowrap rounded bg-gray-50 px-1 text-xs font-semibold tabular-nums text-gray dark:bg-zinc-800 dark:text-zinc-200">
-              {mark}
-            </span>
-          </Tooltip>
+        {renaming ? null : joining && tree.refusal ? (
+          <span className="min-w-0 truncate text-xs font-normal text-danger">{tree.refusal}</span>
+        ) : joining && tree.joins ? (
+          <Summary text={tree.joins} whole />
+        ) : summary ? (
+          <Summary text={summary} />
         ) : null}
         {edits ? (
           <Menu>
             <RowMenuTrigger
               label={`Actions for ${folder.name}`}
-              tip="Reorder, nest or delete this folder."
+              tip={top ? `Rename, reorder or delete this ${word}.` : `Delete this ${word}.`}
             >
               <DotsThreeIcon weight="bold" />
             </RowMenuTrigger>
@@ -1151,7 +1226,7 @@ const FolderBlock: FC<Props> = ({ folder, depth, landing, place, tree }) => {
               {place ? (
                 <>
                   <Menu.Item disabled={place.first} onClick={() => edits.onMove(folder.id, -1)}>
-                    <ItemTip tip="Move it up: folders are machined top to bottom.">
+                    <ItemTip tip={`Move it up: ${word}s are machined top to bottom.`}>
                       <span className="flex items-center gap-2">
                         <ArrowUpIcon className="size-3.5" aria-hidden />
                         Machine earlier
@@ -1159,7 +1234,7 @@ const FolderBlock: FC<Props> = ({ folder, depth, landing, place, tree }) => {
                     </ItemTip>
                   </Menu.Item>
                   <Menu.Item disabled={place.last} onClick={() => edits.onMove(folder.id, 1)}>
-                    <ItemTip tip="Move it down: folders are machined top to bottom.">
+                    <ItemTip tip={`Move it down: ${word}s are machined top to bottom.`}>
                       <span className="flex items-center gap-2">
                         <ArrowDownIcon className="size-3.5" aria-hidden />
                         Machine later
@@ -1169,22 +1244,20 @@ const FolderBlock: FC<Props> = ({ folder, depth, landing, place, tree }) => {
                   <Menu.Divider />
                 </>
               ) : null}
-              {folder.depth < MAX_DEPTH ? (
+              {top ? (
                 <>
-                  <Menu.Item onClick={() => edits.onAddFolder(folder.id)}>
-                    <ItemTip tip="Add a folder inside this one.">
-                      <span className="flex items-center gap-2">
-                        <FolderPlusIcon className="size-3.5" aria-hidden />
-                        New folder
-                      </span>
-                    </ItemTip>
+                  <Menu.Item onClick={() => setRenaming(true)}>
+                    <span className="flex items-center gap-2">
+                      <PencilSimpleIcon className="size-3.5" aria-hidden />
+                      Rename
+                    </span>
                   </Menu.Item>
                   <Menu.Divider />
                 </>
               ) : null}
               <Menu.Item onClick={() => edits.onRemove(folder.id)}>
-                <ItemTip tip="Delete it with the folders and pins inside it.">
-                  <span className="text-danger">Delete folder</span>
+                <ItemTip tip={`Delete it with everything in it.`}>
+                  <span className="text-danger">Delete {word}</span>
                 </ItemTip>
               </Menu.Item>
             </Menu.Popover>
@@ -1213,7 +1286,7 @@ const FolderBlock: FC<Props> = ({ folder, depth, landing, place, tree }) => {
       {failed ? (
         <p className="px-2 pb-1 text-xs font-semibold text-danger-darken dark:text-danger">
           {edits
-            ? 'Toolpath could not analyze this direction. Open the folder to retry or delete it.'
+            ? `Toolpath could not analyze this direction. Open the ${word} to retry or delete it.`
             : 'Toolpath could not analyze this direction.'}
         </p>
       ) : null}
@@ -1229,7 +1302,7 @@ const FolderBlock: FC<Props> = ({ folder, depth, landing, place, tree }) => {
             Its analysis, not in yet or failed, is the folder's box's to say.
           */}
           {rows.length === 0 &&
-          folder.groups.length === 0 &&
+          folder.frames.length === 0 &&
           analysis !== 'analyzing' &&
           analysis !== 'unanalyzed' &&
           !failed ? (
@@ -1304,14 +1377,14 @@ const partGroupLook = (
 ): {
   label: string
   icon: ReactNode
-  onActivate?: () => void
+  onActivate?: (() => void) | undefined
   /** What pressing the row is for, where its name doesn't say. */
-  tip?: string
-  onShow?: (row: PartGroupRow, index: number) => void
+  tip?: string | undefined
+  onShow?: ((row: PartGroupRow, index: number) => void) | undefined
   /** A row's ✕, taking it out of the list. */
-  onRemove?: (row: PartGroupRow) => void
-  clear?: { label: string; onClick: () => void }
-  ref?: Ref<HTMLButtonElement>
+  onRemove?: ((row: PartGroupRow) => void) | undefined
+  clear?: { label: string; onClick: () => void } | undefined
+  ref?: Ref<HTMLButtonElement> | undefined
 } => {
   if (kind === 'notMachined') {
     // Its rows are reasons, roughed but not finished among them; its count what nothing machines.
@@ -1349,7 +1422,7 @@ const partGroupLook = (
         />
       ),
       onActivate: tray.onToggleHoles,
-      tip: 'Every hole, one row per group of identical holes, with folder and thread.',
+      tip: 'Every hole, one row per group of identical holes, with its frame and thread.',
       // A row selects its group.
       onShow: tray.onShowFeature && ((row) => row.tags && tray.onShowFeature?.(row.tags[0]!)),
     }
@@ -1361,7 +1434,7 @@ const partGroupLook = (
         <span className="size-3 rounded-sm border border-dashed border-gray-400 dark:border-zinc-500" />
       ),
       onActivate: tray.onToggleOpen,
-      tip: 'Choose what to leave to Toolpath, out of every folder.',
+      tip: 'Choose what to leave to Toolpath, out of every frame.',
       // A row of holes selects the first of them; a face's row, its region.
       onShow:
         tray.onShowIgnored || tray.onShowFeature
@@ -1395,27 +1468,26 @@ export interface PartGroupBlockProps {
 
 /** A part group: its row, quieter than a folder's, and — open — the features it lists. */
 export const PartGroupBlock: FC<PartGroupBlockProps> = ({ group, tray, open, onToggle }) => {
-  const look = partGroupLook(group, tray)
-  const { onShow, onRemove } = look
+  const { ref, onShow, onRemove, onActivate, label, icon, tip, clear } = partGroupLook(group, tray)
   const count = group.rows ? (group.count ?? group.rows.length) : null
   const childOn = (group.rows ?? []).some((row) => partRowShown(row, tray.shown))
   const activate = (
     <button
-      ref={look.ref}
+      ref={ref}
       type="button"
       // Arrived at from the keys, a tray only takes the focus: Enter opens what it shows.
       data-tree-row
       data-tree-move-only
-      onClick={look.onActivate}
-      disabled={!look.onActivate}
+      onClick={onActivate}
+      disabled={!onActivate}
       aria-pressed={group.active}
-      aria-label={count === null ? look.label : `${look.label}, ${count}`}
+      aria-label={count === null ? label : `${label}, ${count}`}
       className={cn(
         'flex min-w-0 flex-1 items-center gap-1.5 rounded text-left text-xs font-medium outline-none disabled:cursor-default',
         group.active ? 'text-gray-600 dark:text-zinc-50' : 'text-gray dark:text-zinc-300',
       )}
     >
-      <span className="truncate">{look.label}</span>
+      <span className="truncate">{label}</span>
       {/* A plain count: the icon is what says something is left to see to. */}
       {count === null ? null : (
         <span className="ml-auto shrink-0 pr-1 text-xs tabular-nums text-gray-300 dark:text-zinc-400">
@@ -1428,9 +1500,9 @@ export const PartGroupBlock: FC<PartGroupBlockProps> = ({ group, tray, open, onT
   // is, not on the words alone. The ⋯ menu keeps its own.
   const lead = (
     <span className="flex min-w-0 flex-1 items-center gap-1">
-      <CaretButton open={open} label={look.label} onToggle={onToggle} />
+      <CaretButton open={open} label={label} onToggle={onToggle} />
       <span aria-hidden className="flex size-3.5 shrink-0 items-center justify-center">
-        {look.icon}
+        {icon}
       </span>
       {activate}
     </span>
@@ -1447,16 +1519,16 @@ export const PartGroupBlock: FC<PartGroupBlockProps> = ({ group, tray, open, onT
           group.active && !childOn ? ROW_ACTIVE : GROUP_IDLE,
         )}
       >
-        {look.tip ? <Tooltip tip={look.tip}>{lead}</Tooltip> : lead}
-        {look.clear ? (
+        {tip ? <Tooltip tip={tip}>{lead}</Tooltip> : lead}
+        {clear ? (
           <Menu>
-            <RowMenuTrigger label={`Actions for ${look.label}`} tip="Clear the ignored regions.">
+            <RowMenuTrigger label={`Actions for ${label}`} tip="Clear the ignored regions.">
               <DotsThreeIcon weight="bold" />
             </RowMenuTrigger>
             <Menu.Popover className="min-w-48">
-              <Menu.Item onClick={look.clear.onClick}>
+              <Menu.Item onClick={clear.onClick}>
                 <ItemTip tip="Stop ignoring every ignored region.">
-                  <span className="text-danger">{look.clear.label}</span>
+                  <span className="text-danger">{clear.label}</span>
                 </ItemTip>
               </Menu.Item>
             </Menu.Popover>
@@ -1502,7 +1574,7 @@ export const PartGroupBlock: FC<PartGroupBlockProps> = ({ group, tray, open, onT
                 ) : (
                   <RuleMark color={NOT_MACHINED_COLOR} className="size-3.5 opacity-70" />
                 )}
-                {row.features?.length ? (
+                {row.features !== undefined && row.features.length > 0 ? (
                   // A tooltip wraps the name in its own span, which takes the name's room.
                   <span className="flex min-w-0 flex-1 [&>[data-trigger]]:flex [&>[data-trigger]]:min-w-0 [&>[data-trigger]]:flex-1">
                     <Tooltip tip={<FeaturesTip features={row.features} />}>{name}</Tooltip>

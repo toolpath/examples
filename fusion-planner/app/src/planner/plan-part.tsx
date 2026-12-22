@@ -1,25 +1,34 @@
 import {
-  additionalDirectionsSent,
-  type DropAt,
   customKey,
   type DraftAction,
+  type DraftSetup,
+  type DropAt,
   type EnginePlan,
   type FaceDirection,
   featureTypeLabel,
+  frameDirectionsOf,
+  frameIdOf,
+  framesOf,
   type HoleGroup,
+  isTagFeature,
   MAX_SETUPS,
   matchDirection,
-  placedGroups,
+  nextName,
   planDetails,
+  type PlanDirection,
   type PlanSetupView,
   regionsKey,
+  sameDirection,
+  SETUP_PROCESSES,
+  setupReaches,
   staleCustomOf,
   staleThreadsOf,
   type StatedThread,
   statedThreadLookup,
   tagKey,
+  tiltOf,
 } from '@toolpath/plan'
-import { allGroups, assignedIn, findPlaced, shownFaces } from '@toolpath/plan/parts'
+import { allViews, assignedIn, locate, shownFaces } from '@toolpath/plan/parts'
 import { Button, Tooltip } from '@toolpath/ui'
 import { directionColor, type PartPick, type RegionHighlight } from '@toolpath/viewer'
 import { type FC, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -28,12 +37,11 @@ import { countedName, holeShapeOf } from '../quoting/common/hole-names'
 import { ResizablePanel } from '../quoting/common/resizable-panel'
 import { useUnits } from '../quoting/common/units-context'
 import type { HoleSplit } from '../quoting/common/hole-splits'
-import { AddedFoldersSwitch } from '../quoting/plan/added-folders-switch'
 import { directionName } from '../quoting/plan/direction-name'
 import { faceHatches, facePaints, holePaints, unreachablePaints } from '../quoting/plan/face-colors'
 import type { FaceGraph } from '../quoting/plan/face-path'
-import type { FeatureHome } from '../quoting/plan/dfm-plan'
-import { FolderSettings, ProcessChoice, processName } from '../quoting/plan/folder-details'
+import { featureHomes } from '../quoting/plan/dfm-plan'
+import { FrameSettings, SetupSettings } from '../quoting/plan/folder-details'
 import {
   groupRegions,
   holeIndexOf,
@@ -48,12 +56,15 @@ import {
   holesRowViewsOf,
   readingFacing,
   readingsByFaces,
+  type RowColorOf,
   type ThreadContext,
   threadLockOf,
   threadViewOf,
 } from '../quoting/plan/holes-box-view'
+import { MayAddSetupsSwitch } from '../quoting/plan/may-add-setups-switch'
 import {
   cssColor,
+  LEVEL_ICONS,
   type PartGroupRow,
   type PartGroupView,
   type PartTray,
@@ -61,7 +72,7 @@ import {
   PlanTree,
   type RowKey,
 } from '../quoting/plan/plan-tree'
-import { nameFolder, regionLabel } from '../quoting/plan/plan-words'
+import { joinText, regionLabel } from '../quoting/plan/plan-words'
 import {
   aimFooter,
   allOpen,
@@ -70,7 +81,6 @@ import {
   choiceRow,
   editingLabel,
   editPencils,
-  foldedLine,
   footerOf,
   groupOut,
   hoverRegions,
@@ -84,7 +94,7 @@ import {
   sameSet,
   type ClickContext,
   isStaged,
-  type SessionFolder,
+  type SessionFrame,
   type SessionWorld,
   sessionPaint,
   type TrayKind,
@@ -105,7 +115,7 @@ import {
   TrayBox,
 } from '../quoting/plan/right-column'
 import { treeSelectionOf } from '../quoting/plan/selection'
-import { dropRowOf, HOLES, MARK_DONE, OPEN_REGIONS, PART_ROW } from '../quoting/plan/tree-rows'
+import { HOLES, levelOf, MARK_DONE, OPEN_REGIONS, PART_ROW } from '../quoting/plan/tree-rows'
 import type { Carried } from '../quoting/plan/use-folder-drag'
 import { planDrop } from './plan-drop'
 import { useRegionSession } from '../quoting/plan/use-region-session'
@@ -118,6 +128,7 @@ import {
 } from '../quoting/plan/view-mode'
 import { ViewModeToggle } from '../quoting/plan/view-mode-toggle'
 import { UNANALYZED_ARROW_COLOR } from '../quoting/viewer/plan-arrows'
+import { DEFAULT_MACHINE } from './engine-defaults'
 import type { PartInputs } from './part-inputs'
 import { addFolderBlocked } from './settings'
 import { LEFT_COLUMN } from './left-column'
@@ -126,22 +137,45 @@ import { PlanViewer } from './plan-viewer'
 import type { LocalDraft } from './use-local-draft'
 
 /*
-  Plan Part in the add-in: quoting's page (`apps/quoting/src/plan/part-plan.tsx`) recomposed from
-  its ported parts for one part, with no server, estimate or assembly. The tree of folders and the
-  part's trays on the left; the part in the middle, painted by direction or by what is selected,
-  every click read by the region session (Adopt, Create/Edit, Take over / Keep both, the trays);
-  one box at a time on the right — a folder's card, a tray, a feature, a Z axis being picked, the
-  Holes box (every hole, a row per group of identical holes, with its folder and thread).
+  Plan Part in the add-in: quoting's page (`public-apps/quoting/src/plan/part-plan.tsx`) recomposed
+  from its ported parts for one part, with no server, estimate or assembly. The tree of setups —
+  each 3+2 setup with its frames — and the part's trays on the left; the part in the middle,
+  painted by direction or by what is selected, every click read by the region session (Adopt,
+  Create/Edit, Take over / Keep both, the trays); one box at a time on the right — a setup's or a
+  frame's card, a tray, a feature, a Z axis being picked, the Holes box (every hole, a row per group
+  of identical holes, with its setup and thread).
 
-  Not yet here: dragging rows, directions not analyzed yet (a new folder must
-  face a direction Toolpath has analyzed), colours chosen per direction, drawing a hole group alone,
-  DFM.
+  Every setup is on the add-in's one machine and Settings' crib; a setup's card sets its
+  workholding and Process Type. A 3+2 setup's frames are added by picking their Tool Z on the part
+  (Add frame), by Adopt from a direction it reaches, or by dropping a setup on it — not by
+  quoting's Add frames box, nor its tilt directions' features: it cuts from the part's analyzed
+  directions only.
+
+  Not yet here: directions not analyzed yet (a new setup must face a direction Toolpath has
+  analyzed), colours chosen per setup, drawing a hole group alone, DFM.
 */
 
 /** A direction's colour, as the viewer numbers directions; grey for one not analyzed. */
 const colorOfIndex = (index: number): number =>
   index >= 0 ? directionColor(index) : UNANALYZED_ARROW_COLOR
 const colorOf = (orientation: FaceDirection): number => colorOfIndex(orientation.directionIndex)
+
+/**
+ * The first way a setup or frame cuts from: its own, or — a 3+2 setup, whose rows are its
+ * frames' — its first frame's.
+ */
+const firstWay = (view: PlanSetupView | null | undefined): FaceDirection | undefined =>
+  view ? (view.orientations[0] ?? view.frames[0]?.orientations[0]) : undefined
+
+/** A setup's or frame's colour, as its row and dot draw it: its direction's. */
+const rowColorOf: RowColorOf = (view) => {
+  const way = view.orientations[0]
+  return way ? colorOf(way) : null
+}
+
+/** A 3+2 setup's frame facing a direction, by name ("Frame 2"), or null: where its features are. */
+const frameNameIn = (setup: DraftSetup, direction: PlanDirection): string | null =>
+  framesOf(setup).find((frame) => sameDirection(frame.direction, direction))?.name ?? null
 
 /** How long a refusal stays by the pointer. */
 const FLASH_MS = 2600
@@ -161,20 +195,6 @@ const HOLES_TEAL = selectionColorsOf('dfm')!.picked
 const NO_ANALYSIS_TO_SPLIT = 'Holes can be taken out of a group once the part is analyzed.'
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
-
-/** Each lower-cased tag's folder: the first in tree order whose rows hold it. */
-const featureHomes = (setups: ReadonlyArray<PlanSetupView>): Map<string, FeatureHome> => {
-  const homes = new Map<string, FeatureHome>()
-  for (const folder of allGroups(setups)) {
-    for (const row of folder.orientations.flatMap((orientation) => orientation.features)) {
-      const key = row.tag.toLowerCase()
-      if (!homes.has(key)) {
-        homes.set(key, { id: folder.id, name: folder.name, tag: row.tag })
-      }
-    }
-  }
-  return homes
-}
 
 /** Keep the same list while its contents are the same, so the viewer isn't redrawn for nothing. */
 const useSameList = <T,>(list: ReadonlyArray<T>): ReadonlyArray<T> => {
@@ -234,8 +254,8 @@ export const PlanPart: FC<PlanPartProps> = ({
   const [openId, setOpenIdState] = useState<string>(PART_ROW)
   const [picked, setPicked] = useState<ReadonlySet<RowKey>>(new Set())
   const [aiming, setAiming] = useState(false)
-  const [newFolder, setNewFolder] = useState<string | null>(null)
-  const [processShown, setProcessShown] = useState<Record<string, boolean>>({})
+  /** A Z axis picked for a new frame of this 3+2 setup (Add frame); null for a new setup's. */
+  const [aimFrameOf, setAimFrameOf] = useState<string | null>(null)
   const [hovered, setHovered] = useState<PartPick | null>(null)
   const [shiftHeld, setShiftHeld] = useState(false)
   const [altHeld, setAltHeld] = useState(false)
@@ -308,7 +328,7 @@ export const PlanPart: FC<PlanPartProps> = ({
         setups: [],
         done: [],
         threads: [],
-        additionalDirections: null,
+        mayAddSetups: true,
         holeSplits: [],
       },
       [],
@@ -328,9 +348,16 @@ export const PlanPart: FC<PlanPartProps> = ({
     }).results.setups
   }, [autoPlan, local.savedDraft, inputs, model])
   const setups = page.constraints.setups
-  const folders = page.constraints.groups
-  const frames = useMemo(() => folders.filter((folder) => folder.isFrame), [folders])
+  // Every row of the tree, in tree order, and those that hold features from one direction: the
+  // frames, and each 3 axis setup.
+  const folders = useMemo(() => allViews(setups), [setups])
+  const frames = useMemo(
+    () => folders.filter((folder) => folder.orientations.length > 0),
+    [folders],
+  )
   const open = folders.find((folder) => folder.id === openId) ?? null
+  /** The open row in the draft: its setup, and the frame of it open, if one is. */
+  const openAt = open ? locate(draft.setups, open.id) : undefined
   const coverage = page.constraints.coverage
   const openRegions = useMemo(
     () => coverage?.faces.open.map((face) => face.region) ?? [],
@@ -424,6 +451,7 @@ export const PlanPart: FC<PlanPartProps> = ({
 
   const setOpenId = (id: string) => {
     setAiming(false)
+    setAimFrameOf(null)
     setOpenIdState(id)
   }
 
@@ -462,38 +490,47 @@ export const PlanPart: FC<PlanPartProps> = ({
       label: featureTypeLabel(feature.featureType),
       unplannable: rules.unplannable?.(tagKey(feature.tag)) === true,
     }))
-    const sessionFolders = placedGroups(draft.setups).map(
-      ({ group, direction }): SessionFolder => ({
-        id: group.id,
-        name: group.name,
-        direction:
-          folders.find((each) => each.id === group.id)?.orientations[0]?.direction ?? direction,
-        tools: group.groups.length === 0,
-        held: [
-          ...group.features.map((tag) => {
-            const type = featureOf(tag)?.type ?? null
+    // Each setup, its features each from its direction; a 3+2 setup reaching what the add-in's
+    // machine tilts to.
+    const sessionFolders = draft.setups.map((setup): SessionFrame => {
+      const tilt = tiltOf(setup, rules.maxTiltOf)
+      return {
+        id: setup.id,
+        name: setup.name,
+        direction: setup.direction,
+        ...(setup.process === '3+2'
+          ? {
+              reaches: (direction: PlanDirection) => setupReaches(setup, tilt, direction),
+              frameOf: (direction: PlanDirection) => frameNameIn(setup, direction),
+            }
+          : {}),
+        tools: true,
+        held: setup.features.map((feature, index) => {
+          const direction = feature.direction ?? setup.direction
+          if (isTagFeature(feature)) {
+            const type = featureOf(feature.tag)?.type ?? null
             return {
-              key: featureOf(tag)?.tag ?? tag,
-              ref: { tag },
-              regions: rules.regionsOf(tag),
+              key: featureOf(feature.tag)?.tag ?? feature.tag,
+              ref: { tag: feature.tag },
+              regions: rules.regionsOf(feature.tag),
               type,
               label: type ? featureTypeLabel(type) : 'Feature',
+              direction,
             }
-          }),
-          ...(group.custom ?? []).map((feature, index) => {
-            const key = customKey(group.id, index)
-            return {
-              key,
-              ref: { custom: index },
-              regions: feature.regions,
-              type: null,
-              label: featureOf(key)?.label ?? 'Custom feature',
-              stale: staleCustom.some((each) => each.groupId === group.id && each.index === index),
-            }
-          }),
-        ],
-      }),
-    )
+          }
+          const key = customKey(setup.id, index)
+          return {
+            key,
+            ref: { custom: index },
+            regions: feature.custom.regions,
+            type: null,
+            label: featureOf(key)?.label ?? 'Custom feature',
+            direction,
+            stale: staleCustom.some((each) => each.setupId === setup.id && each.index === index),
+          }
+        }),
+      }
+    })
     const trimmed = (planForFeatures(enginePlan, autoPlan)?.trimmedFeatures ?? []).map(
       (feature) => ({
         regions: feature.regionIdxs,
@@ -506,21 +543,11 @@ export const PlanPart: FC<PlanPartProps> = ({
       folders: sessionFolders,
       ignored: ignoredNow,
       directionName,
+      preparationId: rules.preparationId ?? null,
       trimmed,
       holeGroupOf: holeIndex.othersOf,
     }
-  }, [
-    model,
-    enginePlan,
-    autoPlan,
-    draft,
-    folders,
-    featureOf,
-    rules,
-    ignoredNow,
-    staleCustom,
-    holeIndex,
-  ])
+  }, [model, enginePlan, autoPlan, draft, featureOf, rules, ignoredNow, staleCustom, holeIndex])
   /** The session's readings by their faces: where a hole's group can be put. */
   const readingsOfFaces = useMemo(
     () => readingsByFaces(sessionWorld.readings),
@@ -535,7 +562,7 @@ export const PlanPart: FC<PlanPartProps> = ({
       homes,
       folders,
       pathOf: page.find.path,
-      colorOf,
+      colorOf: rowColorOf,
       readings: readingsOfFaces,
       sessionFolders: sessionWorld.folders,
     }),
@@ -552,8 +579,15 @@ export const PlanPart: FC<PlanPartProps> = ({
     if (openId === MARK_DONE) {
       return { kind: 'tray', tray: 'ignore' }
     }
-    return open ? { kind: 'folder', id: open.id } : { kind: 'inspect' }
-  }, [openId, open, aiming])
+    // A setup stages its features; a frame of a 3+2 setup its setup's, from the frame's direction.
+    return openAt
+      ? {
+          kind: 'folder',
+          id: openAt.setup.id,
+          ...(openAt.frame ? { direction: openAt.frame.direction } : {}),
+        }
+      : { kind: 'inspect' }
+  }, [openId, openAt, aiming])
   const session = useRegionSession({
     world: sessionWorld,
     draft,
@@ -608,13 +642,13 @@ export const PlanPart: FC<PlanPartProps> = ({
       },
     )
 
-  /** Every folder's pin of a feature, by the tag as that folder spells it. */
+  /** Every setup's pin of a feature, by the tag as that setup spells it. */
   const pinsOf = (tag: string): Array<{ tag: string; setupId: string }> =>
-    allGroups(folders).flatMap((folder) =>
+    folders.flatMap((folder) =>
       folder.orientations
         .flatMap((orientation) => orientation.features)
         .filter((row) => tagKey(row.tag) === tagKey(tag))
-        .map((row) => ({ tag: row.tag, setupId: folder.id })),
+        .map((row) => ({ tag: row.tag, setupId: folder.setupId })),
     )
   /**
    * Take holes out of their group, one step: each a group of its own, left to Toolpath —
@@ -631,7 +665,7 @@ export const PlanPart: FC<PlanPartProps> = ({
     const placed = holes.map((hole) => ({ ...hole, home: homes.get(tagKey(hole.tag)) ?? null }))
     const pins = holes.flatMap((hole) => pinsOf(hole.tag))
     if (pins.length > 0) {
-      const done = editPlan({ kind: 'remove', groups: [], features: pins }, { coalesce })
+      const done = editPlan({ kind: 'remove', ids: [], features: pins }, { coalesce })
       if (!done || 'refused' in done) {
         if (done) {
           refuse(done.refused)
@@ -664,20 +698,20 @@ export const PlanPart: FC<PlanPartProps> = ({
    */
   const addBack = (tag: string, split: HoleSplit) => {
     const coalesce = crypto.randomUUID()
-    const folder = split.from
-      ? allGroups(folders).find((each) => each.id === split.from)
-      : undefined
+    const from = split.from ? locate(draft.setups, split.from) : undefined
     const pinnedSince = homes.get(tagKey(tag))
     if (pinnedSince) {
       refuse(`Back in its group, kept in ${pinnedSince.name}, where it was pinned since.`)
-    } else if (folder) {
-      // A hole read from both ends goes back as the folder reads it: the other reading is refused.
-      const facing = sessionWorld.folders.find((each) => each.id === folder.id)
-      const reading = facing && readingFacing(readingsOfFaces, split.regions, facing.direction)
+    } else if (from) {
+      // A hole read from both ends goes back as its setup or frame reads it: the other reading is
+      // refused.
+      const direction = from.frame?.direction ?? from.setup.direction
+      const reading = readingFacing(readingsOfFaces, split.regions, direction)
       const done = editPlan(
         {
           kind: 'adopt',
-          groupId: folder.id,
+          setupId: from.setup.id,
+          direction,
           pin: [reading?.key ?? tag],
           takeOut: [],
           share: false,
@@ -689,7 +723,7 @@ export const PlanPart: FC<PlanPartProps> = ({
         return
       }
     } else if (split.from) {
-      refuse('The folder it was taken from is gone: back in its group, left to Toolpath.')
+      refuse('The setup it was taken from is gone: back in its group, left to Toolpath.')
     }
     local.editHoleSplits(
       (splits) =>
@@ -706,7 +740,7 @@ export const PlanPart: FC<PlanPartProps> = ({
       const group = holeIndex.groupOf(tag)
       const split = splitOf(featureOf(tag)?.regions ?? [], holeSplits ?? [], preparationId)
       return group && split
-        ? splitNote(holeIndex, group, split, featureOf(tag)?.label ?? 'Hole', allGroups(folders))
+        ? splitNote(holeIndex, group, split, featureOf(tag)?.label ?? 'Hole', folders)
         : null
     },
     [holeIndex, featureOf, holeSplits, preparationId, folders],
@@ -725,13 +759,7 @@ export const PlanPart: FC<PlanPartProps> = ({
       onEditGroup: group.holes.length < 2 ? null : () => editGroup(group),
       split: split
         ? {
-            from: splitNote(
-              holeIndex,
-              group,
-              split,
-              featureOf(tag)?.label ?? 'Hole',
-              allGroups(folders),
-            ),
+            from: splitNote(holeIndex, group, split, featureOf(tag)?.label ?? 'Hole', folders),
             onAddBack: () => addBack(tag, split),
           }
         : null,
@@ -779,8 +807,10 @@ export const PlanPart: FC<PlanPartProps> = ({
   const aimMatch = session.axis
     ? matchDirection(model.candidateDirections, pickedDirection(session.axis))
     : null
+  // A new frame is refused only by its own setup's frames; a new setup by any row facing that way.
+  const aimRows = aimFrameOf ? frames.filter((frame) => frame.setupId === aimFrameOf) : frames
   const aimTaken = aimMatch
-    ? (frames.find((frame) =>
+    ? (aimRows.find((frame) =>
         frame.orientations.some(
           (o) => matchDirection([o.direction], aimMatch.direction).index === 0,
         ),
@@ -852,7 +882,7 @@ export const PlanPart: FC<PlanPartProps> = ({
         faces: paintFaces,
         setups,
         openId: openFolderId,
-        everyGroup: false,
+        everyFrame: false,
         uncovered: false,
       }).filter((face) => face.kind === 'direction')
       return facePaints(own, colorOf, true)
@@ -861,7 +891,7 @@ export const PlanPart: FC<PlanPartProps> = ({
       faces: paintFaces,
       setups,
       openId: openFolderId,
-      everyGroup: true,
+      everyFrame: true,
       uncovered: false,
     })
     const kept = unreachableHere ? faces.filter((face) => face.kind !== 'otherDirection') : faces
@@ -911,7 +941,7 @@ export const PlanPart: FC<PlanPartProps> = ({
     hovered && !session.choice
       ? hoverRegions(session.ctx, hovered.region, shiftHeld, altHeld)
       : null
-  const folderWay = sessionAt.kind === 'folder' ? open?.orientations[0] : undefined
+  const folderWay = sessionAt.kind === 'folder' ? firstWay(open) : undefined
   const adopted = session.adopt.filter((item) => item.op === 'add').flatMap((item) => item.regions)
   const overlay = sessionPaint({
     picked: [
@@ -955,7 +985,7 @@ export const PlanPart: FC<PlanPartProps> = ({
     const { shared } = page.faces({
       tab: 'constraints',
       openId: open?.id ?? null,
-      everyGroup: paintMode === 'directions',
+      everyFrame: paintMode === 'directions',
     })
     return faceHatches(shared, colorOf)
   }, [page, open?.id, paintMode])
@@ -965,7 +995,7 @@ export const PlanPart: FC<PlanPartProps> = ({
   const arrows = useSameList(
     aiming
       ? []
-      : (open ? [open] : frames).flatMap((folder) =>
+      : (open ? [open, ...open.frames] : frames).flatMap((folder) =>
           folder.orientations
             .map((orientation) => orientation.directionIndex)
             .filter((i) => i >= 0),
@@ -975,7 +1005,7 @@ export const PlanPart: FC<PlanPartProps> = ({
   const selectedDirectionIndex = selectedDirection
     ? inputs.planPart.directionIndex(selectedDirection)
     : -1
-  const frameDirection = open?.orientations[0]?.directionIndex ?? -1
+  const frameDirection = firstWay(open)?.directionIndex ?? -1
   const activeDirection =
     selectedDirectionIndex >= 0
       ? selectedDirectionIndex
@@ -991,16 +1021,18 @@ export const PlanPart: FC<PlanPartProps> = ({
 
   // --- the tree's edits -------------------------------------------------------------------------
   const takeOut = (id: string, tags: ReadonlyArray<string>) => {
+    // A frame's row lists its setup's features.
+    const setupId = locate(draft.setups, id)?.setup.id ?? id
     const coalesce = crypto.randomUUID()
     tags
       .filter((tag) => tag.startsWith('custom:'))
       .map((tag) => Number(tag.split(':').at(-1)))
       .sort((a, b) => b - a)
-      .forEach((index) => editPlan({ kind: 'unassignCustom', groupId: id, index }, { coalesce }))
+      .forEach((index) => editPlan({ kind: 'unassignCustom', setupId, index }, { coalesce }))
     const pins = tags.filter((tag) => !tag.startsWith('custom:'))
     if (pins.length > 0) {
       editPlan(
-        { kind: 'remove', groups: [], features: pins.map((tag) => ({ tag, setupId: id })) },
+        { kind: 'remove', ids: [], features: pins.map((tag) => ({ tag, setupId })) },
         { coalesce },
       )
     }
@@ -1013,10 +1045,10 @@ export const PlanPart: FC<PlanPartProps> = ({
     return done
   }
   /*
-    Dragging rows and folders, as quoting's Plan Part does (`part-plan.tsx`, tryDrop / dropAction /
-    landingFor / onDrop): a folder dropped before, after or inside another moves there (moveGroup, nesting it);
-    a row dropped in a folder pins its feature there (moveFeature). Several carried land in order, as
-    one undo step. Quoting's screen-reader note of a folder's changed type is left out.
+    Dragging rows and setups, as quoting's Plan Part does (`part-plan.tsx`, tryDrop / dropAction /
+    landingFor / onDrop): a setup dropped before or after another moves there (`move`), one dropped
+    on a 3+2 setup becomes its frames (`joinSetup`); a feature dropped on a row moves into that
+    row's setup. Several carried land in order, as one undo step.
   */
   const tryDrop = (carried: ReadonlyArray<Carried>, at: DropAt) =>
     planDrop(draft, carried, at, rules, featureOf)
@@ -1029,14 +1061,19 @@ export const PlanPart: FC<PlanPartProps> = ({
       refuse(checked.refused)
       return
     }
-    // Reordering folders doesn't wait; a row dropped in a folder pins it there, and a folder
-    // moved into another can change its direction and what holds folders.
-    const reorder = carried.every(
-      (each) =>
-        each.kind === 'folder' &&
-        findPlaced(draft.setups, each.id)?.parent?.id ===
-          findPlaced(checked.landed, each.id)?.parent?.id,
-    )
+    // Reordering within a level doesn't wait; a row dropped in a setup pins it there, and a setup
+    // made frames changes what holds it.
+    const parentIn = (within: ReadonlyArray<DraftSetup>, id: string) => {
+      const found = locate(within, id)
+      return found?.frame ? found.setup.id : null
+    }
+    const reorder =
+      checked.actions.every((action) => action.kind !== 'joinSetup') &&
+      carried.every(
+        (each) =>
+          each.kind === 'folder' &&
+          parentIn(draft.setups, each.id) === parentIn(checked.landed, each.id),
+      )
     if (!reorder && held()) {
       return
     }
@@ -1053,61 +1090,70 @@ export const PlanPart: FC<PlanPartProps> = ({
       }
     }
     setPicked(new Set())
-    // The first moved folder opens (FLD29); a moved row's folder, where it lands. Not over staged work.
+    // The first moved setup opens (FLD29) — joined to a 3+2 setup, that setup; a moved row's
+    // setup, where it lands. Not over staged work.
     if (!isStaged(session.staged)) {
       const first = carried[0]!
+      const joined = checked.actions.find((action) => action.kind === 'joinSetup')
       setOpenId(
         first.kind === 'folder'
-          ? first.id
-          : (assignedIn(checked.landed, first.tag) ?? dropRowOf(at)),
+          ? joined && joined.kind === 'joinSetup'
+            ? joined.setupId
+            : first.id
+          : (assignedIn(checked.landed, first.tag) ?? ('id' in at ? at.id : PART_ROW)),
       )
     }
   }
 
+  // The user may always add setups; "Toolpath may add setups" holds back only the Engine.
+  const addBlocked = addFolderBlocked({ folders: draft.setups.length, maxFolders: MAX_SETUPS })
+  /** Add setup: a Z axis picked on the part, or that picking stopped. */
+  const onAddSetup = () => {
+    if (!held()) {
+      setAimFrameOf(null)
+      setAiming(!aiming)
+    }
+  }
+  /** A 3+2 setup's Add frame: a Tool Z picked on the part, with the setup's card left for it. */
+  const onAddFrame = (setupId: string) => {
+    if (!held()) {
+      setAimFrameOf(setupId)
+      setAiming(true)
+    }
+  }
   const edits: PlanEdits = {
-    onAddSetup: () => {
-      if (!held()) {
-        setAiming(!aiming)
-      }
-    },
-    addingSetup: aiming,
-    // The user may always add folders; "Toolpath may add folders" holds back only the Engine.
-    addBlocked: addFolderBlocked({ folders: draft.setups.length, maxFolders: MAX_SETUPS }),
     onRemove: (id) => {
       if (held()) {
         return
       }
-      const removed = page.find.group(id)
-      act({ kind: 'remove', groups: [id] })
+      const removed = locate(draft.setups, id)
+      act({ kind: 'remove', ids: [id] })
       if (openId === id) {
-        setOpenId(removed?.parent?.id ?? PART_ROW)
+        setOpenId(removed?.frame ? removed.setup.id : PART_ROW)
       }
     },
     onRemoveAll: () => {
       if (!held()) {
-        editPlan((latest) => ({ kind: 'remove', groups: latest.setups.map((setup) => setup.id) }))
+        editPlan((latest) => ({ kind: 'remove', ids: latest.setups.map((setup) => setup.id) }))
         setOpenId(PART_ROW)
-      }
-    },
-    onAddFolder: (parentId) => {
-      if (held()) {
-        return
-      }
-      const id = crypto.randomUUID()
-      const added = act({ kind: 'addGroup', parentId, id, workId: crypto.randomUUID() })
-      if (added && !('refused' in added)) {
-        setNewFolder(id)
-        setOpenId(id)
       }
     },
     onMove: (id, by) => act({ kind: 'moveWithin', id, by }),
     onDrop: drop,
-    dropRefusal: (carried, at) => {
+    dropCheck: (carried, at) => {
       const next = tryDrop(carried, at)
-      return next && 'refused' in next ? next.refused : null
+      if (!next || 'refused' in next) {
+        return next
+      }
+      // What a setup dropped on a 3+2 setup's row adds to it, read from the plan it makes.
+      const join = next.actions.find((action) => action.kind === 'joinSetup')
+      const setupId = join?.kind === 'joinSetup' ? join.setupId : null
+      const before = draft.setups.find((setup) => setup.id === setupId)
+      const after = next.landed.find((setup) => setup.id === setupId)
+      return before && after ? { joins: joinText(before, after) } : null
     },
-    onRename: (id, next) => act({ kind: 'renameGroup', id, name: next }),
-    onRecolor: () => refuse('Folder colours come later'),
+    onRename: (id, next) => act({ kind: 'rename', id, name: next }),
+    onRecolor: () => refuse('Setup colours come later'),
     onTakeOut: (id, tags) => {
       if (!held()) {
         takeOut(id, tags)
@@ -1189,11 +1235,19 @@ export const PlanPart: FC<PlanPartProps> = ({
 
   // --- Auto folders / Auto plan -----------------------------------------------------------------
   // Offered while nothing is stated; ready once Toolpath's own plan is in. Either turns "Toolpath may
-  // add folders" off (off by default after Auto plan): its folders are Toolpath's
+  // add setups" off (off by default after Auto plan): its setups are Toolpath's
   // whole plan, kept to until the user turns it on. One edit, undone as one.
   const stateable = draft.setups.length === 0
   const autoWaiting =
     autoSetups.length === 0 ? 'Toolpath is still making its own plan of the part' : null
+  /**
+   * What Toolpath's own plan was made from (`fromPlan`'s `madeFrom`): the setups stated — none for
+   * Auto folders, the user's for their folders — on the add-in's machine and the part's crib.
+   */
+  const madeFromOf = (stated: ReadonlyArray<DraftSetup>) => ({
+    setups: stated,
+    own: { machineProfileId: rules.defaults.machineProfileId, toolCrib: draft.inputs.toolCrib },
+  })
   const fromPlan = (assignments: boolean) => {
     if (held() || autoWaiting) {
       return
@@ -1205,6 +1259,7 @@ export const PlanPart: FC<PlanPartProps> = ({
         planned: autoSetups,
         assignments,
         idSeed: crypto.randomUUID(),
+        madeFrom: madeFromOf([]),
         ...(assignments ? { trimmed: autoPlan?.trimmedFeatures ?? [] } : {}),
         checks: page.constraints.checkContext,
       },
@@ -1215,7 +1270,7 @@ export const PlanPart: FC<PlanPartProps> = ({
       return
     }
     if (done) {
-      editPlan({ kind: 'setAdditionalDirections', directions: [] }, { coalesce })
+      editPlan({ kind: 'setMayAddSetups', mayAddSetups: false }, { coalesce })
     }
   }
 
@@ -1239,25 +1294,24 @@ export const PlanPart: FC<PlanPartProps> = ({
     }
     const empty =
       draft.setups.length > 0 &&
-      draft.setups.every(
-        (folder) =>
-          folder.features.length === 0 && folder.groups.length === 0 && !folder.custom?.length,
-      )
+      draft.setups.every((setup) => setup.features.length === 0 && !setup.frames?.length)
     if (!empty) {
       return
     }
     filledFrom.current = autoPlan.planId
     const theirs = draft.setups.map(({ name, direction }) => ({ name, direction }))
     const coalesce = `fill-setups:${crypto.randomUUID()}`
-    // `remove` of every folder lets Toolpath add folders again: kept as the user's setups left it.
-    const additions = draft.additionalDirections ?? null
-    editPlan({ kind: 'remove', groups: draft.setups.map((folder) => folder.id) }, { coalesce })
+    // Whether Toolpath may add setups: kept as the user's setups left it, whatever `remove` does.
+    const mayAddSetups = draft.mayAddSetups
+    const stated = draft.setups
+    editPlan({ kind: 'remove', ids: draft.setups.map((setup) => setup.id) }, { coalesce })
     const filled = editPlan(
       {
         kind: 'fromPlan',
         planned: plannedForFolders(theirs, autoSetups),
         assignments: true,
         idSeed: crypto.randomUUID(),
+        madeFrom: madeFromOf(stated),
         trimmed: autoPlan.trimmedFeatures ?? [],
         checks: page.constraints.checkContext,
       },
@@ -1279,24 +1333,23 @@ export const PlanPart: FC<PlanPartProps> = ({
       )
       if (folder) {
         named.add(folder.id)
-        editPlan({ kind: 'renameGroup', id: folder.id, name: setup.name }, { coalesce })
+        editPlan({ kind: 'rename', id: folder.id, name: setup.name }, { coalesce })
       }
     }
-    editPlan({ kind: 'setAdditionalDirections', directions: additions }, { coalesce })
+    editPlan({ kind: 'setMayAddSetups', mayAddSetups }, { coalesce })
   })
 
   // --- the right column -------------------------------------------------------------------------
   const folderColor = (id: string): string => {
     const folder = folders.find((each) => each.id === id)
-    return folder?.orientations[0] ? cssColor(colorOf(folder.orientations[0])) : '#9ca3af'
+    return cssColor((folder ? rowColorOf(folder) : null) ?? UNANALYZED_ARROW_COLOR)
   }
-  const holdsFolders = (open?.groups.length ?? 0) > 0
   const box = boxOf({
     aim: aiming,
     group: session.group !== null,
     holes: holesOpen,
     feature: selectedFeature !== null,
-    folder: open ? { tools: !holdsFolders || session.editing !== null } : null,
+    folder: open ? { tools: true } : null,
     tray: trayOpen,
     part: false,
     locked: false,
@@ -1363,9 +1416,13 @@ export const PlanPart: FC<PlanPartProps> = ({
           if (folder?.held.some((each) => sameSet(each.regions, own))) {
             return
           }
+          if (!folder) {
+            return
+          }
           run({
             kind: 'adopt',
-            groupId: item.folderId,
+            setupId: folder.id,
+            direction: folder.direction,
             pin: pinToTags(sessionWorld, item.folderId, item.tag),
             takeOut: [],
             share: false,
@@ -1387,14 +1444,57 @@ export const PlanPart: FC<PlanPartProps> = ({
   })()
 
   const folderCard = (() => {
-    if (!open) {
+    if (!open || !openAt) {
       return null
     }
-    const parentName = open.parentId
-      ? (folders.find((folder) => folder.id === open.parentId)?.name ?? null)
-      : null
-    const shownProcess = processShown[open.id] ?? newFolder === open.id
-    const direction = open.orientations[0]?.direction ?? null
+    const { setup, frame } = openAt
+    const level = levelOf(open)
+    const colorNumber = rowColorOf(open) ?? (firstWay(open) ? colorOf(firstWay(open)!) : null)
+    const color = colorNumber === null ? undefined : cssColor(colorNumber)
+    const count = (frame ?? setup).features.length
+    const subtitle = `${level === 'frame' ? 'Frame' : 'Setup'} · ${
+      count === 0 ? 'no features' : plural(count, 'feature')
+    }`
+    const settings = frame ? (
+      <FrameSettings frame={frame} color={color} />
+    ) : (
+      <div className="flex flex-col gap-3">
+        <SetupSettings
+          setup={setup}
+          // The add-in's one machine, and Settings' tool libraries: no choice of either per setup.
+          machineFields={
+            <p className="text-xs text-gray-500 dark:text-zinc-400">
+              {DEFAULT_MACHINE.name}, with the tool libraries chosen in Settings.
+            </p>
+          }
+          machine={{ name: DEFAULT_MACHINE.name, processes: SETUP_PROCESSES }}
+          color={color}
+          onWorkholding={(workholding) =>
+            act({
+              kind: 'setWorkholding',
+              setupId: setup.id,
+              workholding,
+              processes: SETUP_PROCESSES,
+            })
+          }
+          onViseGrip={(viseGrip) => act({ kind: 'setViseGrip', setupId: setup.id, viseGrip })}
+          onProcess={(process) =>
+            act({ kind: 'setProcess', setupId: setup.id, process, processes: SETUP_PROCESSES })
+          }
+        />
+        {setup.process === '3+2' ? (
+          <div>
+            <Tooltip tip="Pick a face or hole on the part for the new frame’s Tool Z">
+              <span className="inline-flex">
+                <Button variant="secondary" size="sm" onClick={() => onAddFrame(setup.id)}>
+                  Add frame
+                </Button>
+              </span>
+            </Tooltip>
+          </div>
+        ) : null}
+      </div>
+    )
     const overlaps = session.overlaps.map((line) => ({
       ...line,
       color: folderColor(line.folderId),
@@ -1429,33 +1529,29 @@ export const PlanPart: FC<PlanPartProps> = ({
     return (
       <FolderCard
         name={open.name}
-        subtitle={open.depth === 0 ? undefined : `Folder in ${parentName}`}
-        color={open.orientations[0] ? cssColor(colorOf(open.orientations[0])) : undefined}
+        icon={LEVEL_ICONS[level]}
+        subtitle={subtitle}
+        color={color}
         onClose={toInspect}
-        folded={{
-          open: shownProcess,
-          summary: foldedLine(processName(open, parentName), direction, 'analyzed', directionName),
-          onToggle: () => setProcessShown((was) => ({ ...was, [open.id]: !shownProcess })),
-          settings: (
-            <FolderSettings
-              setup={open}
-              colorOf={colorOf}
-              parentName={parentName}
-              insideIndexed={
-                open.depth > 0 &&
-                (setups.find((setup) => setup.id === open.setupId)?.process ?? '3axis') !== '3axis'
+        // A frame's card goes back to its setup's, where frames are added.
+        back={
+          frame
+            ? {
+                label: setup.name,
+                onBack: () => {
+                  if (!held()) {
+                    session.clearMiss()
+                    clearFeature()
+                    setOpenId(setup.id)
+                  }
+                },
               }
-              onProcess={(process) =>
-                act({ kind: 'setProcess', setupId: open.setupId, process: process ?? null })
-              }
-              analysis="analyzed"
-            />
-          ),
-        }}
+            : undefined
+        }
+        settings={settings}
         tools={
           box === 'folder'
             ? {
-                modes: !holdsFolders,
                 mode: session.mode,
                 onMode: session.setMode,
                 noprep,
@@ -1478,6 +1574,8 @@ export const PlanPart: FC<PlanPartProps> = ({
     )
   })()
 
+  /** The 3+2 setup a new frame's Tool Z is picked for (Add frame); undefined for a new setup's. */
+  const frameAim = aimFrameOf ? draft.setups.find((setup) => setup.id === aimFrameOf) : undefined
   const confirmAim = () => {
     if (!aimMatch || aimTaken) {
       return
@@ -1487,36 +1585,49 @@ export const PlanPart: FC<PlanPartProps> = ({
       return
     }
     const id = crypto.randomUUID()
-    const coalesce = `add-folder:${id}`
-    const added = editPlan({ kind: 'addSetup', direction: aimMatch.direction, id }, { coalesce })
+    const added = editPlan(
+      frameAim
+        ? { kind: 'addFrame', setupId: frameAim.id, direction: aimMatch.direction }
+        : { kind: 'addSetup', direction: aimMatch.direction, id },
+    )
     if (!added || 'refused' in added) {
       if (added) {
         refuse(added.refused)
       }
       return
     }
-    if (session.aimProcess) {
-      editPlan({ kind: 'setProcess', setupId: id, process: session.aimProcess }, { coalesce })
-    }
-    setNewFolder(id)
-    setOpenId(id)
+    setOpenId(frameAim ? frameIdOf(frameAim.id, aimMatch.direction) : id)
+  }
+  const stopAiming = () => {
+    session.discard()
+    setAiming(false)
+    setAimFrameOf(null)
   }
   const aimBox = (
     <AimBox
-      name={nameFolder(folders.map((folder) => folder.name))}
+      // The name it is added with, as the plan names a new one.
+      name={
+        frameAim
+          ? `Frame ${frameDirectionsOf(frameAim).length + 1}`
+          : nextName(
+              draft.setups.map((setup) => setup.name),
+              'Setup',
+            )
+      }
+      icon={LEVEL_ICONS[frameAim ? 'frame' : 'setup']}
       color={aimMatch ? cssColor(colorOfIndex(aimMatch.index)) : undefined}
-      onClose={() => {
-        session.discard()
-        setAiming(false)
-      }}
-      process={<ProcessChoice process={session.aimProcess} onProcess={session.setAimProcess} />}
-      rowLabel="Setup Z"
+      onClose={stopAiming}
+      rowLabel={frameAim ? 'Tool Z' : 'Setup Z'}
       direction={aimMatch && session.axis ? pickLabel(session.axis) : null}
       onFlip={session.flipAxis}
       miss={session.axisMiss}
       taken={aimTaken ? { name: aimTaken.name, onOpen: () => setOpenId(aimTaken.id) } : null}
       nudging={session.nudging}
-      footer={aimFooter(false, session.axis !== null, aimTaken?.name ?? null)}
+      footer={aimFooter(
+        frameAim ? 'addFrame' : 'add',
+        session.axis !== null,
+        aimTaken?.name ?? null,
+      )}
       onDiscard={session.discard}
       onConfirm={confirmAim}
     />
@@ -1566,7 +1677,8 @@ export const PlanPart: FC<PlanPartProps> = ({
         folder && reading
           ? editPlan({
               kind: 'adopt',
-              groupId: folder.id,
+              setupId: folder.id,
+              direction: folder.direction,
               pin: pinToTags(sessionWorld, folder.id, reading.key),
               takeOut: [],
               share: false,
@@ -1710,8 +1822,7 @@ export const PlanPart: FC<PlanPartProps> = ({
       } else if (session.adopt.length > 0) {
         session.clearAdopt()
       } else if (aiming) {
-        session.discard()
-        setAiming(false)
+        stopAiming()
       } else if (selectedFeature) {
         clearFeature()
       }
@@ -1725,7 +1836,7 @@ export const PlanPart: FC<PlanPartProps> = ({
 
   return (
     <div className="flex h-full min-h-0">
-      {/* Left: the tree, Toolpath may add folders, the folder buttons, the plan's state. */}
+      {/* Left: the tree, Toolpath may add setups, the setup buttons, the plan's state. */}
       <div className="flex h-full min-h-0 shrink-0">
         <ResizablePanel id="left-column" side="left" {...LEFT_COLUMN} widthOnly>
           <aside className="pointer-events-auto flex h-full min-h-0 w-full flex-col border-r border-gray-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
@@ -1737,7 +1848,7 @@ export const PlanPart: FC<PlanPartProps> = ({
                 setups={setups}
                 openId={open?.id ?? (openId === PART_ROW ? PART_ROW : '')}
                 selection={treeSelection}
-                colorOf={colorOf}
+                colorOf={rowColorOf}
                 onOpenPart={() => {
                   if (!held()) {
                     session.clearMiss()
@@ -1750,9 +1861,6 @@ export const PlanPart: FC<PlanPartProps> = ({
                     return
                   }
                   session.clearMiss()
-                  if (id !== newFolder) {
-                    setNewFolder(null)
-                  }
                   select.selectFolder(id === openId ? null : id)
                 }}
                 onSelect={(next) => {
@@ -1767,30 +1875,30 @@ export const PlanPart: FC<PlanPartProps> = ({
               />
               {setups.length === 0 ? (
                 <p className="px-1 py-1.5 text-xs text-gray-500 dark:text-zinc-400">
-                  No folders: Toolpath decides everything.
+                  No setups: Toolpath decides everything.
                 </p>
               ) : null}
             </div>
-            {/* Under the folders, creating setups or going into the user's own: whether the Engine
-                is kept to these folders or may add setups of its own. */}
-            <AddedFoldersSwitch
-              mayAdd={additionalDirectionsSent(draft) === null}
-              hasFolders={draft.setups.length > 0}
-              lockedTip={noprep ? 'Analyze the part again to keep Toolpath to your folders' : null}
-              onChange={(mayAdd) => {
-                if (!held()) {
-                  act({ kind: 'setAdditionalDirections', directions: mayAdd ? null : [] })
-                }
-              }}
-            />
+            {/* Under the setups, creating setups or going into the user's own: whether the Engine
+                is kept to these setups or may add setups of its own. With none, it makes them all:
+                the switch changes nothing, and is not shown. */}
+            {draft.setups.length > 0 ? (
+              <div className="shrink-0 border-t border-gray-100 px-2 py-2 dark:border-zinc-800">
+                <MayAddSetupsSwitch
+                  value={draft.mayAddSetups}
+                  locked={noprep ? 'Analyze the part again to keep Toolpath to your setups' : null}
+                  onChange={(mayAddSetups) => {
+                    if (!held()) {
+                      act({ kind: 'setMayAddSetups', mayAddSetups })
+                    }
+                  }}
+                />
+              </div>
+            ) : null}
             <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 border-t border-gray-100 px-2 py-2 dark:border-zinc-800">
               {stateable ? (
                 <>
-                  <Tooltip
-                    tip={
-                      autoWaiting ?? 'Add a folder for each setup of Toolpath’s own plan, no pins.'
-                    }
-                  >
+                  <Tooltip tip={autoWaiting ?? 'Add each setup of Toolpath’s own plan, no pins.'}>
                     <span className="inline-flex">
                       <Button
                         variant="secondary"
@@ -1798,15 +1906,12 @@ export const PlanPart: FC<PlanPartProps> = ({
                         disabled={autoWaiting !== null}
                         onClick={() => fromPlan(false)}
                       >
-                        Auto folders
+                        Auto setups
                       </Button>
                     </span>
                   </Tooltip>
                   <Tooltip
-                    tip={
-                      autoWaiting ??
-                      'Add Toolpath’s own plan: a folder per setup, each feature pinned.'
-                    }
+                    tip={autoWaiting ?? 'Add Toolpath’s own plan: its setups, each feature pinned.'}
                   >
                     <span className="inline-flex">
                       <Button
@@ -1823,20 +1928,20 @@ export const PlanPart: FC<PlanPartProps> = ({
               ) : null}
               <Tooltip
                 tip={
-                  edits.addBlocked ??
+                  addBlocked ??
                   (aiming
                     ? 'Stop picking a Z axis'
-                    : 'Pick a face or hole for the new folder’s Z axis')
+                    : 'Pick a face or hole for the new setup’s Z axis')
                 }
               >
                 <span className="inline-flex">
                   <Button
                     variant="secondary"
                     size="sm"
-                    disabled={edits.addBlocked !== null}
-                    onClick={edits.onAddSetup}
+                    disabled={addBlocked !== null}
+                    onClick={onAddSetup}
                   >
-                    {aiming ? 'Cancel' : 'Add folder'}
+                    {aiming ? 'Cancel' : 'Add setup'}
                   </Button>
                 </span>
               </Tooltip>

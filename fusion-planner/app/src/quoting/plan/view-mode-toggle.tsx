@@ -18,7 +18,12 @@ export const ViewModeToggle: FC<ViewModeToggleProps> = ({ mode, modes, onChoose 
     aria-label="Part view"
     size="md"
     value={mode}
-    onValueChange={(value) => onChoose(value as ViewMode)}
+    onValueChange={(value) => {
+      const chosen = modes.find((each) => each === value)
+      if (chosen !== undefined) {
+        onChoose(chosen)
+      }
+    }}
     className="shadow-sm"
   >
     {modes.map((each) => (

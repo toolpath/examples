@@ -8,27 +8,51 @@ const RED = 0xb91c1c
 const ORANGE = 0xea580c
 const YELLOW = 0xfde047
 
-const folder = (id: string, directionIndex: number, tags: Array<string>): PlanSetupView => ({
+/** A setup or frame listing `tags` from one direction — none, a 3+2 setup's — and its frames. */
+const view = (
+  id: string,
+  name: string,
+  parentId: string | null,
+  directionIndex: number,
+  tags: Array<string>,
+  frames: Array<PlanSetupView> = [],
+): PlanSetupView => ({
   id,
-  name: id.toUpperCase(),
+  name,
   process: '3axis',
-  orientations: [
-    {
-      id: `${id}-o`,
-      direction: { x: 0, y: 0, z: 1 },
-      directionIndex,
-      features: tags.map((tag) => ({ tag, label: 'Hole' })),
-    },
-  ],
-  depth: 0,
-  setupId: id,
-  parentId: null,
-  orientation: false,
-  isFrame: true,
-  groups: [],
+  orientations:
+    tags.length > 0
+      ? [
+          {
+            id: `${id}-o`,
+            direction: { x: 0, y: 0, z: 1 },
+            directionIndex,
+            features: tags.map((tag) => ({ tag, label: 'Hole' })),
+          },
+        ]
+      : [],
+  depth: parentId ? 1 : 0,
+  setupId: parentId ?? id,
+  parentId,
+  isFrame: parentId !== null,
+  frames,
 })
 
-const SETUPS = [folder('a', 2, ['H1', 'H2']), folder('b', 4, ['H2', 'P1'])]
+/** A 3 axis setup `a` and a 3+2 setup `b` of two frames. */
+const SETUPS = [
+  view('a', 'A', null, 2, ['H1', 'H2']),
+  {
+    ...view(
+      'b',
+      'B',
+      null,
+      4,
+      [],
+      [view('b1', 'Frame 1', 'b', 4, ['H2', 'P1']), view('b2', 'Frame 2', 'b', 1, ['N1'])],
+    ),
+    process: '3+2' as const,
+  },
+]
 
 const flag = (key: string, overrides: Partial<DfmFlag> = {}): DfmFlag => ({
   key,
@@ -42,18 +66,18 @@ const flag = (key: string, overrides: Partial<DfmFlag> = {}): DfmFlag => ({
 })
 
 describe('featureHomes', () => {
-  it('finds the first folder a feature is pinned in, and none for one pinned nowhere', () => {
+  it('finds the first place a feature is assigned, and none for one assigned nowhere', () => {
     const homes = featureHomes(SETUPS)
     // With the tag as the plan spells it, which the report may spell otherwise.
     expect(homes.get('h2')).toEqual({ id: 'a', name: 'A', tag: 'H2' })
-    expect(homes.get('p1')?.id).toBe('b')
+    expect(homes.get('p1')?.id).toBe('b1')
     expect(homes.has('x9')).toBe(false)
   })
 
-  it('names a folder inside another by its path', () => {
-    const inner = { ...folder('c', 2, ['N1']), parentId: 'a' }
-    const homes = featureHomes([{ ...folder('a', 2, []), groups: [inner] }])
-    expect(homes.get('n1')).toEqual({ id: 'c', name: 'A › C', tag: 'N1' })
+  it('names a 3 axis setup by its name, and a 3+2 setup’s frame by its path', () => {
+    const homes = featureHomes(SETUPS)
+    expect(homes.get('h1')).toEqual({ id: 'a', name: 'A', tag: 'H1' })
+    expect(homes.get('n1')).toEqual({ id: 'b2', name: 'B › Frame 2', tag: 'N1' })
   })
 })
 

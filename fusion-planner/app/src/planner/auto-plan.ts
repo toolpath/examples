@@ -3,9 +3,11 @@ import {
   matchDirection,
   type PlanDirection,
   type PlannedSetup,
+  type Workholding,
 } from '@toolpath/plan'
 
 import type { PlanFiles } from '../backend/types'
+import { MACHINE_ID } from './engine-defaults'
 
 /*
   Toolpath's own plan of a part: made with nothing stated, its folders all Toolpath's. Auto plan and
@@ -37,16 +39,23 @@ export const requestKeyOf = (
   return stableStringify(settings)
 }
 
-/** The user's setups as folders to state: each facing its way, empty. */
+/**
+ * The user's setups as folders to state: each facing its way, empty, held by `workholding` on the
+ * add-in's machine and the part's crib (none: the request's).
+ */
 export const seedFoldersOf = (
   seeds: ReadonlyArray<{ name: string; direction: PlanDirection }>,
+  workholding: Workholding,
 ): Array<DraftSetup> =>
   seeds.map((seed, at) => ({
     id: `seed-${at}`,
     name: seed.name,
     direction: seed.direction,
+    machineProfileId: MACHINE_ID,
+    toolCrib: [],
+    workholding,
+    process: '3axis',
     features: [],
-    groups: [],
   }))
 
 const faces = (direction: PlanDirection, planned: PlannedSetup): boolean => {

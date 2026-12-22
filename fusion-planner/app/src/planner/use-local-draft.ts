@@ -1,4 +1,4 @@
-import type { DraftAction, DraftFacts, PlanRules } from '@toolpath/plan'
+import type { DraftAction, DraftDefaults, DraftFacts, PlanRules } from '@toolpath/plan'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { backend } from '../backend/backend'
@@ -11,7 +11,8 @@ import {
   quotingPlan,
 } from '../quoting/plan/intent-session'
 import type { Intent, PartInputsHeld, PlanDraft } from '../quoting/plan/plan-draft'
-import { nameFolder, refusalText } from '../quoting/plan/plan-words'
+import { NO_DEFAULTS } from '../quoting/plan/part-rules'
+import { refusalText } from '../quoting/plan/plan-words'
 import type { EditPlanResult } from '../quoting/plan/use-plan-draft'
 import type { Workholding } from './engine-defaults'
 import { applyIntent, parseStoredDraft, type SetupMode, type StoredDraft } from './local-draft'
@@ -24,7 +25,7 @@ import { applyIntent, parseStoredDraft, type SetupMode, type StoredDraft } from 
   requested from.
 */
 
-const NO_PART: PlanRules = { kernel: null, regionsOf: () => [], nameGroup: nameFolder }
+const NO_PART: PlanRules = { kernel: null, regionsOf: () => [], defaults: NO_DEFAULTS }
 
 const NO_FACTS: DraftFacts = { replaced: [], unmarked: [], unassigned: [], added: false }
 
@@ -46,7 +47,13 @@ type StockBody = NonNullable<StoredDraft['stock']>
 export interface EditOptions {
   /** Edits with the same key, one after another, are one step for Undo. */
   coalesce?: string
+  /** The name of the machine a `setMachine` chooses: its refusal names it. */
+  machine?: string
 }
+
+/** An edit's `coalesce` run, as a session event carries it: left out where there is none. */
+const coalesceOf = ({ coalesce }: EditOptions): { coalesce?: string } =>
+  coalesce === undefined ? {} : { coalesce }
 
 export interface LocalDraft {
   /** The draft as edited, with the saved draft's stamps. */
@@ -90,12 +97,15 @@ export interface LocalDraft {
 
 /**
  * The draft of part `key`, from what its cache keeps (`stored`, `draft.json` as read), edited by the
- * part's `rules` (null while its model is read: then only its inputs are edited).
+ * part's `rules` (null while its model is read: then only its inputs are edited). A setup added
+ * first is made with `defaultsFor` the draft's inputs as they stand (`PlanRules.defaults`), read as
+ * each edit is made; left out, the rules' own.
  */
 export const useLocalDraft = (
   key: string,
   stored: unknown,
   rules: PlanRules | null,
+  defaultsFor?: (inputs: PartInputsHeld) => DraftDefaults,
 ): LocalDraft => {
   const [held, setHeldState] = useState<Held>(() => {
     const kept = parseStoredDraft(stored)
@@ -117,6 +127,8 @@ export const useLocalDraft = (
   }, [])
   const rulesNow = useRef(rules)
   rulesNow.current = rules
+  const defaultsNow = useRef(defaultsFor)
+  defaultsNow.current = defaultsFor
 
   const unsaved = quotingPlan.hasEdits(held.session)
 
@@ -157,7 +169,9 @@ export const useLocalDraft = (
       if (!partRules && event.type === 'action') {
         return null
       }
-      const session = quotingPlan.update(current.session, event, partRules ?? NO_PART)
+      const defaults = defaultsNow.current?.(current.session.draft.inputs)
+      const withDefaults = partRules && defaults ? { ...partRules, defaults } : partRules
+      const session = quotingPlan.update(current.session, event, withDefaults ?? NO_PART)
       const next = { ...current, session }
       if (session.draft !== current.session.draft) {
         setHeld(next)
@@ -175,13 +189,19 @@ export const useLocalDraft = (
       const current = latest.current
       const before = current.session.draft
       const chosen = typeof action === 'function' ? action({ ...current.saved, ...before }) : action
-      const next = send({ type: 'action', action: chosen, coalesce: options.coalesce })
+      const next = send({ type: 'action', action: chosen, ...coalesceOf(options) })
       if (!next) {
         return null
       }
       const { session } = next
       return session.refused !== null
-        ? { refused: refusalText(session.refused) }
+        ? {
+            refused: refusalText(session.refused, {
+              machine: options.machine,
+              setups: before.setups,
+              maxTiltOf: rulesNow.current?.maxTiltOf,
+            }),
+          }
         : { before, after: session.draft, facts: session.facts ?? NO_FACTS }
     },
     [send],
@@ -189,7 +209,7 @@ export const useLocalDraft = (
 
   const editInputs = useCallback(
     (inputs: PartInputsHeld, options: EditOptions = {}) =>
-      send({ type: 'editFields', change: () => ({ inputs }), coalesce: options.coalesce }) !== null,
+      send({ type: 'editFields', change: () => ({ inputs }), ...coalesceOf(options) }) !== null,
     [send],
   )
 
@@ -197,8 +217,8 @@ export const useLocalDraft = (
     (change: (splits: ReadonlyArray<HoleSplit>) => Array<HoleSplit>, options: EditOptions = {}) =>
       send({
         type: 'editFields',
-        change: (draft) => ({ holeSplits: change(draft.holeSplits ?? []) }),
-        coalesce: options.coalesce,
+        change: (draft) => ({ holeSplits: change(draft.holeSplits) }),
+        ...coalesceOf(options),
       }) !== null,
     [send],
   )

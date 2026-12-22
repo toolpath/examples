@@ -7,6 +7,7 @@ import {
   type SessionEvent,
   type SessionRules,
   startSession,
+  withFrames,
 } from '@toolpath/plan'
 import { sameStock } from '@toolpath/quoting/inputs'
 
@@ -22,12 +23,12 @@ import type { Intent, PartInputsHeld, PlanDraft } from './plan-draft'
 /** The setups, done faces and inputs alone: a draft's save stamps are left out of the session. */
 export const intentOf = (draft: Intent): Intent => ({
   setups: draft.setups,
+  mayAddSetups: draft.mayAddSetups,
   done: draft.done,
   doneKernel: draft.doneKernel,
-  additionalDirections: draft.additionalDirections ?? null,
   threads: draft.threads ?? [],
   inputs: draft.inputs,
-  holeSplits: draft.holeSplits ?? [],
+  holeSplits: draft.holeSplits,
 })
 
 /**
@@ -46,15 +47,16 @@ const sameInputs = (a: PartInputsHeld, b: PartInputsHeld): boolean =>
 
 /**
  * Whether two intents are the same plan: compared as written, but with each object's keys in order,
- * so a group rebuilt with its fields in another order is still the same group.
+ * so a setup or frame rebuilt with its fields in another order is still the same one.
  */
 export const sameIntent = (a: Intent, b: Intent): boolean =>
   a.doneKernel === b.doneKernel &&
-  sameJson(a.additionalDirections ?? null, b.additionalDirections ?? null) &&
-  (a.setups === b.setups || sameJson(a.setups, b.setups)) &&
+  a.mayAddSetups === b.mayAddSetups &&
+  // A 3+2 setup stored before frames were reads as its frames read from its features (`withFrames`).
+  (a.setups === b.setups || sameJson(a.setups.map(withFrames), b.setups.map(withFrames))) &&
   (a.done === b.done || sameJson(a.done, b.done)) &&
   sameJson(a.threads ?? [], b.threads ?? []) &&
-  sameJson(a.holeSplits ?? [], b.holeSplits ?? []) &&
+  sameJson(a.holeSplits, b.holeSplits) &&
   sameInputs(a.inputs, b.inputs)
 
 /**
@@ -103,7 +105,10 @@ export type IntentEvent = SessionEvent<Intent>
 export const quotingPlan = {
   /** A session on the plan as saved, at its save version, with `draft` — edits kept from before a reload — if any. */
   start: (saved: PlanDraft, draft?: Intent | null): IntentSession =>
-    startSession(intentOf(saved), { draft: draft ?? undefined, version: saved.version }),
+    startSession(intentOf(saved), {
+      ...(draft === null || draft === undefined ? {} : { draft }),
+      version: saved.version,
+    }),
 
   /** The session after `event` (`nextSession`, with the app's rules). */
   update: (session: IntentSession, event: IntentEvent, rules: IntentRules): IntentSession =>

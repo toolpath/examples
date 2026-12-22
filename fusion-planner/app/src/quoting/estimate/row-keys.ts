@@ -45,8 +45,8 @@ export const rowKeyAction = (key: string, row: FocusedRow): RowKeyAction | null 
 const FOLDED_GROUPS = new Set(['group:materials', 'group:setup-charges', 'group:other'])
 
 /**
- * Whether a row with lines under it starts closed: a machining folder — a setup, or a 3+1 / 3+2 hold
- * of setups, under Machining Time — does, and so does each top-level group but Machining Time. A row a person has opened or closed is theirs from then on (`isCollapsed`).
+ * Whether a row with lines under it starts closed: a machining folder — a setup, or a 3+2 hold of
+ * its tilts, under Machining Time — does, and so does each top-level group but Machining Time. A row a person has opened or closed is theirs from then on (`isCollapsed`).
  */
 export const startsCollapsed = (
   line: { type: string; parentSourceKey?: string | null; sourceKey?: string },

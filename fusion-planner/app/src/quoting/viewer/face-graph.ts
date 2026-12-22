@@ -119,7 +119,7 @@ export const faceGraphOf = (
   position: MeshPositions,
 ): FaceGraph => {
   const kept = made.get(mesh)
-  if (kept && kept.regions === regions) {
+  if (kept?.regions === regions) {
     return kept.graph
   }
   const graph = faceGraph(regions, position)

@@ -68,7 +68,7 @@ describe('why a feature is left: its reason and its own words', () => {
   const said = (
     why: Parameters<typeof notMachinedReason>[0]['why'],
     causes: ReturnType<typeof causesOf> = [],
-    of: Parameters<typeof notMachinedReason>[0]['flag'] = undefined,
+    of?: Parameters<typeof notMachinedReason>[0]['flag'],
   ) => {
     const reason = notMachinedReason({ why, flag: of, causes })
     return { reason, detail: notMachinedDetail({ reason, why, flag: of, causes }) }
@@ -223,7 +223,7 @@ describe('notMachinedAdvice', () => {
       'Folder 2 faces its way: pin it there to plan it.',
     )
     expect(notMachinedAdvice({ ...base, why: leftOut, mayAddFolders: false })).toBe(
-      'No folder faces Top, and Toolpath may only use your folders: add a folder facing Top, or let Toolpath add folders.',
+      'No frame faces Top, and Toolpath may only use your setups: add a setup facing Top, or turn on Toolpath may add setups.',
     )
     expect(notMachinedAdvice({ ...base, why: leftOut })).toBe(
       'Toolpath could machine it from Top but left it out: pin it there to plan it.',

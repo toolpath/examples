@@ -1,5 +1,6 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState, type FC } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { dragTo, layOutRows, waitOutClickBlock } from './drag-test-support'
 import {
@@ -14,9 +15,11 @@ import {
   type PlanEdits,
   type RowKey,
 } from './plan-tree'
-import type { PlanSetupView } from '@toolpath/plan'
+import { frameIdOf, type DraftSetup, type PlanPart, type PlanSetupView } from '@toolpath/plan'
+import { draftView } from '@toolpath/plan/parts'
+import { Menu } from '@toolpath/ui'
 import { DIRECTION_COLORS, directionColor } from '@toolpath/viewer'
-import { PART_ROW } from './tree-rows'
+import { PART_ROW, treeSummaries } from './tree-rows'
 import '../../test/helpers/ui-matchers'
 
 const up = { x: 0, y: 0, z: 1 }
@@ -39,22 +42,17 @@ const folder = (overrides: Partial<PlanSetupView> = {}): PlanSetupView => ({
   depth: 0,
   setupId: 's-top',
   parentId: null,
-  orientation: false,
-  isFrame: true,
-  groups: [],
+  isFrame: false,
+  frames: [],
   ...overrides,
 })
 
 const edits: PlanEdits = {
-  onAddSetup: vi.fn(),
-  addingSetup: false,
-  addBlocked: null,
   onRemove: vi.fn(),
   onRemoveAll: vi.fn(),
-  onAddFolder: vi.fn(),
   onMove: vi.fn(),
   onDrop: vi.fn(),
-  dropRefusal: () => null,
+  dropCheck: () => null,
   onRename: vi.fn(),
   onRecolor: vi.fn(),
   onTakeOut: vi.fn(),
@@ -103,6 +101,35 @@ describe('parseRowKey', () => {
 })
 
 describe('PlanTree', () => {
+  it('gives the part’s row no menu with no setups and no actions of its own', () => {
+    renderTree([])
+    expect(screen.queryByRole('button', { name: 'Actions for Bracket' })).toBeNull()
+  })
+
+  it('offers the part’s own actions with no setups, with no divider', async () => {
+    render(
+      <PlanTree
+        partName="Bracket"
+        setups={[]}
+        openId={PART_ROW}
+        selection={null}
+        colorOf={() => 0x3366ff}
+        onOpenPart={vi.fn()}
+        onOpen={vi.fn()}
+        onSelect={vi.fn()}
+        picked={new Set()}
+        onPick={vi.fn()}
+        edits={edits}
+        partActions={<Menu.Item onClick={vi.fn()}>Unmark</Menu.Item>}
+      />,
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Actions for Bracket' }))
+    expect(await screen.findByRole('menuitem', { name: 'Unmark' })).toBeInTheDocument()
+    expect(screen.queryByRole('separator')).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: 'Delete all setups' })).toBeNull()
+  })
+
   it('offers Take … out on every row: each is a pin', async () => {
     renderTree([folder()])
     const takeOut = within(rowOf('Hole B')).getByRole('button', { name: 'Take Hole B out' })
@@ -150,7 +177,7 @@ describe('PlanTree', () => {
 
     it('picks from the clicked row to each Shift-clicked row, not on from the last', async () => {
       const { onPick } = renderPicking([
-        folder({ orientations: [{ ...folder().orientations[0], features }] }),
+        folder({ orientations: [{ ...folder().orientations[0]!, features }] }),
       ])
       const user = userEvent.setup()
       await user.click(screen.getByRole('button', { name: 'Feature A' }))
@@ -187,7 +214,7 @@ describe('PlanTree', () => {
       folder({
         orientations: [
           {
-            ...folder().orientations[0],
+            ...folder().orientations[0]!,
             features: [
               hole('h1', 6),
               { tag: 'p', label: 'Pocket A', type: 'pocket' },
@@ -215,7 +242,7 @@ describe('PlanTree', () => {
 
     it('numbers each row in the type it is listed under, smallest holes first', () => {
       renderTree([grouped()])
-      const numberOf = (label: string) => rowOf(label).textContent?.replace(label, '')
+      const numberOf = (label: string) => rowOf(label).textContent.replace(label, '')
       expect(numberOf(three)).toBe('1')
       expect(numberOf(sixes)).toBe('2')
       expect(numberOf('Pocket A')).toBe('1')
@@ -364,7 +391,7 @@ describe('PlanTree', () => {
       const unread = folder({
         orientations: [
           {
-            ...folder().orientations[0],
+            ...folder().orientations[0]!,
             features: [hole('h1', 6, false), hole('h3', 6, false)],
           },
         ],
@@ -395,7 +422,7 @@ describe('PlanTree', () => {
       folder({
         orientations: [
           {
-            ...folder().orientations[0],
+            ...folder().orientations[0]!,
             features: [shaped('h1'), { tag: 'p', label: 'Pocket A', type: 'pocket' }, shaped('H3')],
           },
         ],
@@ -438,6 +465,24 @@ describe('PlanTree', () => {
     fireEvent.pointerEnter(row)
     fireEvent.pointerLeave(document.querySelector('[data-plan-tree]')!)
     expect(onHoverFolder).toHaveBeenLastCalledWith(null)
+  })
+
+  it('keeps the keys on a row its click presses, and never takes them from its other controls', () => {
+    renderTree(twoFolders())
+    const top = screen.getByRole('button', { name: 'Top' })
+    // A browser that focuses no button it clicks (Safari) still leaves the row with the keys.
+    fireEvent.click(top)
+    expect(document.activeElement).toBe(top)
+    for (const name of ['Colour of Side', 'Actions for Side', 'Expand Side']) {
+      const control = screen.getByRole('button', { name })
+      control.focus()
+      fireEvent.click(control)
+      expect(document.activeElement).not.toBe(screen.getByRole('button', { name: 'Side' }))
+    }
+    fireEvent.doubleClick(screen.getByRole('button', { name: 'Side' }))
+    const rename = screen.getByRole('textbox')
+    fireEvent.click(rename)
+    expect(document.activeElement).toBe(rename)
   })
 
   describe('folder colour', () => {
@@ -495,7 +540,7 @@ describe('PlanTree', () => {
           setups={[folder(), side]}
           openId="s-top"
           selection={null}
-          colorOf={(orientation) => directionColor(orientation.directionIndex)}
+          colorOf={(view) => directionColor(view.orientations[0]!.directionIndex)}
           onOpenPart={vi.fn()}
           onOpen={vi.fn()}
           onSelect={vi.fn()}
@@ -512,8 +557,63 @@ describe('PlanTree', () => {
       ).toBe('true')
       expect(screen.getByRole('button', { name: 'Colour #db2777' })).toBeTruthy()
       await user.click(
-        screen.getByRole('button', { name: 'Colour #a3e635, used by another direction' }),
+        screen.getByRole('button', { name: 'Colour #a3e635, used by another setup or frame' }),
       )
+      expect(edits.onRecolor).toHaveBeenLastCalledWith('s-top', 0xa3e635)
+    })
+
+    it('offers a frame’s colour on its row, as a setup’s, by the same picker', async () => {
+      const frame = folder({
+        id: 'f-side',
+        name: 'Frame 1',
+        process: '3+2',
+        orientations: [
+          {
+            id: 'f-side-0',
+            direction: { x: 1, y: 0, z: 0 },
+            directionIndex: 1,
+            features: [{ tag: 'a', label: 'Pocket A' }],
+          },
+        ],
+        depth: 1,
+        parentId: 's-top',
+        isFrame: true,
+      })
+      const tilting = folder({ process: '3+2', orientations: [], frames: [frame] })
+      // As the page reads it: a colour of its own for the setup and for the frame.
+      const colorOf = (view: PlanSetupView) => (view.isFrame ? 0x4338ca : 0x3b82f6)
+      vi.mocked(edits.onRecolor).mockClear()
+      render(
+        <PlanTree
+          partName="Bracket"
+          setups={[tilting]}
+          openId="s-top"
+          selection={null}
+          colorOf={colorOf}
+          onOpenPart={vi.fn()}
+          onOpen={vi.fn()}
+          onSelect={vi.fn()}
+          picked={new Set()}
+          onPick={vi.fn()}
+          edits={edits}
+        />,
+      )
+      const glyph = document
+        .querySelector('[data-folder-row="f-side"]')!
+        .querySelector<SVGElement>('svg[style]')!
+      expect(glyph.style.color).toBe('rgb(67, 56, 202)')
+      const user = userEvent.setup()
+      await user.click(screen.getByRole('button', { name: 'Colour of Frame 1' }))
+      // Its own pressed; the setup's marked as another row's.
+      expect(
+        screen.getByRole('button', { name: 'Colour #4338ca' }).getAttribute('aria-pressed'),
+      ).toBe('true')
+      await user.click(
+        screen.getByRole('button', { name: 'Colour #3b82f6, used by another setup or frame' }),
+      )
+      expect(edits.onRecolor).toHaveBeenLastCalledWith('f-side', 0x3b82f6)
+      await user.click(screen.getByRole('button', { name: 'Colour of Top' }))
+      await user.click(screen.getByRole('button', { name: 'Colour #a3e635' }))
       expect(edits.onRecolor).toHaveBeenLastCalledWith('s-top', 0xa3e635)
     })
 
@@ -547,7 +647,7 @@ describe('PlanTree', () => {
     render(
       <PlanTree
         partName="Bracket"
-        setups={[folder({ groups: [inner] })]}
+        setups={[folder({ frames: [inner] })]}
         openId={PART_ROW}
         selection={{ setupId: 's-inner', tag: 'n' }}
         colorOf={() => 0x3366ff}
@@ -562,17 +662,20 @@ describe('PlanTree', () => {
   })
 
   it('says an empty read-only setup has nothing in it yet', () => {
-    renderTree([folder({ orientations: [{ ...folder().orientations[0], features: [] }] })], false)
+    renderTree(
+      [folder({ depth: 1, orientations: [{ ...folder().orientations[0]!, features: [] }] })],
+      false,
+    )
     expect(screen.getByText('Nothing here yet')).toBeTruthy()
   })
 
-  it('says an empty folder has nothing yet, but not one holding folders: it has no region tools', () => {
-    const own = { ...folder().orientations[0], features: [] }
+  it('says an empty setup has nothing yet, but not one holding frames', () => {
+    const own = { ...folder().orientations[0]!, features: [] }
     const empty = renderTree([folder({ orientations: [own] })])
     expect(screen.getByText('Nothing here yet')).toBeTruthy()
     empty.unmount()
     const inner = folder({ id: 's-inner', name: 'Inner', parentId: 's-top', depth: 1 })
-    const parent = folder({ orientations: [own], groups: [inner] })
+    const parent = folder({ orientations: [own], frames: [inner] })
     const holding = renderTree([parent])
     expect(screen.queryByText(/^Nothing here yet/)).toBeNull()
     holding.unmount()
@@ -805,7 +908,7 @@ describe('PlanTree', () => {
 
     it('drops a feature’s row into the folder under the middle of the pointer', async () => {
       renderTree(twoFolders())
-      await dragTo(screen.getAllByRole('button', { name: 'Pocket A' })[0], 5, { y: 115 })
+      await dragTo(screen.getAllByRole('button', { name: 'Pocket A' })[0]!, 5, { y: 115 })
       expect(edits.onDrop).toHaveBeenCalledWith(
         [{ kind: 'row', setupId: 's-top', tag: 'a', name: 'Pocket A' }],
         {
@@ -883,6 +986,114 @@ describe('PlanTree', () => {
       expect(edits.onDrop).not.toHaveBeenCalled()
     })
 
+    describe('onto a 3+2 setup’s row', () => {
+      /** Top 3+2, with one frame; Side 3 axis. */
+      const tilted = () => {
+        const top = folder({ process: '3+2' })
+        return [
+          { ...top, frames: [{ ...top, id: frameIdOf('s-top', up), isFrame: true, depth: 1 }] },
+          folder({ id: 's-side', name: 'Side', setupId: 's-side' }),
+        ]
+      }
+      /** Side carried and held over `y`, not let go. */
+      const holdSideAt = async (y: number) => {
+        const side = screen.getByRole('button', { name: 'Side' })
+        await act(async () => {
+          fireEvent.mouseDown(side, { button: 0, clientX: 10, clientY: 115 })
+        })
+        await act(async () => {
+          fireEvent.mouseMove(document, { clientX: 10, clientY: 123 })
+        })
+        await act(async () => {
+          fireEvent.mouseMove(document, { clientX: 10, clientY: y })
+        })
+      }
+      const letGo = async (y: number) => {
+        await act(async () => {
+          fireEvent.mouseUp(document, { clientX: 10, clientY: y })
+        })
+        await waitOutClickBlock()
+      }
+      const topRow = () => document.querySelector<HTMLElement>('[data-folder-row="s-top"]')!
+
+      it('says on the row what the drop adds, as the page checks it, and drops it there', async () => {
+        const dropCheck = vi.fn(() => ({ joins: 'Add as Frame 2' }))
+        render(
+          <PlanTree
+            partName="Bracket"
+            setups={tilted()}
+            openId="s-top"
+            selection={null}
+            colorOf={() => 0x3366ff}
+            onOpenPart={vi.fn()}
+            onOpen={vi.fn()}
+            onSelect={vi.fn()}
+            picked={new Set()}
+            onPick={vi.fn()}
+            edits={{ ...edits, dropCheck }}
+          />,
+        )
+        await holdSideAt(15)
+        expect(topRow()).toHaveTextContent('Add as Frame 2')
+        // Kept whole, as the row's summary is not: the name gives way before it. Capped, so an
+        // "Add to" with a long name is cut and the row's ⋯ stays in the row.
+        const joins = within(topRow()).getByText('Add as Frame 2')
+        expect(joins).toHaveClass('shrink-0', 'max-w-[70%]', 'truncate')
+        expect(joins).not.toHaveClass('shrink-[1000000]')
+        expect(dropCheck).toHaveBeenLastCalledWith(
+          [{ kind: 'folder', id: 's-side', name: 'Side' }],
+          { id: 's-top', zone: 'inside' },
+        )
+        await letGo(15)
+        expect(edits.onDrop).toHaveBeenLastCalledWith(
+          [{ kind: 'folder', id: 's-side', name: 'Side' }],
+          { id: 's-top', zone: 'inside' },
+        )
+        expect(topRow()).not.toHaveTextContent('Add as Frame')
+      })
+
+      it('says why on the row where the drop is refused', async () => {
+        render(
+          <PlanTree
+            partName="Bracket"
+            setups={tilted()}
+            openId="s-top"
+            selection={null}
+            colorOf={() => 0x3366ff}
+            onOpenPart={vi.fn()}
+            onOpen={vi.fn()}
+            onSelect={vi.fn()}
+            picked={new Set()}
+            onPick={vi.fn()}
+            edits={{ ...edits, dropCheck: () => ({ refused: 'Top can’t reach −Z.' }) }}
+          />,
+        )
+        await holdSideAt(15)
+        const why = within(topRow()).getByText('Top can’t reach −Z.')
+        expect(why).toHaveClass('text-danger')
+        expect(topRow()).not.toHaveTextContent('Add as Frame')
+        await letGo(15)
+      })
+
+      it('still sorts it between rows, and never onto a 3 axis setup’s row', async () => {
+        renderTree(tilted())
+        // Its top quarter is a gap: a place among the setups.
+        await dragTo(screen.getByRole('button', { name: 'Side' }), 115, { y: 2 })
+        expect(edits.onDrop).toHaveBeenLastCalledWith(
+          [{ kind: 'folder', id: 's-side', name: 'Side' }],
+          expect.objectContaining({ zone: 'before' }),
+        )
+        vi.mocked(edits.onDrop).mockClear()
+        cleanup()
+        renderTree(twoFolders())
+        await dragTo(screen.getByRole('button', { name: 'Side' }), 115, { y: 15 })
+        expect(edits.onDrop).toHaveBeenLastCalledWith(
+          [{ kind: 'folder', id: 's-side', name: 'Side' }],
+          { id: 's-top', zone: 'before' },
+        )
+      })
+    })
+
     it('cancels a drag on Escape without the page taking the key as well', async () => {
       const page = vi.fn((event: KeyboardEvent) => event.defaultPrevented)
       window.addEventListener('keydown', page)
@@ -957,6 +1168,74 @@ describe('PartGroupBlock, its rows', () => {
   })
 })
 
+/** Two folders that Alt with an arrow really moves, as the page does: the row is drawn again. */
+const MovingFolders: FC = () => {
+  const [setups, setSetups] = useState(twoFolders)
+  const onMove = (setupId: string, by: number) =>
+    setSetups((current) => {
+      const at = current.findIndex((setup) => setup.id === setupId)
+      const moved = [...current]
+      const [row] = moved.splice(at, 1)
+      moved.splice(at + by, 0, row!)
+      return moved
+    })
+  return (
+    <PlanTree
+      partName="Bracket"
+      setups={setups}
+      openId="s-top"
+      selection={null}
+      colorOf={() => 0x3366ff}
+      onOpenPart={vi.fn()}
+      onOpen={vi.fn()}
+      onSelect={vi.fn()}
+      picked={new Set()}
+      onPick={vi.fn()}
+      edits={{ ...edits, onMove }}
+    />
+  )
+}
+
+describe('PlanTree, renaming a folder', () => {
+  it('focuses the name field it opens, and saves the name as it is left', () => {
+    vi.mocked(edits.onRename).mockClear()
+    renderTree(twoFolders())
+    fireEvent.doubleClick(screen.getByRole('button', { name: 'Side' }))
+
+    const field = screen.getByRole('textbox', { name: 'Rename Side' })
+    expect(document.activeElement).toBe(field)
+    fireEvent.change(field, { target: { value: 'Left' } })
+    fireEvent.blur(field)
+    expect(edits.onRename).toHaveBeenCalledWith('s-side', 'Left')
+  })
+})
+
+describe('PlanTree, moving a folder from the keyboard', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('keeps the moved folder’s row the one with the keys, in its new place', () => {
+    render(<MovingFolders />)
+    const frames: Array<FrameRequestCallback> = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((frame) => {
+      frames.push(frame)
+      return frames.length
+    })
+    const top = screen.getByRole('button', { name: 'Top' })
+    top.focus()
+
+    fireEvent.keyDown(top, { key: 'ArrowDown', altKey: true })
+
+    const rows = screen.getAllByRole('button', { name: /^(Top|Side)$/ })
+    expect(rows.map((row) => row.textContent)).toEqual(['Side', 'Top'])
+    // A browser lets go of a focused row React moves; jsdom keeps it, so it is let go of here.
+    top.blur()
+    act(() => frames.forEach((frame) => frame(0)))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Top' }))
+  })
+})
+
 describe('PartGroupBlock, Not machined', () => {
   it('names a reason’s features on its tooltip, alike ones counted, dozens cut to a few lines', async () => {
     const holes = Array.from({ length: 24 }, () => 'Blind hole ⌀3 mm, 9 mm deep')
@@ -1003,12 +1282,174 @@ describe('PartGroupBlock, Not machined', () => {
     await userEvent.setup().hover(screen.getByRole('button', { name: 'Expand Toolpath Decides' }))
     expect(
       await screen.findByText(
-        'Choose what to leave to Toolpath, out of every folder.',
+        'Choose what to leave to Toolpath, out of every frame.',
         {},
         {
           timeout: 2000,
         },
       ),
     ).toBeInTheDocument()
+  })
+})
+
+describe('PlanTree, setups and frames', () => {
+  const side = { x: 1, y: 0, z: 0 }
+  const setups: Array<DraftSetup> = [
+    {
+      id: 'top',
+      name: 'Top',
+      machineProfileId: 'dmu',
+      toolCrib: [],
+      workholding: 'syntheticVise',
+      process: '3axis',
+      direction: up,
+      features: [{ tag: 'a' }],
+    },
+    {
+      id: 'end',
+      name: 'On end',
+      machineProfileId: 'dmu',
+      toolCrib: [],
+      workholding: 'syntheticVise',
+      process: '3+2',
+      direction: side,
+      features: [{ tag: 'b', direction: up }],
+    },
+    {
+      id: 'empty',
+      name: 'Empty',
+      machineProfileId: 'dmu',
+      toolCrib: [],
+      workholding: 'syntheticVise',
+      process: '3+2',
+      direction: { x: 0, y: 1, z: 0 },
+      features: [],
+    },
+  ]
+  const tilted = frameIdOf('end', up)
+  const part: PlanPart = {
+    directionIndex: () => 0,
+    featureLabel: (tag) => (tag === 'a' ? 'Pocket A' : 'Hole B'),
+  }
+  const rows = draftView({ setups }, part)
+  const summaries = treeSummaries(setups, { machine: () => 'DMU 50' })
+  const tree = (openId = 'top') =>
+    render(
+      <PlanTree
+        partName="Bracket"
+        partSummary="Flat bar · Aluminium"
+        setups={rows}
+        summaries={summaries}
+        openId={openId}
+        selection={null}
+        colorOf={() => 0x3366ff}
+        onOpenPart={vi.fn()}
+        onOpen={vi.fn()}
+        onSelect={vi.fn()}
+        picked={new Set()}
+        onPick={vi.fn()}
+        edits={edits}
+      />,
+    )
+  const rowNamed = (name: string) =>
+    screen.getByRole('button', { name }).closest('[data-folder-row]') as HTMLElement
+
+  it('lists the part, its setups and a 3+2 setup’s frames, each with its summary', () => {
+    tree(tilted)
+    expect(screen.getByText('Flat bar · Aluminium')).toBeInTheDocument()
+    expect(within(rowNamed('Top')).getByText('DMU 50 · Vise')).toBeInTheDocument()
+    expect(within(rowNamed('On end')).getByText('DMU 50 · Vise · 3+2')).toBeInTheDocument()
+    expect(within(rowNamed('Frame 1')).getByText('1 feature')).toBeInTheDocument()
+    // A 3+2 setup of no features has no frame rows.
+    expect(screen.getAllByRole('button', { name: /^Frame / })).toHaveLength(1)
+    // No job rows, no folders: the level is the row's.
+    expect(screen.queryByText(/\bjobs?\b/i)).not.toBeInTheDocument()
+  })
+
+  it('shows no frame under a 3 axis setup: its features list under the setup', () => {
+    tree()
+    const top = rowNamed('Top').closest('li')!
+    expect(within(top).queryByRole('button', { name: /^Frame / })).not.toBeInTheDocument()
+    expect(within(top).getByRole('button', { name: 'Pocket A' })).toBeInTheDocument()
+  })
+
+  it('neither moves nor renames a frame: its menu only deletes it', async () => {
+    tree(tilted)
+    const frame = rowNamed('Frame 1')
+    expect(within(frame).queryByRole('button', { name: 'Rename Frame 1' })).toBeNull()
+    const user = userEvent.setup()
+    await user.click(within(frame).getByRole('button', { name: 'Actions for Frame 1' }))
+    expect(await screen.findByRole('menuitem', { name: 'Delete frame' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /Rename/ })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: /Machine earlier/ })).toBeNull()
+    await user.dblClick(within(frame).getByRole('button', { name: 'Frame 1' }))
+    expect(within(frame).queryByRole('textbox')).toBeNull()
+  })
+
+  it('names a row’s menu for its level: rename, reorder or delete it', async () => {
+    tree()
+    const user = userEvent.setup()
+    await user.click(within(rowNamed('On end')).getByRole('button', { name: 'Actions for On end' }))
+    expect(await screen.findByRole('menuitem', { name: /Rename/ })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /Machine earlier/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('menuitem', { name: 'Delete setup' }))
+    expect(edits.onRemove).toHaveBeenCalledWith('end')
+  })
+
+  it('offers Delete all setups on the part’s menu, and no Add job', async () => {
+    tree()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Actions for Bracket' }))
+    expect(screen.queryByRole('menuitem', { name: 'Add job' })).not.toBeInTheDocument()
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete all setups' }))
+    expect(edits.onRemoveAll).toHaveBeenCalled()
+  })
+})
+
+describe('a 3+2 setup’s frames', () => {
+  const side = { x: 1, y: 0, z: 0 }
+  const tilted = { x: 0.5, y: 0, z: Math.sqrt(3) / 2 }
+  const frame = (name: string, direction: typeof up, directionIndex: number) =>
+    folder({
+      id: frameIdOf('s-top', direction),
+      name,
+      parentId: 's-top',
+      depth: 1,
+      isFrame: true,
+      orientations: [
+        {
+          id: frameIdOf('s-top', direction),
+          direction,
+          directionIndex,
+          features: [{ tag: `${name}-f`, label: `${name} feature` }],
+        },
+      ],
+    })
+
+  it('marks a frame of an analyzed or added direction as its analysis stands, a tilt one never', () => {
+    render(
+      <PlanTree
+        partName="Bracket"
+        setups={[
+          folder({
+            process: '3+2',
+            frames: [frame('Frame 1', side, 1), frame('Frame 2', tilted, -1)],
+          }),
+        ]}
+        openId={PART_ROW}
+        selection={null}
+        colorOf={() => 0x3366ff}
+        onOpenPart={vi.fn()}
+        onOpen={vi.fn()}
+        onSelect={vi.fn()}
+        picked={new Set()}
+        onPick={vi.fn()}
+        analysisOf={() => 'undetected'}
+        failedOf={(direction) => direction !== up}
+      />,
+    )
+    // Frame 1's direction reads failed and is marked; the tilt direction's Frame 2 is not.
+    expect(rowOf('Frame 1').querySelector('[aria-label="Analysis failed"]')).not.toBeNull()
+    expect(rowOf('Frame 2').querySelector('[aria-label="Analysis failed"]')).toBeNull()
   })
 })

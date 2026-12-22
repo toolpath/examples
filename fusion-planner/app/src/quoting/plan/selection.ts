@@ -51,8 +51,10 @@ export const treeSelectionOf = (
   }
   const folder = folders.find((each) => each.id === selected.folder)
   if (folder && listsTag(folder, tag)) {
-    const row = rowsOf(folder).find((each) => tagKey(each.tag) === tagKey(tag))!
-    return { setupId: folder.id, tag: row.tag }
+    const row = rowsOf(folder).find((each) => tagKey(each.tag) === tagKey(tag))
+    if (row) {
+      return { setupId: folder.id, tag: row.tag }
+    }
   }
   const home = homeOf(tag)
   return home ? { setupId: home.id, tag: home.tag } : null

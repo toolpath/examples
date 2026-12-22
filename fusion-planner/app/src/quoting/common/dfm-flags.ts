@@ -3,7 +3,6 @@ import {
   featureIs,
   featureMeasure as packageFeatureMeasure,
   type DfmFeature,
-  type DfmMetric as FeatureMetric,
   type FeatureSheet,
 } from '@toolpath/dfm/model'
 import {
@@ -18,7 +17,12 @@ import {
   toolIsSubject,
   type RuleMetric,
 } from '@toolpath/rules'
-import type { PartEstimateResponse, PlanAction, SyntheticTool } from '../estimate/adapter'
+import type {
+  PartEstimateResponse,
+  PlanAction,
+  PlanSetup,
+  SyntheticTool,
+} from '../estimate/adapter'
 import { operationName, planCaseOf } from '../estimate/adapter'
 import { rulesUnits, vocabularyFor, type DfmRuleRef, type DfmTarget } from './dfm-rule-sets'
 import {
@@ -68,7 +72,26 @@ export interface FeatureGeometry {
   /** A kept copy's version (`GEOMETRY_VERSION`, `server/lib/part-dfm.ts`). Absent on older ones. */
   version?: number
   features: Array<GeometryFeature>
+  /**
+   * The features of its tilt directions, apart from `features`: no rule, count or coverage reads
+   * them, only one's details. Absent on geometry kept before they were.
+   */
+  tiltFeatures?: Array<GeometryFeature>
+  /**
+   * Each feature's sheet: the report's features', then those Toolpath measured of features the
+   * report does not list, a plan's stated and trimmed ones, read as a check needs them.
+   */
   sheets: Record<string, FeatureSheet>
+  /**
+   * What Toolpath measured of features the report does not list, by lower-cased tag, as sent: what
+   * one's details read once Toolpath drops the part. Server-side only. Absent on older copies.
+   */
+  datasheets?: Record<string, unknown>
+  /**
+   * The tags Toolpath was asked of for the plan `planId` and had no datasheet for, so not asked
+   * again for that plan. Absent where none were.
+   */
+  noSheet?: { planId: string; tags: Array<string> }
   /** Every face of the part. Absent on geometry kept before faces were. */
   regions?: Array<GeometryRegion>
   /**
@@ -373,21 +396,21 @@ const dfmPartOf = (
 
 /**
  * The feature whose rules and geometry a tag is measured by. A trimmed feature (`trimmedFeatures`)
- * is measured by the report feature it borrows from (`trimmedOrigin`); where the trimming changed
- * its type, or the report lacks that feature, by itself, as its own type with no datasheet; and one
- * cut from no single feature is null, which no feature rule reads. Any other tag — one the report
- * lists too — is itself. Only the rules are read so: the flag, its tags and its time stay the
- * trimmed feature's own.
+ * that Toolpath measured has a sheet of its own, and is itself. Else it is measured by the report
+ * feature it borrows from (`trimmedOrigin`); where the trimming changed its type, or the report
+ * lacks that feature, by itself, as its own type with no datasheet; and one cut from no single
+ * feature is null, which no feature rule reads. Any other tag — one the report lists too — is
+ * itself. Only the rules are read so: the flag, its tags and its time stay the trimmed feature's own.
  */
 export const rulesTagOf = (
   times: Pick<PartEstimateResponse, 'trimmedFeatures'>,
-  geometry: Pick<FeatureGeometry, 'features'> | null,
+  geometry: (Pick<FeatureGeometry, 'features'> & Partial<Pick<FeatureGeometry, 'sheets'>>) | null,
 ): ((tag: string) => string | null) => {
   const part = dfmPartOf(geometry)
   const trimmed = trimmedByTag(times, part)
   return (tag) => {
     const feature = trimmed.get(tagKey(tag))
-    if (!feature) {
+    if (!feature || geometry?.sheets?.[tagKey(tag)]) {
       return tag
     }
     if (feature.fromFeatureTag === null) {
@@ -397,9 +420,16 @@ export const rulesTagOf = (
   }
 }
 
+/**
+ * The plan's setups, or none: the server reads stored times as this type without checking them,
+ * so an old payload can come without any.
+ */
+export const setupsOf = (times: { setups?: Array<PlanSetup> | undefined }): Array<PlanSetup> =>
+  times.setups ?? []
+
 /** Every pass in the plan, in order, each named as the Estimate names its setup and operation. */
 const passesOf = (times: PartEstimateResponse): Array<Pass> =>
-  [...(times.setups ?? [])]
+  [...setupsOf(times)]
     .sort((a, b) => a.idx - b.idx)
     .flatMap((setup, setupIndex) =>
       setup.actions.map((action, actionIndex) => {
@@ -467,7 +497,7 @@ const toolUses = (passes: ReadonlyArray<Pass>): Array<ToolUse> => {
 /** The features each setup leaves unmachined, every setup's once, as the plan spells them. */
 export const unmachinedTags = (times: PartEstimateResponse): Array<string> => {
   const seen = new Map<string, string>()
-  for (const tag of (times.setups ?? []).flatMap((setup) => setup.unmachined ?? [])) {
+  for (const tag of setupsOf(times).flatMap((setup) => setup.unmachined ?? [])) {
     seen.set(tag.toLowerCase(), seen.get(tag.toLowerCase()) ?? tag)
   }
   return [...seen.values()]
@@ -479,29 +509,54 @@ export const unmachinedTags = (times: PartEstimateResponse): Array<string> => {
 export const operationKinds = (name: string, toolFamily?: string): Set<string> => {
   const n = name.toLowerCase()
   const kinds = new Set<string>()
-  if (/rough/.test(n)) kinds.add('roughing')
-  if (/fac(e|ing)/.test(n) || toolFamily === 'faceMill') kinds.add('facing')
-  if (/thread|tap/.test(n) || toolFamily === 'tap') kinds.add('threading')
-  else if (/drill|peck|bore/.test(n) || toolFamily === 'drill') kinds.add('drilling')
-  if (/chamfer/.test(n) || toolFamily === 'chamfer') kinds.add('chamfering')
-  if (/finish/.test(n) || !kinds.has('roughing')) kinds.add('finishing')
+  if (/rough/.test(n)) {
+    kinds.add('roughing')
+  }
+  if (/fac(e|ing)/.test(n) || toolFamily === 'faceMill') {
+    kinds.add('facing')
+  }
+  if (/thread|tap/.test(n) || toolFamily === 'tap') {
+    kinds.add('threading')
+  } else if (/drill|peck|bore/.test(n) || toolFamily === 'drill') {
+    kinds.add('drilling')
+  }
+  if (/chamfer/.test(n) || toolFamily === 'chamfer') {
+    kinds.add('chamfering')
+  }
+  if (/finish/.test(n) || !kinds.has('roughing')) {
+    kinds.add('finishing')
+  }
   return kinds
 }
 
 /** A tool-head kind (`FlatEndmill`, `DrillBit`) as the family tool rules name: `flatEndmill`, `drill`. */
 export const toolFamilyOf = (kind: string): string => {
   const k = kind.toLowerCase()
-  if (k.includes('face')) return 'faceMill'
-  if (k.includes('ball')) return 'ballEndmill'
-  if (k.includes('radius') || k.includes('bull')) return 'bullNose'
-  if (k.includes('cornerround')) return 'cornerRounding'
-  if (k.includes('chamfer') || k.includes('countersink')) return 'chamfer'
-  if (k.includes('tap') || k.includes('thread')) return 'tap'
+  if (k.includes('face')) {
+    return 'faceMill'
+  }
+  if (k.includes('ball')) {
+    return 'ballEndmill'
+  }
+  if (k.includes('radius') || k.includes('bull')) {
+    return 'bullNose'
+  }
+  if (k.includes('cornerround')) {
+    return 'cornerRounding'
+  }
+  if (k.includes('chamfer') || k.includes('countersink')) {
+    return 'chamfer'
+  }
+  if (k.includes('tap') || k.includes('thread')) {
+    return 'tap'
+  }
   // Drilling: drills, reamers and boring drills; taps above. A counterbore mills its step.
   if (k.includes('drill') || k.includes('ream') || k.includes('boring')) {
     return 'drill'
   }
-  if (k.includes('keyseat') || k.includes('slot')) return 'keyseat'
+  if (k.includes('keyseat') || k.includes('slot')) {
+    return 'keyseat'
+  }
   return 'flatEndmill'
 }
 
@@ -521,8 +576,11 @@ const figure = (value: number | null | undefined): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null
 
 /** A quotient, or null where either side is missing or it would divide by nothing. */
-const over = (top: number | null | undefined, bottom: number | null | undefined): number | null =>
-  figure(top) !== null && figure(bottom) !== null && bottom !== 0 ? top! / bottom! : null
+const over = (top: number | null | undefined, bottom: number | null | undefined): number | null => {
+  const dividend = figure(top)
+  const divisor = figure(bottom)
+  return dividend !== null && divisor !== null && divisor !== 0 ? dividend / divisor : null
+}
 
 /**
  * A feature's figure for a metric, or null where its sheet (or the times) do not say: the
@@ -544,7 +602,7 @@ const featureMeasure = (
     const threading = sheets[feature.tag.toLowerCase()]?.threading
     return threading ? { value: threading.threadPitch } : null
   }
-  const metric = metricInfo(key, MILLING_RULES) as FeatureMetric | undefined
+  const metric = metricInfo(key, MILLING_RULES)
   return metric
     ? packageFeatureMeasure(metric, features, feature, { sheets, datasheets: {}, regionAreas })
     : null
@@ -633,17 +691,17 @@ const operationMeasure = (key: string, pass: Pass): number | null => {
       return share === null ? null : share * 100
     }
     case 'chipLoad': {
-      const turns =
-        figure(feed?.spindleSpeed) !== null && figure(tool?.fluteCount) !== null
-          ? feed!.spindleSpeed * tool!.fluteCount!
-          : null
+      const speed = figure(feed?.spindleSpeed)
+      const flutes = figure(tool?.fluteCount)
+      const turns = speed !== null && flutes !== null ? speed * flutes : null
       return over(feed?.cuttingFeedRate, turns)
     }
-    case 'surfaceSpeed':
+    case 'surfaceSpeed': {
       // m/min: π × diameter (mm) × rev/min, over a thousand.
-      return figure(tool?.diameter) !== null && figure(feed?.spindleSpeed) !== null
-        ? (Math.PI * tool!.diameter * feed!.spindleSpeed) / 1000
-        : null
+      const diameter = figure(tool?.diameter)
+      const speed = figure(feed?.spindleSpeed)
+      return diameter !== null && speed !== null ? (Math.PI * diameter * speed) / 1000 : null
+    }
     case 'featureCount':
       // Whole-part roughing and facing name none: no count to hold it to.
       return pass.tags.length > 0 ? pass.tags.length : null
@@ -660,6 +718,10 @@ const operationMeasure = (key: string, pass: Pass): number | null => {
 
 /* ---------- Flagging ---------- */
 
+/** A feature's cutting time as a figure, where the metric is cutting time and the plan times it. */
+const cutTimeOf = (metric: string, seconds: number | undefined): { value: number } | null =>
+  metric === 'cutTime' && seconds !== undefined ? { value: seconds } : null
+
 /**
  * Worse first: what nothing machines, then the rule's colour by its rank. Equal otherwise, so a
  * stable sort keeps the rules' own order.
@@ -667,9 +729,11 @@ const operationMeasure = (key: string, pass: Pass): number | null => {
 export const worse = (
   a: Pick<DfmHit, 'rule' | 'metric'>,
   b: Pick<DfmHit, 'rule' | 'metric'>,
-): number =>
-  Number(b.metric === UNMACHINED_METRIC.key) - Number(a.metric === UNMACHINED_METRIC.key) ||
-  compareColors(a.rule.color, b.rule.color)
+): number => {
+  const unmachined =
+    Number(b.metric === UNMACHINED_METRIC.key) - Number(a.metric === UNMACHINED_METRIC.key)
+  return unmachined !== 0 ? unmachined : compareColors(a.rule.color, b.rule.color)
+}
 
 /** What a rule says, whichever set holds it: its own fields bar its id. */
 const ruleSays = (rule: DfmRuleRef): string => JSON.stringify({ ...ruleFields(rule), id: null })
@@ -855,9 +919,7 @@ export const dfmFlags = (
                     regionAreas,
                     seconds.get(key),
                   )
-                : metric === 'cutTime' && seconds.has(key)
-                  ? { value: seconds.get(key)! }
-                  : null,
+                : cutTimeOf(metric, seconds.get(key)),
           )
         : []
     pushFlag(
@@ -931,9 +993,10 @@ export const dfmFlags = (
   // Within a colour, in the rules' order: the order the flag's worst rule has among them.
   const order = new Map(rules.map((rule, index) => [`${rule.setId}:${rule.id}`, index]))
   const orderOf = (hit: DfmHit): number => order.get(`${hit.rule.setId}:${hit.rule.id}`) ?? -1
-  return flags.sort(
-    (a, b) => worse(a.hits[0]!, b.hits[0]!) || orderOf(a.hits[0]!) - orderOf(b.hits[0]!),
-  )
+  return flags.sort((a, b) => {
+    const byColor = worse(a.hits[0]!, b.hits[0]!)
+    return byColor !== 0 ? byColor : orderOf(a.hits[0]!) - orderOf(b.hits[0]!)
+  })
 }
 
 /** A hit as a folded list reads it: a tool's hit on a feature names that tool's flag. */
@@ -956,9 +1019,9 @@ export interface FoldedFlag extends Omit<DfmFlag, 'hits'> {
  */
 export const withToolsOnFeatures = (flags: ReadonlyArray<DfmFlag>): Array<FoldedFlag> => {
   const features = new Map(
-    flags
-      .filter((flag) => flag.target === 'feature' && flag.tag)
-      .map((flag) => [flag.tag!.toLowerCase(), flag]),
+    flags.flatMap((flag) =>
+      flag.target === 'feature' && flag.tag ? [[flag.tag.toLowerCase(), flag] as const] : [],
+    ),
   )
   const folded = flags.filter(
     (flag) =>
@@ -1021,10 +1084,10 @@ export const byRule = <T extends { hit: DfmHit }>(items: ReadonlyArray<T>): Arra
  * it breaks, so a feature counts once against each rule that stands on it.
  */
 export const ruleCounts = (flags: ReadonlyArray<DfmFlag>): Array<DfmRuleCount> =>
-  byRule(flags.flatMap((flag) => flag.hits.map((hit) => ({ hit })))).map(([{ hit }, ...rest]) => ({
-    rule: { ...hit.rule, metric: hit.metric },
-    count: rest.length + 1,
-  }))
+  byRule(flags.flatMap((flag) => flag.hits.map((hit) => ({ hit })))).map((group) => {
+    const { hit } = group[0]!
+    return { rule: { ...hit.rule, metric: hit.metric }, count: group.length }
+  })
 
 /**
  * The features whose sharp inside corners the viewer draws: those a `sharpCorner` rule flags. The

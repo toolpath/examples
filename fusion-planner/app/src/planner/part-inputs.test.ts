@@ -1,5 +1,8 @@
+import { applyDraftAction, type DraftAction } from '@toolpath/plan'
 import { describe, expect, it } from 'vitest'
 
+import { MACHINE_ID, MAX_TILT_DEG } from './engine-defaults'
+import { emptyDraft } from './local-draft'
 import { partInputsOf } from './part-inputs'
 
 const UP = { x: 0, y: 0, z: 1 }
@@ -62,6 +65,48 @@ describe('partInputsOf', () => {
     const inputs = partInputsOf(report, plan, null)!
     expect(inputs.isTrimmed('trim1')).toBe(true)
     expect(inputs.featureOf('trim1')?.regions).toEqual([0])
+  })
+
+  it('makes a setup added first with the defaults given: Settings’ crib and workholding', () => {
+    const toolCrib = [{ kind: 'explicit' as const, id: 'local://Drills' }]
+    const defaults = {
+      machineProfileId: MACHINE_ID,
+      toolCrib,
+      workholding: 'vacuumTable' as const,
+      process: '3axis' as const,
+    }
+    const inputs = partInputsOf(report, null, null, null, 'mm', defaults)!
+    const done = applyDraftAction(
+      emptyDraft(),
+      { kind: 'addSetup', direction: UP, id: 's1' },
+      inputs.rules,
+    )
+    expect('draft' in done && done.draft.setups[0]).toMatchObject({
+      machineProfileId: MACHINE_ID,
+      toolCrib,
+      workholding: 'vacuumTable',
+      process: '3axis',
+    })
+  })
+
+  it('puts a setup on the add-in’s one machine, which tilts a 3+2 setup to its frames', () => {
+    const inputs = partInputsOf(report, null, null)!
+    expect(inputs.rules.defaults.machineProfileId).toBe(MACHINE_ID)
+    expect(inputs.rules.maxTiltOf?.(MACHINE_ID)).toBe(MAX_TILT_DEG)
+    const actions: Array<DraftAction> = [
+      { kind: 'addSetup', direction: UP, id: 's1' },
+      { kind: 'setProcess', setupId: 's1', process: '3+2', processes: ['3axis', '3+2'] },
+      { kind: 'addFrame', setupId: 's1', direction: { x: 1, y: 0, z: 0 } },
+    ]
+    let draft = emptyDraft()
+    for (const action of actions) {
+      const done = applyDraftAction(draft, action, inputs.rules)
+      expect('refused' in done ? done.refused : null).toBeNull()
+      if ('draft' in done) {
+        draft = done.draft
+      }
+    }
+    expect(draft.setups[0]?.frames).toEqual([{ x: 1, y: 0, z: 0 }])
   })
 
   it('is null for a report the viewer cannot read', () => {

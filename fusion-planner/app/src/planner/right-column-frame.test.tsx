@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { RIGHT_COLUMN, RightColumnFrame } from './right-column-frame'
@@ -46,5 +46,30 @@ describe('the right column', () => {
     expect(frameOf().style.width).toBe('500px')
     fireEvent.doubleClick(screen.getByRole('separator', { name: 'Resize width' }))
     expect(frameOf().style.width).toBe(`${RIGHT_COLUMN.defaultWidth}px`)
+  })
+
+  it('reports its width while it shows a box, and 0 while it shows none, so the toggle recentres', async () => {
+    // jsdom lays nothing out: the column is as wide as its panel says.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: RIGHT_COLUMN.defaultWidth,
+    } as DOMRect)
+    const onWidth = vi.fn()
+    const view = render(
+      <RightColumnFrame onWidth={onWidth}>
+        <section aria-label="Folder card">card</section>
+      </RightColumnFrame>,
+    )
+    expect(onWidth).toHaveBeenLastCalledWith(RIGHT_COLUMN.defaultWidth)
+    view.rerender(<RightColumnFrame onWidth={onWidth}>{null}</RightColumnFrame>)
+    await act(async () => {})
+    expect(onWidth).toHaveBeenLastCalledWith(0)
+    view.rerender(
+      <RightColumnFrame onWidth={onWidth}>
+        <section aria-label="Holes">holes</section>
+      </RightColumnFrame>,
+    )
+    await act(async () => {})
+    expect(onWidth).toHaveBeenLastCalledWith(RIGHT_COLUMN.defaultWidth)
+    vi.restoreAllMocks()
   })
 })

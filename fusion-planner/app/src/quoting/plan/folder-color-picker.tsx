@@ -62,7 +62,7 @@ export const FolderColorPicker: FC<FolderColorPickerProps> = ({
                   <button
                     key={each}
                     type="button"
-                    aria-label={`Colour ${cssColor(each)}${taken ? ', used by another direction' : ''}`}
+                    aria-label={`Colour ${cssColor(each)}${taken ? ', used by another setup or frame' : ''}`}
                     aria-pressed={each === color}
                     onClick={() => pick(each)}
                     className={cn(

@@ -71,11 +71,11 @@ export const toolpathLengths = (toolpath: ActionToolpath): Readonly<ToolpathLeng
   const bucketOf = bucketByPoint(toolpath, count)
   const totals: ToolpathLengths = { cut: 0, lead: 0, rapid: 0 }
   for (let i = 0; i + 1 < count; i += 1) {
-    const dx = points[(i + 1) * 3] - points[i * 3]
-    const dy = points[(i + 1) * 3 + 1] - points[i * 3 + 1]
-    const dz = points[(i + 1) * 3 + 2] - points[i * 3 + 2]
+    const dx = points[(i + 1) * 3]! - points[i * 3]!
+    const dy = points[(i + 1) * 3 + 1]! - points[i * 3 + 1]!
+    const dz = points[(i + 1) * 3 + 2]! - points[i * 3 + 2]!
     // The move is coloured by where it arrives, the same rule the drawing uses.
-    totals[BUCKETS[bucketOf[i + 1]]] += Math.hypot(dx, dy, dz)
+    totals[BUCKETS[bucketOf[i + 1]!]!] += Math.hypot(dx, dy, dz)
   }
   lengthsByToolpath.set(toolpath, totals)
   return totals
@@ -99,26 +99,26 @@ export const toolpathLines = (toolpath: ActionToolpath): ToolpathLines => {
   // buffer is sized once and filled in place.
   const moves = [0, 0, 0]
   for (let i = 1; i < count; i += 1) {
-    moves[bucketOf[i]] += 1
+    moves[bucketOf[i]!]! += 1
   }
   const buffers = moves.map((each) => new Float32Array(each * 6))
   const filled = [0, 0, 0]
   for (let i = 0; i + 1 < count; i += 1) {
-    const code = bucketOf[i + 1]
-    const into = buffers[code]
-    let write = filled[code]
+    const code = bucketOf[i + 1]!
+    const into = buffers[code]!
+    let write = filled[code]!
     // Point i then point i + 1: the six numbers from point i on.
     const at = i * 3
-    into[write++] = points[at]
-    into[write++] = points[at + 1]
-    into[write++] = points[at + 2]
-    into[write++] = points[at + 3]
-    into[write++] = points[at + 4]
-    into[write++] = points[at + 5]
+    into[write++] = points[at]!
+    into[write++] = points[at + 1]!
+    into[write++] = points[at + 2]!
+    into[write++] = points[at + 3]!
+    into[write++] = points[at + 4]!
+    into[write++] = points[at + 5]!
     filled[code] = write
   }
 
-  const lines: ToolpathLines = { rapid: buffers[0], lead: buffers[1], cut: buffers[2] }
+  const lines: ToolpathLines = { rapid: buffers[0]!, lead: buffers[1]!, cut: buffers[2]! }
   linesByToolpath.set(toolpath, lines)
   return lines
 }

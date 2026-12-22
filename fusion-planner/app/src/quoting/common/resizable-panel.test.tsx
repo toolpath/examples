@@ -20,6 +20,9 @@ const panel = (props: Partial<Parameters<typeof ResizablePanel>[0]> = {}) => (
 )
 const frame = () => screen.getByText('panel').parentElement!
 
+/** The size the panel left in storage. */
+const storedSize = () => JSON.parse(localStorage.getItem('toolpath.panel.t')!) as { width: number }
+
 beforeEach(() => {
   localStorage.clear()
   HTMLElement.prototype.setPointerCapture = () => undefined
@@ -83,7 +86,7 @@ describe('ResizablePanel', () => {
     const { rerender } = render(panel({ widthOnly: true, minWidth: 400 }))
     fireEvent.doubleClick(screen.getByRole('separator', { name: 'Resize width' }))
     expect(frame().style.width).toBe('400px')
-    expect(JSON.parse(localStorage.getItem('toolpath.panel.t')!).width).toBe(320)
+    expect(storedSize().width).toBe(320)
     rerender(panel({ widthOnly: true, minWidth: 260 }))
     expect(frame().style.width).toBe('320px')
   })
@@ -101,7 +104,7 @@ describe('ResizablePanel', () => {
     fireEvent.pointerMove(handle, { clientX: 60, clientY: 0, pointerId: 1 })
     fireEvent.pointerUp(handle, { pointerId: 1 })
     expect(frame().style.width).toBe('400px')
-    expect(JSON.parse(localStorage.getItem('toolpath.panel.t')!).width).toBe(320)
+    expect(storedSize().width).toBe(320)
     rerender(panel({ widthOnly: true, minWidth: 260 }))
     expect(frame().style.width).toBe('320px')
     // Wider than the minimum: that is the width left.
@@ -109,7 +112,7 @@ describe('ResizablePanel', () => {
     fireEvent.pointerDown(handle, { button: 0, clientX: 0, clientY: 0, pointerId: 1 })
     fireEvent.pointerMove(handle, { clientX: -50, clientY: 0, pointerId: 1 })
     fireEvent.pointerUp(handle, { pointerId: 1 })
-    expect(JSON.parse(localStorage.getItem('toolpath.panel.t')!).width).toBe(450)
+    expect(storedSize().width).toBe(450)
   })
 
   it('sized across only, draws no height an older build left in storage', () => {
@@ -123,9 +126,9 @@ describe('ResizablePanel', () => {
     render(panel({ widthOnly: true, minWidth: 400 }))
     const handle = screen.getByRole('separator', { name: 'Resize width' })
     fireEvent.keyDown(handle, { key: 'ArrowRight' })
-    expect(JSON.parse(localStorage.getItem('toolpath.panel.t')!).width).toBe(320)
+    expect(storedSize().width).toBe(320)
     fireEvent.keyDown(handle, { key: 'ArrowLeft' })
-    expect(JSON.parse(localStorage.getItem('toolpath.panel.t')!).width).toBeGreaterThan(400)
+    expect(storedSize().width).toBeGreaterThan(400)
   })
 
   it('says on hover that a double-click resets, in a tooltip and not a native title', async () => {

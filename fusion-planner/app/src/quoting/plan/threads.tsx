@@ -16,7 +16,7 @@ import {
 } from '@toolpath/plan'
 import type { Units } from '@toolpath/quoting/units'
 import { cn, Combobox, Input, Switch, Tooltip } from '@toolpath/ui'
-import { useEffect, useId, useMemo, useState, type FC } from 'react'
+import { useId, useMemo, useState, type FC } from 'react'
 import { holeLength, threadLabel } from '../common/hole-names'
 
 /*
@@ -52,6 +52,10 @@ const METHODS: ReadonlyArray<{ process: ThreadProcess | null; label: string; ste
   { process: 'formTap', label: 'Form tap', step: 'Form tap' },
   { process: 'threadMill', label: 'Thread mill', step: 'Thread mill' },
 ]
+
+/** How `process` reads in the Method list: every process has its entry. */
+const methodOf = (process: ThreadProcess | null): (typeof METHODS)[number] =>
+  METHODS.find((method) => method.process === process) ?? METHODS[0]!
 
 /** One entry of the thread picker. */
 interface ThreadChoice {
@@ -127,7 +131,7 @@ const startingThread = (view: ThreadView): StatedThread | null => {
 /** A hole's steps under its thread: the drill it is opened to, then how the thread is cut. */
 const threadSteps = (threading: StatedThread, units: Units): [drill: string, thread: string] => {
   const label = catalogThread(threading.name)?.label ?? threading.name
-  const step = METHODS.find((method) => method.process === threading.process)!.step
+  const { step } = methodOf(threading.process)
   return [
     `Drill ⌀${holeLength(tapDrill(threading.dimensions, threading.percentage, threading.process), units)} · predrill`,
     `${step} ${label} · ${threading.percentage} %, ${threading.leftHand ? 'left-hand' : 'right-hand'}${
@@ -200,9 +204,9 @@ export const ThreadPicker: FC<ThreadPickerProps> = ({ view, actions, label, size
                 : null,
             )
           }}
-          itemToStringLabel={(choice) => choice?.label ?? ''}
-          itemToStringValue={(choice) => choice?.id ?? ''}
-          isItemEqualToValue={(a, b) => a?.id === b?.id}
+          itemToStringLabel={(choice) => choice.label}
+          itemToStringValue={(choice) => choice.id}
+          isItemEqualToValue={(a, b) => a.id === b.id}
           disabled={view.locked !== null}
           size="md"
           variant="secondary"
@@ -280,11 +284,9 @@ const PercentageInput: FC<Props> = ({ id, percentage, disabled, onCommit }) => {
   // Null while not typing: the field shows the % as stated, through Undo too.
   const [typed, setTyped] = useState<string | null>(null)
   // Locked while typing, the field takes no blur: what was typed goes, and is not kept for later.
-  useEffect(() => {
-    if (disabled) {
-      setTyped(null)
-    }
-  }, [disabled])
+  if (disabled && typed !== null) {
+    setTyped(null)
+  }
   const commit = () => {
     if (typed === null) {
       return
@@ -340,7 +342,7 @@ export const ThreadFields: FC<ThreadFieldsProps> = ({ view, actions, units }) =>
   const locked = view.locked !== null
   const set = (change: Partial<StatedThread>) => actions.onSet({ ...threading, ...change })
   const [drill, thread] = threadSteps(threading, units)
-  const method = METHODS.find((each) => each.process === threading.process)!
+  const method = methodOf(threading.process)
   return (
     <div className="flex flex-col gap-2 text-sm">
       <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1.5">
@@ -361,9 +363,9 @@ export const ThreadFields: FC<ThreadFieldsProps> = ({ view, actions, units }) =>
               })
             }
           }}
-          itemToStringLabel={(each) => each?.label ?? ''}
-          itemToStringValue={(each) => each?.process ?? 'auto'}
-          isItemEqualToValue={(a, b) => a?.process === b?.process}
+          itemToStringLabel={(each) => each.label}
+          itemToStringValue={(each) => each.process ?? 'auto'}
+          isItemEqualToValue={(a, b) => a.process === b.process}
           disabled={locked}
           size="md"
           variant="secondary"

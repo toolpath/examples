@@ -18,6 +18,7 @@ const styles = Object.values(
 */
 
 const up = { direction: { x: 0, y: 0, z: 1 }, directionIndex: 0 }
+const side = { direction: { x: 1, y: 0, z: 0 }, directionIndex: 1 }
 const colorOf = () => 0x123456
 
 const faces: Array<ShownFace> = [
@@ -49,6 +50,21 @@ describe('facePaints', () => {
 describe('faceHatches', () => {
   it('hatches each shared face in its direction’s colour', () => {
     expect(faceHatches([{ region: 5, ...up }], colorOf)).toEqual([{ region: 5, color: 0x123456 }])
+  })
+
+  it('hatches a face once per colour, and not in the colour it is painted', () => {
+    const front = { direction: { x: 0, y: 1, z: 0 }, directionIndex: 2 }
+    const byIndex = ({ directionIndex }: { directionIndex: number }) => directionIndex
+    const shared = [
+      { region: 5, ...up },
+      { region: 5, ...front },
+      { region: 5, ...side },
+      { region: 5, ...front },
+    ]
+    expect(faceHatches(shared, byIndex, [{ region: 5, kind: 'direction', ...up }])).toEqual([
+      { region: 5, color: 2 },
+      { region: 5, color: 1 },
+    ])
   })
 })
 

@@ -1,6 +1,7 @@
 import type { PartModel } from '@toolpath/viewer'
 import { describe, expect, it } from 'vitest'
-import { partRulesOf } from './part-rules'
+import { applyDraftAction, type Constraints } from '@toolpath/plan'
+import { draftDefaultsOf, partRulesOf } from './part-rules'
 
 const model = (features: Array<{ tag: string; regionIdxs: Array<number> }>) =>
   ({ kernelVersion: 'k1', features }) as unknown as PartModel
@@ -54,8 +55,109 @@ describe('partRulesOf', () => {
     expect(partRulesOf(model([])).unplannable?.('hole_1')).toBe(false)
   })
 
-  it('names a new group a folder, one past the highest', () => {
-    expect(partRulesOf(null).nameGroup?.(['Folder 2', 'Top'])).toBe('Folder 3')
+  it('makes a first setup with the assembly’s defaults, a vise, no machine and 3 axis where it sets none', () => {
+    expect(partRulesOf(null).defaults).toEqual({
+      machineProfileId: '',
+      toolCrib: [],
+      workholding: 'syntheticVise',
+      process: '3axis',
+    })
+    const defaults = draftDefaultsOf({
+      machineProfileId: 'dmu',
+      toolCrib: [{ kind: 'implicit', id: 'lib' }],
+      workholding: 'vacuumTable',
+    })
+    expect(defaults).toEqual({
+      machineProfileId: 'dmu',
+      toolCrib: [{ kind: 'implicit', id: 'lib' }],
+      workholding: 'vacuumTable',
+      process: '3axis',
+    })
+    expect(partRulesOf(null, new Set(), null, null, null, defaults).defaults).toBe(defaults)
+    expect(draftDefaultsOf({ machineProfileId: null, toolCrib: [], workholding: null })).toEqual(
+      partRulesOf(null).defaults,
+    )
+  })
+
+  it('starts a first setup on a process the default machine runs', () => {
+    const on = (processes: Parameters<typeof draftDefaultsOf>[1]) =>
+      draftDefaultsOf({ machineProfileId: 'dmu', toolCrib: [], workholding: null }, processes)
+        .process
+    expect(on(['3+2'])).toBe('3+2')
+    expect(on(['3axis', '3+2'])).toBe('3axis')
+    expect(on(null)).toBe('3axis')
+  })
+
+  it('leaves out a default machine that runs no milling process', () => {
+    const defaults = draftDefaultsOf(
+      { machineProfileId: 'lathe', toolCrib: [], workholding: null },
+      [],
+    )
+    expect(defaults).toMatchObject({ machineProfileId: '', process: '3axis' })
+    expect(
+      draftDefaultsOf({ machineProfileId: 'lathe', toolCrib: [], workholding: null }, null),
+    ).toMatchObject({ machineProfileId: 'lathe', process: '3axis' })
+  })
+
+  it('states Toolpath’s plan 3+2 on a machine running 3+2 alone', () => {
+    const up = { x: 0, y: 0, z: 1 }
+    const own = { machineProfileId: 'dmu', toolCrib: [], workholding: 'syntheticVise' as const }
+    const processOf = (processes: ReadonlyArray<'3axis' | '3+2'>) => {
+      const empty: Constraints = { mayAddSetups: false, setups: [], done: [], doneKernel: null }
+      const stated = applyDraftAction(
+        empty,
+        {
+          kind: 'fromPlan',
+          planned: [{ orientations: [{ direction: up }] }],
+          assignments: false,
+          idSeed: 's',
+          madeFrom: { setups: [], own },
+        },
+        partRulesOf(
+          null,
+          new Set(),
+          null,
+          null,
+          null,
+          undefined,
+          () => 90,
+          () => processes,
+        ),
+      )
+      return 'draft' in stated && stated.draft.setups[0]?.process
+    }
+    expect(processOf(['3+2'])).toBe('3+2')
+    expect(processOf(['3axis', '3+2'])).toBe('3axis')
+  })
+
+  it('holds a first setup on a default machine running 3+2 alone in a vise, where the defaults say a vacuum table', () => {
+    const defaults = draftDefaultsOf(
+      { machineProfileId: 'dmu', toolCrib: [], workholding: 'vacuumTable' },
+      ['3+2'],
+    )
+    expect(defaults).toMatchObject({
+      machineProfileId: 'dmu',
+      workholding: 'syntheticVise',
+      process: '3+2',
+    })
+    // The setup added first takes them: never 3 axis on a machine running 3+2 alone.
+    const added = applyDraftAction(
+      { mayAddSetups: false, setups: [], done: [], doneKernel: null },
+      { kind: 'addSetup', direction: { x: 0, y: 0, z: 1 }, id: 's1' },
+      partRulesOf(null, new Set(), null, null, null, defaults),
+    )
+    expect('draft' in added && added.draft.setups[0]).toMatchObject({
+      machineProfileId: 'dmu',
+      workholding: 'syntheticVise',
+      process: '3+2',
+    })
+    // A machine running 3 axis too keeps the vacuum table, 3 axis.
+    expect(
+      draftDefaultsOf({ machineProfileId: 'dmu', toolCrib: [], workholding: 'vacuumTable' }, [
+        '3axis',
+        '3+2',
+      ]),
+    ).toMatchObject({ machineProfileId: 'dmu', workholding: 'vacuumTable', process: '3axis' })
   })
 
   it('names no faces and no kernel with no part read', () => {

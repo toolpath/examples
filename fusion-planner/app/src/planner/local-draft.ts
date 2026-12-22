@@ -1,12 +1,13 @@
-import { parseDirections, parseDraftSetups, parseThreads } from '@toolpath/plan'
+import { type DraftPlan, parseDraftPlan, parseThreads, upgradeDraft } from '@toolpath/plan'
 
 import { parseHoleSplits } from '../quoting/common/hole-splits'
 import { intentOf } from '../quoting/plan/intent-session'
 import type { Intent, PartInputsHeld, PlanDraft } from '../quoting/plan/plan-draft'
-import { nameFolder } from '../quoting/plan/plan-words'
 import {
   DEFAULT_MATERIAL,
   isWorkholding,
+  MACHINE_ID,
+  MAX_TILT_DEG,
   TOOLPATH_DEFAULT_TOOLS,
   type Workholding,
 } from './engine-defaults'
@@ -32,6 +33,11 @@ unticked there (`leftOutSetups`): a setup made since starts ticked. And the work
   for setups Toolpath creates (`workholding`): a setting quoting's inputs have no room for. And the
   rule set the part is checked against (`ruleSetId`, `rule-sets.ts`): null for none; absent in a
   draft kept before rules, which then takes the rule set carried from the last part.
+
+  A plan kept before setups held their own settings (a tree of folders, `additionalDirections`, no
+  `mayAddSetups`) is read as quoting's server reads one (`upgradeDraft`): each old setup a setup on
+  the add-in's machine (`MACHINE_ID`) and the part's crib, in a vise, its frames within the machine's
+  tilt kept as frames of a 3+2 setup.
 */
 
 /** Where generated CAM goes: into the user's Fusion setups, or setups made for it. */
@@ -66,7 +72,7 @@ export const emptyDraft = (): PlanDraft => ({
   setups: [],
   done: [],
   doneKernel: null,
-  additionalDirections: null,
+  mayAddSetups: true,
   threads: [],
   kernelVersion: null,
   editedAt: null,
@@ -126,18 +132,30 @@ const intentFrom = (value: unknown): Intent | null => {
   if (!isRecord(value)) {
     return null
   }
-  const setups = parseDraftSetups(value.setups ?? [], nameFolder)
-  if (!Array.isArray(setups)) {
+  const inputs = inputsOf(value.inputs)
+  const plan: DraftPlan | { invalid: unknown } =
+    typeof value.mayAddSetups === 'boolean'
+      ? parseDraftPlan({ setups: value.setups ?? [], mayAddSetups: value.mayAddSetups })
+      : upgradeDraft(
+          { setups: value.setups ?? [], additionalDirections: value.additionalDirections },
+          { machineProfileId: MACHINE_ID, toolCrib: inputs.toolCrib },
+          () => MAX_TILT_DEG,
+        )
+  if ('invalid' in plan) {
     return null
   }
+  // Every setup is on the add-in's one machine, whatever it was kept naming.
+  const setups = plan.setups.map((setup) =>
+    setup.machineProfileId === MACHINE_ID ? setup : { ...setup, machineProfileId: MACHINE_ID },
+  )
   const done = regionsOf(value.done)
   return {
     setups,
+    mayAddSetups: plan.mayAddSetups,
     done,
     doneKernel: done.length > 0 ? stringOrNull(value.doneKernel) : null,
-    additionalDirections: parseDirections(value.additionalDirections),
     threads: parseThreads(value.threads ?? []),
-    inputs: inputsOf(value.inputs),
+    inputs,
     holeSplits: parseHoleSplits(value.holeSplits ?? []),
   }
 }

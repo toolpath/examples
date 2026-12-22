@@ -4,3 +4,5 @@ python/
 react-viewer/fixtures/
 # Written by the Fusion add-in's Run Tests button, rewritten on every run.
 fusion-planner/code/toolpathplanner_tests/fusion_test_results.json
+# scripts/sync-quoting.mjs merge output, for the sync in progress (gitignored).
+fusion-planner/.quoting-sync/

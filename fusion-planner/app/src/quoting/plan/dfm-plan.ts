@@ -1,4 +1,4 @@
-import { allGroups, groupPath, tagSet } from '@toolpath/plan/parts'
+import { allViews, tagSet, viewPath } from '@toolpath/plan/parts'
 import { type Face, type PlanHighlight, type PlanSetupView, tagKey } from '@toolpath/plan'
 import { colorValue, compareColors } from '@toolpath/rules'
 import type { DfmFlag } from '../common/dfm-flags'
@@ -6,42 +6,37 @@ import { withoutNotMachined } from '../estimate/dfm/not-machined'
 import { UNMACHINED_FACE_COLOR } from './face-colors'
 
 /*
-  The part's DFM flags on its Plan page: which folder machines each flagged feature, which way its
-  features are cut, and the model painted in its rules' colours. Read off the folders as they stand, so the
+  The part's DFM flags on its Plan page: which setup or frame machines each flagged feature, which
+  way its features are cut, and the model painted in its rules' colours. Read off the plan as it stands, so the
   watch list follows the plan as it is edited — while the flags themselves stay the ones found when
   the part was last priced.
 */
 
-/** Where a flag's feature is machined: the folder that holds it, or none. */
-interface FlagHome {
+/** Where a flag's feature is machined: the setup or frame that holds it, or none. */
+export interface FlagHome {
   id: string
   name: string
 }
 
-/** A folder as the plan page names it: its path through the tree — just its name at the top. */
-const folderHome = (setups: ReadonlyArray<PlanSetupView>, id: string): FlagHome => ({
-  id,
-  name: groupPath(setups, id),
-})
-
-/** A feature's folder, with its tag as the plan spells it. */
+/** A feature's setup or frame, with its tag as the plan spells it. */
 export interface FeatureHome extends FlagHome {
   tag: string
 }
 
 /**
- * Lower-cased feature tag → the folder whose rows hold it — the folder it is pinned in — named by
- * its path through the tree. Tree order, so a feature in two folders opens the first. A feature
- * pinned nowhere has no home.
+ * Lower-cased feature tag → the setup or frame whose rows hold it — where it is assigned: a 3 axis
+ * setup, named by its name, or a 3+2 setup's frame, named with its setup's (`viewPath`). Tree
+ * order, so a feature in two opens the first. A feature assigned nowhere has no home.
  */
 export const featureHomes = (setups: ReadonlyArray<PlanSetupView>): Map<string, FeatureHome> => {
   const homes = new Map<string, FeatureHome>()
-  for (const folder of allGroups(setups)) {
+  for (const view of allViews(setups)) {
     // The tag as the plan spells it, beside where it is: the report may spell it otherwise.
-    for (const row of folder.orientations.flatMap((orientation) => orientation.features)) {
+    for (const row of view.orientations.flatMap((orientation) => orientation.features)) {
       const key = row.tag.toLowerCase()
       if (!homes.has(key)) {
-        homes.set(key, { ...folderHome(setups, folder.id), tag: row.tag })
+        const name = view.parentId ? viewPath(setups, view.id) : view.name
+        homes.set(key, { id: view.id, name, tag: row.tag })
       }
     }
   }
@@ -84,8 +79,12 @@ export const dfmPaint = (
   // not machined sorts first but paints by the rules it breaks.
   const rest = [...flags]
     .reverse()
-    .filter((flag) => flag.key !== picked?.key && ruleColor(flag) !== null)
-    .sort((a, b) => compareColors(ruleColor(b)!, ruleColor(a)!))
+    .flatMap((flag) => {
+      const color = flag.key === picked?.key ? null : ruleColor(flag)
+      return color === null ? [] : [{ flag, color }]
+    })
+    .sort((a, b) => compareColors(b.color, a.color))
+    .map(({ flag }) => flag)
   return [
     ...rest.flatMap((flag) => paint(flag, picked ? DIMMED_WEIGHT : DFM_WEIGHT)),
     ...(picked ? paint(picked, DFM_WEIGHT) : []),

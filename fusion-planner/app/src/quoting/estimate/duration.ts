@@ -10,6 +10,8 @@ const UNIT_SECONDS = { d: 86400, h: 3600, m: 60, s: 1 } as const
 
 type DurationUnit = keyof typeof UNIT_SECONDS
 
+const isDurationUnit = (unit: string): unit is DurationUnit => Object.hasOwn(UNIT_SECONDS, unit)
+
 const TOKEN = '(\\d+(?:\\.\\d+)?)\\s*([dhms])?'
 
 /**
@@ -101,9 +103,9 @@ export const parseDuration = (input: string): number | null => {
 
   for (let match = pattern.exec(normalized); match; match = pattern.exec(normalized)) {
     const [token, valueText, rawUnit] = match
-    const unit = (rawUnit?.toLowerCase() ?? 's') as DurationUnit
+    const unit = rawUnit?.toLowerCase() ?? 's'
     const value = Number(valueText)
-    if (!Number.isFinite(value) || seenUnits.has(unit)) {
+    if (!isDurationUnit(unit) || !Number.isFinite(value) || seenUnits.has(unit)) {
       return null
     }
     seenUnits.add(unit)

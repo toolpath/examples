@@ -1,14 +1,19 @@
 import {
   applyDraftAction,
+  featureDirection,
   isHoleType,
+  isTagFeature,
+  matchDirection,
   piecesOf,
-  placedGroups,
   sameDirection,
   tagKey,
   type Constraints,
   type DirectionAnalysis,
   type DraftAction,
+  type DraftFeature,
+  type DraftSetup,
   type FeatureRef,
+  type OwnFeature,
   type PlanDirection,
   type PlanRules,
 } from '@toolpath/plan'
@@ -17,16 +22,23 @@ import { facePath, type FaceGraph } from './face-path'
 import { MADE_APART, refusalText, regionLabel } from './plan-words'
 
 /*
-  Plan Part's region session as plain rules, after the agreed click map. What a click on the part takes in each place (Inspect, Adopt,
-  Create/Edit, Editing, the trays), what it lights, what Adopt stages and what Confirm also does,
-  the footer each staging box ends with, the leave rule's list, Escape's order, and what the
-  feature box offers. No React: the page holds the state, these read it.
+  Plan Part's region session as plain rules, after the agreed click map. What a click on the part
+  takes in each place (Inspect, Adopt, Create/Edit, Editing, the trays), what it lights, what Adopt
+  stages and what Confirm also does, the footer each staging box ends with, the leave rule's list,
+  Escape's order, and what the feature box offers. No React: the page holds the state, these read
+  it.
 */
 
 /** The folder card's Selection Mode: one setting for the page. */
 export type SelectionMode = 'adopt' | 'create'
+
+export const isSelectionMode = (value: string): value is SelectionMode =>
+  value === 'adopt' || value === 'create'
 /** On overlap: one setting for the page, shown only in staging boxes. */
 export type Overlap = 'takeOver' | 'keepBoth'
+
+export const isOverlap = (value: string): value is Overlap =>
+  value === 'takeOver' || value === 'keepBoth'
 /** The part's tray boxes. */
 export type TrayKind = 'open' | 'ignore'
 
@@ -39,6 +51,11 @@ export interface SessionReading {
   label: string
   /** Toolpath plans no pass for it: not to be pinned (main's rule), so Adopt and Pin to… skip it. */
   unplannable?: boolean
+  /**
+   * Read from one of the report's tilt directions, which no setup is held along: a 3+2 setup
+   * states it by its faces (`statedAs`), and it has no datasheet.
+   */
+  tilt?: boolean
 }
 
 /** A feature a folder holds: pinned by tag (`type` its type), or one of its own (`type` null). */
@@ -48,28 +65,93 @@ export interface SessionHeld {
   regions: ReadonlyArray<number>
   type: string | null
   label: string
+  /** The direction it is cut from; absent, its folder's own. */
+  direction?: PlanDirection
   /** One of its own made on an older analysis: numbered by it, so taken out, never edited. */
   stale?: boolean
 }
 
-/** A folder as the session reads it. */
-export interface SessionFolder {
+/** A setup as the session reads it: a folder of features, each cut from its direction. */
+export interface SessionFrame {
   id: string
   name: string
-  /** The direction it cuts from. */
+  /** The direction it is held in: what Create/Edit draws a feature from. */
   direction: PlanDirection
-  /** It holds no folders, so it has region tools of its own. */
+  /**
+   * The directions its features may be cut from beside its own: a 3+2 setup's, within its machine's
+   * tilt (`setupReaches`). Absent, its own alone. Adopt in such a setup only adds, each feature
+   * from its own direction (`addFeatures`); its frames take them out.
+   */
+  reaches?: (direction: PlanDirection) => boolean
+  /**
+   * A frame of a 3+2 setup open (`frameWorld`): every direction its setup reaches, though the frame
+   * cuts from its own alone. A feature read from one of them is no feature beyond the tilt.
+   */
+  setupReaches?: (direction: PlanDirection) => boolean
+  /** A 3+2 setup's frame facing a direction, by name ("Frame 2"), or null: where its features are. */
+  frameOf?: (direction: PlanDirection) => string | null
+  /** It has region tools of its own. */
   tools: boolean
   held: ReadonlyArray<SessionHeld>
 }
 
+/** The direction a folder's feature is cut from: its own, else the folder's. */
+const heldDirection = (folder: SessionFrame, held: SessionHeld): PlanDirection =>
+  held.direction ?? folder.direction
+
+/** Whether a folder cuts from a direction: its own, or one it reaches (`SessionFrame.reaches`). */
+export const cutsFrom = (folder: SessionFrame, direction: PlanDirection): boolean =>
+  sameDirection(folder.direction, direction) || folder.reaches?.(direction) === true
+
+/**
+ * The world as a frame of a 3+2 setup works in it: its setup's folder cutting from the frame's
+ * `direction` alone, as a 3+2 setup only adding — what Adopt offers, what
+ * Create/Edit draws a feature from, and what Confirm states each from — its features named by their
+ * own directions. Edits still name the setup.
+ */
+export const frameWorld = (
+  world: SessionWorld,
+  setupId: string,
+  direction: PlanDirection,
+): SessionWorld => ({
+  ...world,
+  folders: world.folders.map((folder) =>
+    folder.id === setupId
+      ? {
+          ...folder,
+          direction,
+          reaches: (each: PlanDirection) => sameDirection(each, direction),
+          setupReaches: (each: PlanDirection) => cutsFrom(folder, each),
+          held: folder.held.map((held) => ({ ...held, direction: heldDirection(folder, held) })),
+        }
+      : folder,
+  ),
+})
+
+/** The readings a folder works with: a 3+2 setup's include the tilt directions' (`tiltReadings`). */
+const folderReadings = (
+  world: SessionWorld,
+  folder: SessionFrame | null | undefined,
+): ReadonlyArray<SessionReading> =>
+  folder?.reaches !== undefined && world.tiltReadings !== undefined && world.tiltReadings.length > 0
+    ? [...world.readings, ...world.tiltReadings]
+    : world.readings
+
 /** The plan and the part, as the session reads them. */
 export interface SessionWorld {
+  /** The features Toolpath read from the directions a setup can be held along. */
   readings: ReadonlyArray<SessionReading>
-  folders: ReadonlyArray<SessionFolder>
+  /**
+   * The features of the report's tilt directions (`SessionReading.tilt`): offered only to a 3+2
+   * setup reaching them, by its Adopt (`folderReadings`), never anywhere else.
+   */
+  tiltReadings?: ReadonlyArray<SessionReading>
+  folders: ReadonlyArray<SessionFrame>
   ignored: ReadonlyArray<number>
   /** A direction as a person reads it: `+Z`. */
   directionName: (direction: PlanDirection) => string
+  /** The analysis the readings' regions are numbered by: what a tilt reading is stated with. */
+  preparationId?: string | null
   /** The features Toolpath's plan trimmed: its own, not readings, each cut from its direction. */
   trimmed: ReadonlyArray<{ regions: ReadonlyArray<number>; direction: PlanDirection; type: string }>
   /**
@@ -104,8 +186,8 @@ export const sameSet = (a: ReadonlyArray<number>, b: ReadonlyArray<number>): boo
   const right = new Set(b)
   return left.size === right.size && [...right].every((region) => left.has(region))
 }
-export const folderOf = (world: SessionWorld, id: string | null): SessionFolder | null =>
-  (id !== null && world.folders.find((folder) => folder.id === id)) || null
+export const folderOf = (world: SessionWorld, id: string | null): SessionFrame | null =>
+  id === null ? null : (world.folders.find((folder) => folder.id === id) ?? null)
 
 /** Candidates, one per set of regions (first kept), smallest first. */
 const distinct = (all: Array<Candidate>): Array<Candidate> => {
@@ -118,6 +200,7 @@ const distinct = (all: Array<Candidate>): Array<Candidate> => {
   return out.sort((a, b) => a.regions.length - b.regions.length)
 }
 
+/** A feature Toolpath read, as a click on it would take it. */
 const fromReading = (reading: SessionReading): Candidate => ({
   key: reading.key,
   regions: ascending(reading.regions),
@@ -125,15 +208,27 @@ const fromReading = (reading: SessionReading): Candidate => ({
   direction: reading.direction,
   label: reading.label,
 })
-const fromHeld = (folder: SessionFolder, held: SessionHeld): Candidate => ({
+const fromHeld = (folder: SessionFrame, held: SessionHeld): Candidate => ({
   key: held.key,
   regions: ascending(held.regions),
   type: held.type,
-  direction: folder.direction,
+  direction: heldDirection(folder, held),
   label: held.label,
   folderId: folder.id,
   ref: held.ref,
 })
+
+/**
+ * What a folder holds as its own, for Adopt to take out: a 3 axis setup's or a 3+2 setup's every
+ * feature; a frame's (`setupReaches`, `frameWorld`) only those cut from its direction — another
+ * frame's are its setup's, which a click moves in instead.
+ */
+const heldInView = (folder: SessionFrame): ReadonlyArray<SessionHeld> =>
+  folder.setupReaches
+    ? folder.held.filter(
+        (held) => matchDirection([heldDirection(folder, held)], folder.direction).index === 0,
+      )
+    : folder.held
 
 /**
  * The features a click on `region` could mean: Toolpath's readings from `direction` (any
@@ -152,38 +247,94 @@ export const candidatesAt = (
           (direction === null || sameDirection(reading.direction, direction)),
       )
       .map(fromReading),
-    ...world.folders
-      .filter((folder) => direction === null || sameDirection(folder.direction, direction))
-      .flatMap((folder) =>
-        folder.held
-          .filter((held) => held.regions.includes(region))
-          .map((held) => fromHeld(folder, held)),
-      ),
+    ...world.folders.flatMap((folder) =>
+      folder.held
+        .filter(
+          (held) =>
+            held.regions.includes(region) &&
+            (direction === null || sameDirection(heldDirection(folder, held), direction)),
+        )
+        .map((held) => fromHeld(folder, held)),
+    ),
   ])
 
 /**
- * What Adopt can take at `region`: Toolpath's readings from the folder's direction, and the
- * features the folder already holds (to stage their removal). Never another folder's own feature.
+ * Whether a 3+2 setup or a frame holds a reading already, from the direction it is read from
+ * (within 0.1°, `matchDirection`): as the same feature, or over the same faces — a tilt reading
+ * (`statedAs`), or another reading of them.
+ */
+const heldHere = (folder: SessionFrame, reading: SessionReading): boolean =>
+  folder.held.some(
+    (held) =>
+      (('tag' in held.ref && tagKey(held.ref.tag) === tagKey(reading.key)) ||
+        sameSet(held.regions, reading.regions)) &&
+      matchDirection([heldDirection(folder, held)], reading.direction).index === 0,
+  )
+
+/**
+ * Whether Adopt in a folder offers a reading: one a tool cuts, from a direction the folder cuts
+ * from (`cutsFrom`) — and in a 3+2 setup or a frame, which only adds, one it does not hold from
+ * that direction already (`heldHere`). One stated in another setup or frame is offered: Confirm
+ * moves it here. A click and a hole's group both offer these. A tilt reading (`folderReadings`)
+ * is stated by its faces (`statedAs`), and with no analysis to number its faces by
+ * (`preparationId`) none can, so it is offered to none.
+ */
+const offeredTo = (world: SessionWorld, folder: SessionFrame, reading: SessionReading): boolean =>
+  !reading.unplannable &&
+  (!reading.tilt || Boolean(world.preparationId)) &&
+  cutsFrom(folder, reading.direction) &&
+  (!folder.reaches || !heldHere(folder, reading))
+
+/** The cosine of the angle between two directions. */
+const cosine = (a: PlanDirection, b: PlanDirection): number =>
+  (a.x * b.x + a.y * b.y + a.z * b.z) / (Math.hypot(a.x, a.y, a.z) * Math.hypot(b.x, b.y, b.z))
+
+/**
+ * A 3+2 setup's readings, best first, so the one kept of each set of faces (`distinct`) is the
+ * best: the one closest to `along` (the clicked face's own direction), then the setup's own
+ * direction, then the least tilted; report order breaks the rest.
+ */
+const bestFirst = (
+  folder: SessionFrame,
+  readings: Array<SessionReading>,
+  along: PlanDirection | null,
+): Array<SessionReading> => {
+  const closeness = (direction: PlanDirection) => (along ? cosine(along, direction) : 0)
+  const own = (direction: PlanDirection) => Number(sameDirection(folder.direction, direction))
+  // Closest first, then the setup's own direction, then the nearest to it: each a tie-break.
+  return [...readings].sort(({ direction: a }, { direction: b }) => {
+    const nearer = closeness(b) - closeness(a)
+    if (nearer !== 0) {
+      return nearer
+    }
+    const owned = own(b) - own(a)
+    return owned !== 0 ? owned : cosine(folder.direction, b) - cosine(folder.direction, a)
+  })
+}
+
+/**
+ * What Adopt can take at `region`: Toolpath's readings from the directions the folder cuts from
+ * (`cutsFrom`), and — but in a 3+2 setup, whose frames take them out — the features the folder
+ * already holds (to stage their removal). Never another folder's own feature. In a 3+2 setup the
+ * reading kept of each set of faces is the best (`bestFirst`), `along` the clicked face's own
+ * direction where a click gives one.
  */
 export const adoptCandidates = (
   world: SessionWorld,
   folderId: string,
   region: number,
+  along: PlanDirection | null = null,
 ): Array<Candidate> => {
   const folder = folderOf(world, folderId)
   if (!folder) {
     return []
   }
+  const offered = folderReadings(world, folder).filter(
+    (reading) => reading.regions.includes(region) && offeredTo(world, folder, reading),
+  )
   return distinct([
-    ...world.readings
-      .filter(
-        (reading) =>
-          !reading.unplannable &&
-          reading.regions.includes(region) &&
-          sameDirection(reading.direction, folder.direction),
-      )
-      .map(fromReading),
-    ...folder.held
+    ...(folder.reaches ? bestFirst(folder, offered, along) : offered).map(fromReading),
+    ...heldInView(folder)
       .filter((held) => held.regions.includes(region))
       .map((held) => fromHeld(folder, held)),
   ])
@@ -193,20 +344,21 @@ export const adoptCandidates = (
  * The features folders facing `direction` hold at `region`, the active folder's first: what a
  * Create/Edit click with nothing selected opens for editing. Not a stale one.
  */
-const homesFrom = (
+export const homesFrom = (
   world: SessionWorld,
   region: number,
   direction: PlanDirection,
   activeId: string | null,
 ): Array<Candidate> => {
   const order = world.folders
-    .filter((folder) => folder.tools && sameDirection(folder.direction, direction))
+    .filter((folder) => folder.tools)
     .sort((a, b) => Number(b.id === activeId) - Number(a.id === activeId))
   const out: Array<Candidate> = []
   for (const folder of order) {
     for (const held of folder.held) {
       if (
         !held.stale &&
+        sameDirection(heldDirection(folder, held), direction) &&
         held.regions.includes(region) &&
         !out.some((kept) => sameSet(kept.regions, held.regions))
       ) {
@@ -221,12 +373,13 @@ const homesFrom = (
 export interface ClickContext {
   world: SessionWorld
   /**
-   * What's open: nothing (Inspect), a folder, a tray; `aim`, a Z axis being picked — for a new
+   * What's open: nothing (Inspect), a folder — with `direction`, a frame of that 3+2 setup
+   * (`frameWorld`) — a tray; `aim`, a Z axis being picked — for a new
    * folder (`folderId` null) or a folder's tilt; `locked`, a read-only plan.
    */
   at:
     | { kind: 'inspect' }
-    | { kind: 'folder'; id: string }
+    | { kind: 'folder'; id: string; direction?: PlanDirection }
     | { kind: 'tray'; tray: TrayKind }
     | { kind: 'aim'; folderId: string | null }
     | { kind: 'locked' }
@@ -260,6 +413,11 @@ export interface GroupEdit {
   key: string
   name: string
   holes: ReadonlyArray<{ tag: string; regions: ReadonlyArray<number> }>
+  /**
+   * The setup it is edited in, its card open (a 3+2 setup's frame's), from a pencil. Absent, a
+   * box of its own, kept as the place under it changes.
+   */
+  into?: string
 }
 
 /** What a click does with what it took. */
@@ -269,7 +427,7 @@ export type ClickAct = 'select' | 'stageAdopt' | 'toggle' | 'edit'
  * What a click on a region does: takes at once, asks in the pop-up, nothing, or
  * nothing but `NOT_ACCESSIBLE` where the folder's direction can't reach it.
  */
-type ClickOutcome =
+export type ClickOutcome =
   | {
       kind: 'take'
       act: ClickAct
@@ -281,6 +439,8 @@ type ClickOutcome =
   | { kind: 'choose'; act: ClickAct; region: number; candidates: Array<Candidate> }
   | { kind: 'miss'; region: number; direction: PlanDirection }
   | { kind: 'unreachable'; region: number }
+  /** A 3+2 setup's Adopt: only features read from directions it does not reach (`beyondTilt`). */
+  | { kind: 'beyond'; region: number; direction: PlanDirection }
 
 /** What a click on a region the open folder's direction can't reach says, for a moment. */
 export const NOT_ACCESSIBLE = 'Not accessible from this direction.'
@@ -349,7 +509,6 @@ const grouped = (ctx: ClickContext, outcome: ClickOutcome): ClickOutcome => {
  */
 const freshHoleGroup = (
   ctx: ClickContext,
-  _region: number,
   candidates: ReadonlyArray<Candidate>,
 ): ClickOutcome | null => {
   const selected = new Set(ctx.selection)
@@ -374,36 +533,44 @@ const alongAxis = (a: PlanDirection, b: PlanDirection): boolean =>
   Math.cos((ALONG_DEGREES * Math.PI) / 180)
 
 /**
- * What a folder facing `direction` can reach: the regions some feature reads from it, a
- * feature Toolpath's plan trimmed cuts from it, or a folder facing it pins — but an undercut wall,
- * surface under material from there, only where it goes all the way round: each of its faces read
- * as part of a whole cylinder whose axis is the direction's. A person's own features reach
- * nothing more. Null where nothing at all is read from it: a direction not analyzed says nothing.
+ * What a folder can reach, from the directions it cuts from (`cutsFrom`): the regions some
+ * feature reads from one, a feature Toolpath's plan trimmed cuts from one, or a folder pins from
+ * one — but an undercut wall, surface under material from there, only where it goes all the way
+ * round: each of its faces read as part of a whole cylinder whose axis is its direction's. A
+ * person's own features reach nothing more. Null where nothing at all is read from them: a
+ * direction not analyzed says nothing.
  */
-const reachableFrom = (world: SessionWorld, direction: PlanDirection): Set<number> | null => {
-  const from = (each: { direction: PlanDirection }) => sameDirection(each.direction, direction)
-  const readings = world.readings.filter(from)
+const reachableFrom = (world: SessionWorld, folder: SessionFrame): Set<number> | null => {
+  const from = (each: { direction: PlanDirection }) => cutsFrom(folder, each.direction)
+  const readings = folderReadings(world, folder).filter(from)
   if (readings.length === 0) {
     return null
   }
-  let round: Set<number> | null = null
-  const reaches = (each: { type: string | null; regions: ReadonlyArray<number> }) => {
-    if (each.type !== UNDERCUT_WALL) {
-      return true
-    }
-    round ??= new Set(
+  const round = (direction: PlanDirection) =>
+    new Set(
       world.readings
         .filter((reading) => wholeCylinder(reading.type) && alongAxis(direction, reading.direction))
         .flatMap((reading) => reading.regions),
     )
-    return each.regions.every((region) => round!.has(region))
+  const reaches = (each: {
+    type: string | null
+    regions: ReadonlyArray<number>
+    direction: PlanDirection
+  }) => {
+    if (each.type !== UNDERCUT_WALL) {
+      return true
+    }
+    const whole = round(each.direction)
+    return each.regions.every((region) => whole.has(region))
   }
   const reached = [
     ...readings,
     ...world.trimmed.filter(from),
-    ...world.folders
-      .filter(from)
-      .flatMap((folder) => folder.held.filter((held) => 'tag' in held.ref)),
+    ...world.folders.flatMap((each) =>
+      each.held
+        .map((held) => ({ ...held, direction: heldDirection(each, held) }))
+        .filter((held) => 'tag' in held.ref && from(held)),
+    ),
   ].filter(reaches)
   return new Set(reached.flatMap((each) => each.regions))
 }
@@ -420,7 +587,7 @@ const stagingFolder = (
   world: SessionWorld,
   at: ClickContext['at'],
   editing: boolean,
-): SessionFolder | null => {
+): SessionFrame | null => {
   const folder = at.kind === 'folder' ? folderOf(world, at.id) : null
   return folder && (folder.tools || editing) ? folder : null
 }
@@ -436,7 +603,7 @@ export const unreachableRegions = (
   editing = false,
 ): Array<number> | null => {
   const folder = stagingFolder(world, at, editing)
-  const reach = folder ? reachableFrom(world, folder.direction) : null
+  const reach = folder ? reachableFrom(world, folder) : null
   return reach ? regions.filter((region) => !reach.has(region)) : null
 }
 
@@ -486,16 +653,17 @@ const withoutOpen = (world: SessionWorld, outcome: ClickOutcome): ClickOutcome =
 }
 
 /**
- * What a click (or Shift-click) on `region` does, per the spec's Clicks table:
- * a click takes one region, a Shift-click a whole feature. Drawing a feature, a click away
+ * What a click (or Shift-click) on `region` does: a click takes one region, a Shift-click a whole feature. Drawing a feature, a click away
  * from the selection also takes the faces between; with `alone` (Alt held), the region alone.
- * Where the open folder's direction can't reach, it takes nothing.
+ * Where the open folder's direction can't reach, it takes nothing. `along`, the
+ * clicked face's own direction, picks which reading of its faces a 3+2 setup's Adopt offers.
  */
 export const clickOutcome = (
   ctx: ClickContext,
   region: number,
   shift: boolean,
   alone = false,
+  along: PlanDirection | null = null,
 ): ClickOutcome => {
   const { world, at } = ctx
   // Editing a hole's group, a click stages one of its holes out or back; anything else is nothing.
@@ -541,7 +709,20 @@ export const clickOutcome = (
       return choose('edit', region, homes)
     }
   }
-  const reach = reachableFrom(world, direction)
+  const reach = reachableFrom(world, folder)
+  // A 3+2 setup's region read only from directions it does not reach: said as its tilt refuses it.
+  const beyond = (): ClickOutcome | null => {
+    const read = folder.reaches
+      ? folderReadings(world, folder).find(
+          (each) =>
+            each.regions.includes(region) &&
+            !each.unplannable &&
+            !cutsFrom(folder, each.direction) &&
+            folder.setupReaches?.(each.direction) !== true,
+        )
+      : undefined
+    return read ? { kind: 'beyond', region, direction: read.direction } : null
+  }
   // Out of the folder's reach, a region is not taken, only said — but what is in hand already
   // (selected, staged, being edited, or the folder's own) still comes out, and no feature is offered
   // that would bring one in. A stale feature's regions are an older analysis's.
@@ -553,7 +734,7 @@ export const clickOutcome = (
   ])
   const takes = (face: number) => !outOfReach(reach, face) || inHand.has(face)
   if (!takes(region)) {
-    return { kind: 'unreachable', region }
+    return (!ctx.editing && !creating ? beyond() : null) ?? { kind: 'unreachable', region }
   }
   const reachable = (candidates: Array<Candidate>) =>
     candidates.filter((candidate) => candidate.regions.every(takes))
@@ -561,22 +742,25 @@ export const clickOutcome = (
     const read = reachable(candidatesAt(world, region, direction))
     return shift
       ? grouped(ctx, choose('toggle', region, read))
-      : (freshHoleGroup(ctx, region, read) ?? drawn(ctx, region, alone, reach))
+      : (freshHoleGroup(ctx, read) ?? drawn(ctx, region, alone, reach))
   }
-  const read = adoptCandidates(world, at.id, region)
+  const read = adoptCandidates(world, at.id, region, along)
   const candidates = reachable(read)
   if (candidates.length === 0) {
-    return read.length === 0 ? { kind: 'miss', region, direction } : { kind: 'unreachable', region }
+    return read.length === 0
+      ? (beyond() ?? { kind: 'miss', region, direction })
+      : { kind: 'unreachable', region }
   }
   // A feature mapped here, as Confirm would leave the folder, comes off at once; only a region
   // with none mapped asks. A stale feature's regions name other faces now.
   const staged = (regions: ReadonlyArray<number>) =>
     ctx.adopt?.find((item) => sameSet(item.regions, regions))
+  // A frame's own come off; what its setup holds in another frame is moved in (`heldInView`).
   const mapped = candidates.filter((candidate) => {
     const item = staged(candidate.regions)
     return item
       ? item.op === 'add'
-      : folder.held.some((held) => !held.stale && sameSet(held.regions, candidate.regions))
+      : heldInView(folder).some((held) => !held.stale && sameSet(held.regions, candidate.regions))
   })
   return grouped(ctx, choose('stageAdopt', region, mapped.length > 0 ? mapped : candidates))
 }
@@ -599,22 +783,35 @@ export const hoverRegions = (
   return outcome.kind === 'take' ? outcome.regions : outcome.kind === 'choose' ? [region] : []
 }
 
+/** The part's features reading `region` from `direction`. */
+export const readingsAt = (world: SessionWorld, region: number, direction: PlanDirection) =>
+  world.readings.filter(
+    (reading) => reading.regions.includes(region) && sameDirection(reading.direction, direction),
+  )
+
 /**
- * Adopt's hint where no feature reads the region from the folder's direction. A part with no
- * preparationId has no Create/Edit to point at. Where one does but no tool cuts it, main's
- * refusal says so.
+ * Adopt's hint where nothing at the region can be taken. No feature reads it from the
+ * folder's direction: Create/Edit makes one, where the part has a preparationId. Where one
+ * does, but no tool cuts it, main's refusal says so; else it is here already — a 3+2 setup or frame
+ * (`folderId`) holding it from this direction (`heldHere`).
  */
 export const adoptMissText = (
   world: SessionWorld,
   region: number,
   direction: PlanDirection,
   noprep: boolean,
-) =>
-  world.readings.some(
-    (reading) => reading.regions.includes(region) && sameDirection(reading.direction, direction),
-  )
-    ? refusalText({ kind: 'noTool' })
-    : `No feature reads region ${region} from ${world.directionName(direction)}.${noprep ? '' : ' Use Create/Edit to make one.'}`
+  folderId?: string,
+) => {
+  const read = readingsAt(world, region, direction)
+  if (read.length === 0) {
+    return `No feature reads region ${region} from ${world.directionName(direction)}.${noprep ? '' : ' Use Create/Edit to make one.'}`
+  }
+  if (read.every((reading) => reading.unplannable)) {
+    return refusalText({ kind: 'noTool' })
+  }
+  const folder = folderId ? folderOf(world, folderId) : undefined
+  return `Already in this ${folder?.setupReaches ? 'frame' : 'setup'}.`
+}
 
 /** A feature Adopt has staged: to pin (`tag`) or to take out of the folder (`ref`). */
 export interface AdoptItem {
@@ -622,6 +819,8 @@ export interface AdoptItem {
   key: string
   regions: Array<number>
   label: string
+  /** The direction it is cut from; absent, the folder's own. */
+  direction?: PlanDirection
   tag?: string
   ref?: FeatureRef
 }
@@ -632,14 +831,16 @@ export interface AdoptItem {
  */
 export const stageAdopt = (
   pending: ReadonlyArray<AdoptItem>,
-  folder: SessionFolder,
+  folder: SessionFrame,
   candidate: Candidate,
 ): Array<AdoptItem> => {
   const at = pending.findIndex((item) => sameSet(item.regions, candidate.regions))
   if (at >= 0) {
     return pending.filter((_, i) => i !== at)
   }
-  const held = folder.held.find((each) => sameSet(each.regions, candidate.regions))
+  // In a frame, one its setup holds over the same faces from another frame is what the add moves
+  // here, never a feature to take out (`heldInView`).
+  const held = heldInView(folder).find((each) => sameSet(each.regions, candidate.regions))
   return [
     ...pending,
     held
@@ -648,6 +849,7 @@ export const stageAdopt = (
           key: held.key,
           regions: ascending(held.regions),
           label: held.label,
+          direction: heldDirection(folder, held),
           ref: held.ref,
         }
       : {
@@ -655,6 +857,7 @@ export const stageAdopt = (
           key: candidate.key,
           regions: candidate.regions,
           label: candidate.label,
+          direction: candidate.direction,
           tag: candidate.key,
         },
   ]
@@ -666,7 +869,7 @@ export const stageAdopt = (
  */
 export const stageAdoptGroup = (
   pending: ReadonlyArray<AdoptItem>,
-  folder: SessionFolder,
+  folder: SessionFrame,
   candidate: Candidate,
   group: ReadonlyArray<Candidate>,
 ): Array<AdoptItem> => {
@@ -730,7 +933,8 @@ export const createActionsOf = (
       ? [
           {
             kind: 'adopt' as const,
-            groupId: folderId,
+            setupId: folderId,
+            direction: folder.direction,
             pin: pinned.map((hole) => hole.key),
             takeOut: [],
             share,
@@ -739,25 +943,220 @@ export const createActionsOf = (
       : []),
     ...features.map((regions) => ({
       kind: 'assignRegions' as const,
-      groupId: folderId,
+      setupId: folderId,
+      direction: folder.direction,
       regions: ascending(regions),
       share,
     })),
   ]
 }
 
-/** Adopt's Confirm: one edit (`adopt`). */
+/**
+ * How a setup states the reading `tag`, as a list of none or one: by its tag, or one read from a
+ * tilt direction (`tiltReadings`) by its faces and type, as one of its own — a tilt direction's
+ * tags change with the tilt and the part's directions, so a tag would not last. A tilt reading with
+ * no analysis to number its faces by (`preparationId`) is stated not at all, never by its tag:
+ * `offeredTo` offers it nowhere.
+ */
+const statedAs = (
+  world: SessionWorld,
+  tag: string,
+  from: { direction?: PlanDirection },
+): Array<DraftFeature> => {
+  const tilt = world.tiltReadings?.find((each) => each.key === tag)
+  if (!tilt) {
+    return [{ tag, ...from }]
+  }
+  return world.preparationId
+    ? [
+        {
+          custom: {
+            regions: ascending(tilt.regions),
+            preparationId: world.preparationId,
+            featureType: tilt.type,
+          },
+          ...from,
+        },
+      ]
+    : []
+}
+
+/**
+ * Adopt's Confirm: one edit. A 3+2 setup's adds its features, each from its own direction
+ * (`addFeatures`, which stores the setup's own as absent, and moves each from wherever else it
+ * was) — a frame's from the frame's; `share` keeps what they overlap elsewhere (Keep Both). Any
+ * other's pins and takes out (`adopt`).
+ */
 export const adoptActionOf = (
-  folderId: string,
+  folder: SessionFrame,
   pending: ReadonlyArray<AdoptItem>,
   share: boolean,
-): DraftAction => ({
-  kind: 'adopt',
-  groupId: folderId,
-  pin: pending.flatMap((item) => (item.op === 'add' && item.tag ? [item.tag] : [])),
-  takeOut: pending.flatMap((item) => (item.op === 'remove' && item.ref ? [item.ref] : [])),
-  share,
-})
+  world: SessionWorld,
+): DraftAction =>
+  folder.reaches
+    ? {
+        kind: 'addFeatures',
+        setupId: folder.id,
+        features: pending.flatMap((item) =>
+          item.op === 'add' && item.tag
+            ? statedAs(world, item.tag, item.direction ? { direction: item.direction } : {})
+            : [],
+        ),
+        share,
+      }
+    : {
+        kind: 'adopt',
+        setupId: folder.id,
+        direction: folder.direction,
+        pin: pending.flatMap((item) => (item.op === 'add' && item.tag ? [item.tag] : [])),
+        takeOut: pending.flatMap((item) => (item.op === 'remove' && item.ref ? [item.ref] : [])),
+        share,
+      }
+
+/**
+ * Features taken out of setup `setupId` as the edits that do it, in order: its own by place, last
+ * first, then pins (`remove`).
+ */
+export const takeOutActions = (
+  setupId: string,
+  refs: ReadonlyArray<FeatureRef>,
+): Array<DraftAction> => {
+  const own: Array<DraftAction> = refs
+    .flatMap((ref) => ('custom' in ref ? [ref.custom] : []))
+    .sort((a, b) => b - a)
+    .map((index) => ({ kind: 'unassignCustom', setupId, index }))
+  const tags = refs.flatMap((ref) => ('tag' in ref ? [ref.tag] : []))
+  return tags.length > 0
+    ? [...own, { kind: 'remove', ids: [], features: tags.map((tag) => ({ tag, setupId })) }]
+    : own
+}
+
+/** An own feature's identity across an edit: its direction and its regions. */
+const ownKey = (feature: DraftFeature, setup: Pick<DraftSetup, 'direction'>): string | null =>
+  isTagFeature(feature)
+    ? null
+    : JSON.stringify([featureDirection(setup, feature), ascending(feature.custom.regions)])
+
+/**
+ * Adopt's Confirm as the edits it makes, in order, as one step: a 3+2 setup's or frame's features
+ * staged out taken out of its setup (`takeOutActions`) and what it adds (`adoptActionOf`); any other
+ * folder's, its one `adopt`. Tried on `tried`'s draft, what it adds goes first, so a frame whose
+ * last feature is swapped for another keeps its place and number; what is staged out is then named
+ * as the add left it (`leftOf`) — before it where that can't be told apart after it.
+ */
+export const adoptActionsOf = (
+  folder: SessionFrame,
+  pending: ReadonlyArray<AdoptItem>,
+  share: boolean,
+  world: SessionWorld,
+  tried?: { draft: Constraints; rules: PlanRules },
+): Array<DraftAction> => {
+  const add = adoptActionOf(folder, pending, share, world)
+  if (!folder.reaches) {
+    return [add]
+  }
+  const out = pending.flatMap((item) => (item.op === 'remove' && item.ref ? [item.ref] : []))
+  const adds = add.kind === 'addFeatures' && add.features.length === 0 ? [] : [add]
+  const first = [...takeOutActions(folder.id, out), ...adds]
+  if (!tried || adds.length === 0 || out.length === 0) {
+    return first
+  }
+  const after = applyDraftAction(tried.draft, add, tried.rules)
+  const before = tried.draft.setups.find((setup) => setup.id === folder.id)
+  const landed = 'draft' in after ? after.draft.setups.find((s) => s.id === folder.id) : undefined
+  if (!before || !landed) {
+    return first
+  }
+  const left = leftOf(before, landed, add, tried.rules.regionsOf)
+  const moved = out.map(left)
+  return moved.every((refs): refs is Array<FeatureRef> => refs !== null)
+    ? [...adds, ...takeOutActions(folder.id, moved.flat())]
+    : first
+}
+
+/**
+ * What an add taking over left of a feature a setup held: itself where it took none of it, the
+ * pieces of the setup's own where it took some, none where it took it all. Null where another
+ * feature cut the same way could have left one of them.
+ */
+const leftOf = (
+  before: DraftSetup,
+  landed: DraftSetup,
+  add: DraftAction,
+  regionsOf: PlanRules['regionsOf'],
+): ((ref: FeatureRef) => Array<FeatureRef> | null) => {
+  const regionsIn = (feature: DraftFeature) =>
+    isTagFeature(feature) ? regionsOf(feature.tag) : feature.custom.regions
+  const added = new Set(
+    (add.kind === 'addFeatures' ? add.features : []).map((feature) => ownKey(feature, landed)),
+  )
+  const cutFrom = (piece: OwnFeature, feature: DraftFeature) => {
+    const from = new Set(regionsIn(feature))
+    return (
+      sameDirection(featureDirection(landed, piece), featureDirection(before, feature)) &&
+      piece.custom.regions.every((region) => from.has(region))
+    )
+  }
+  return (ref) => {
+    if (
+      'tag' in ref &&
+      landed.features.some((each) => isTagFeature(each) && tagKey(each.tag) === tagKey(ref.tag))
+    ) {
+      return [ref]
+    }
+    const was = before.features.find((each, index) =>
+      'tag' in ref
+        ? isTagFeature(each) && tagKey(each.tag) === tagKey(ref.tag)
+        : index === ref.custom,
+    )
+    if (!was) {
+      return null
+    }
+    const pieces = landed.features.flatMap((piece, custom) =>
+      !isTagFeature(piece) && !added.has(ownKey(piece, landed)) && cutFrom(piece, was)
+        ? [{ custom, piece }]
+        : [],
+    )
+    // Whole still, it is itself, whatever else holds its regions.
+    const whole = pieces.filter(({ piece }) => ownKey(piece, landed) === ownKey(was, before))
+    if (whole.length === 1) {
+      return whole.map(({ custom }) => ({ custom }))
+    }
+    const alone = pieces.every(
+      ({ piece }) => before.features.filter((feature) => cutFrom(piece, feature)).length === 1,
+    )
+    return alone ? pieces.map(({ custom }) => ({ custom })) : null
+  }
+}
+
+/**
+ * Pin to…'s edit: `tags` stated in a folder, taking over — each from the direction it is read
+ * from, a 3+2 setup's by `addFeatures`.
+ */
+export const pinActionOf = (
+  folder: SessionFrame,
+  tags: ReadonlyArray<string>,
+  world: SessionWorld,
+): DraftAction =>
+  folder.reaches
+    ? {
+        kind: 'addFeatures',
+        setupId: folder.id,
+        features: tags.flatMap((tag) => {
+          const direction = folderReadings(world, folder).find(
+            (each) => each.key === tag,
+          )?.direction
+          return statedAs(world, tag, direction ? { direction } : {})
+        }),
+      }
+    : {
+        kind: 'adopt',
+        setupId: folder.id,
+        direction: folder.direction,
+        pin: [...tags],
+        takeOut: [],
+        share: false,
+      }
 
 /** Whether two refs name the same feature of a folder: a pin by its tag, one of its own by place. */
 const sameRef = (a: FeatureRef, b: FeatureRef): boolean =>
@@ -816,9 +1215,9 @@ export const carryOf = (
 const ownOf = (action: DraftAction, folderId: string, ref: FeatureRef): boolean => {
   const same = (other: FeatureRef) => sameRef(ref, other)
   if (action.kind === 'adopt') {
-    return folderId === action.groupId && action.takeOut.some(same)
+    return folderId === action.setupId && action.takeOut.some(same)
   }
-  return action.kind === 'editFeature' && folderId === action.groupId && same(action.feature)
+  return action.kind === 'editFeature' && folderId === action.setupId && same(action.feature)
 }
 
 /** Whether a feature after the action is the one it makes: a pin it adds, or its regions as one. */
@@ -828,17 +1227,21 @@ const madeBy = (
   ref: FeatureRef,
   regions: ReadonlyArray<number>,
 ): boolean => {
-  if (action.kind === 'adopt') {
+  if (action.kind === 'adopt' || action.kind === 'addFeatures') {
+    const pinned =
+      action.kind === 'adopt'
+        ? action.pin
+        : action.features.flatMap((feature) => (isTagFeature(feature) ? [feature.tag] : []))
     return (
-      folderId === action.groupId &&
+      folderId === action.setupId &&
       'tag' in ref &&
-      action.pin.some((tag) => tagKey(tag) === tagKey(ref.tag))
+      pinned.some((tag) => tagKey(tag) === tagKey(ref.tag))
     )
   }
   if (action.kind === 'assignRegions' || action.kind === 'editFeature') {
     const into = action.kind === 'editFeature' ? action.into : undefined
     return (
-      (folderId === action.groupId || folderId === into) &&
+      (folderId === action.setupId || folderId === into) &&
       'custom' in ref &&
       sameSet(regions, action.regions)
     )
@@ -896,7 +1299,7 @@ export const confirmEffects = (
   action: DraftAction,
   /**
    * On overlap is offered, listing the losses Keep Both would spare itself (`overlapLines`): not
-   * said again. A folder of the active one's frame loses its regions either way, so is still said.
+   * said again. A feature of the active setup loses its regions either way, so is still said.
    */
   overlapListed = false,
 ): ConfirmEffects => {
@@ -910,9 +1313,7 @@ export const confirmEffects = (
     `${loss.feature}${loss.folderId === read.active ? '' : ` (${loss.folderName})`}`
   return {
     taken: read.losses
-      .filter((loss) =>
-        loss.folderId === read.active ? !loss.whole : !(listed && loss.otherFrame),
-      )
+      .filter((loss) => (loss.folderId === read.active ? !loss.whole : !listed))
       .map((loss) =>
         loss.whole
           ? `${loss.feature} leaves ${loss.folderName}`
@@ -945,7 +1346,7 @@ export interface OverlapLine {
 
 /**
  * A staged adopt's or create's overlaps, line by line: each thing `added` and what it overlaps in
- * a folder of another frame, which Take Over takes and Keep Both shares, read as Take Over would
+ * another setup, which Take Over takes and Keep Both shares, read as Take Over would
  * carry it out, so the lines hold under either setting. A feature Adopt takes out (`op: 'remove'`)
  * adds nothing. None for an action On overlap doesn't govern (Save always takes over; the trays).
  */
@@ -964,7 +1365,7 @@ export const overlapLines = (
     return []
   }
   return read.losses
-    .filter((loss) => loss.otherFrame)
+    .filter((loss) => loss.folderId !== read.active)
     .flatMap((loss) => {
       const lost = new Set(loss.regions)
       return added.flatMap((each, index) =>
@@ -994,12 +1395,18 @@ interface Loss {
   whole: boolean
   /** How many features what's left of it is cut into; 0 where it loses them all. */
   pieces: number
-  /**
-   * Its folder cuts from another frame than the active folder's, so Keep Both would spare it: the
-   * plan shares regions across frames only, and the active folder's own frame always gives them up.
-   */
-  otherFrame: boolean
 }
+
+/** A setup's features as regions, each by its ref: its pins by tag, its own by place. */
+const featuresOf = (
+  setup: Constraints['setups'][number],
+  rules: PlanRules,
+): Array<{ ref: FeatureRef; regions: ReadonlyArray<number> }> =>
+  setup.features.map((feature, custom) =>
+    isTagFeature(feature)
+      ? { ref: { tag: feature.tag }, regions: rules.regionsOf(feature.tag) }
+      : { ref: { custom }, regions: feature.custom.regions },
+  )
 
 /**
  * What an action takes from the features it doesn't make, carried out on the draft (`after`): each
@@ -1023,30 +1430,19 @@ const lossesOf = (
   }
   const active =
     action.kind === 'editFeature'
-      ? (action.into ?? action.groupId)
-      : 'groupId' in action
-        ? action.groupId
+      ? (action.into ?? action.setupId)
+      : 'setupId' in action
+        ? action.setupId
         : null
-  const placed = placedGroups(result.draft.setups)
-  const after = new Map(placed.map(({ group }) => [group.id, group]))
-  const frameOf = new Map(placed.map(({ group, frameId }) => [group.id, frameId]))
-  const activeFrame = active ? frameOf.get(active) : undefined
   const losses: Array<Loss> = []
   for (const folder of world.folders) {
-    const group = after.get(folder.id)
+    const setup = result.draft.setups.find((each) => each.id === folder.id)
+    const features = setup ? featuresOf(setup, rules) : []
     // The regions the folder still holds in features other than the one the action makes.
     const kept = new Set(
-      group
-        ? [
-            ...group.features.map((tag) => ({ ref: { tag }, regions: rules.regionsOf(tag) })),
-            ...(group.custom ?? []).map((feature, custom) => ({
-              ref: { custom },
-              regions: feature.regions,
-            })),
-          ].flatMap(({ ref, regions }) =>
-            madeBy(action, folder.id, ref, regions) ? [] : [...regions],
-          )
-        : [],
+      features.flatMap(({ ref, regions }) =>
+        madeBy(action, folder.id, ref, regions) ? [] : [...regions],
+      ),
     )
     for (const held of folder.held) {
       if (ownOf(action, folder.id, held.ref)) {
@@ -1056,11 +1452,12 @@ const lossesOf = (
       if (lost.length > 0) {
         const left = new Set(held.regions.filter((region) => kept.has(region)))
         // What's left is cut into features of the folder's own, each wholly in it.
-        const pieces = (group?.custom ?? []).filter(
-          (feature, custom) =>
-            !madeBy(action, folder.id, { custom }, feature.regions) &&
-            feature.regions.length > 0 &&
-            feature.regions.every((region) => left.has(region)),
+        const pieces = features.filter(
+          ({ ref, regions }) =>
+            'custom' in ref &&
+            !madeBy(action, folder.id, ref, regions) &&
+            regions.length > 0 &&
+            regions.every((region) => left.has(region)),
         ).length
         losses.push({
           key: held.key,
@@ -1070,7 +1467,6 @@ const lossesOf = (
           regions: lost,
           whole: lost.length === held.regions.length,
           pieces,
-          otherFrame: frameOf.get(folder.id) !== activeFrame,
         })
       }
     }
@@ -1096,15 +1492,16 @@ const madeWords = (
 ): string => {
   if (
     (action.kind !== 'assignRegions' && action.kind !== 'editFeature') ||
-    !action.regions.length
+    action.regions.length === 0
   ) {
     return ''
   }
-  const folderId = action.kind === 'editFeature' ? (action.into ?? action.groupId) : action.groupId
+  const folderId = action.kind === 'editFeature' ? (action.into ?? action.setupId) : action.setupId
   const folder = folderOf(world, folderId)
-  const made = placedGroups(after.setups)
-    .find(({ group }) => group.id === folderId)
-    ?.group.custom?.find((feature) => sameSet(feature.regions, action.regions))
+  const made = after.setups
+    .find((setup) => setup.id === folderId)
+    ?.features.flatMap((feature) => (isTagFeature(feature) ? [] : [feature.custom]))
+    .find((feature) => sameSet(feature.regions, action.regions))
   if (!folder || !made || made.featureType) {
     return ''
   }
@@ -1126,18 +1523,20 @@ export interface Editing {
   into: string
 }
 
-/** "Editing <feature>"'s name: with where it moves, edited from another folder. */
-export const editingLabel = (editing: Editing, world: SessionWorld): string =>
-  editing.into !== editing.folderId
-    ? `${editing.label} (from ${folderOf(world, editing.folderId)?.name ?? 'another folder'} · moves here if you change it)`
+/** "Editing <feature>"'s name: with the setup it is edited from, where that is another. */
+export const editingLabel = (editing: Editing, world: SessionWorld): string => {
+  const from = folderOf(world, editing.folderId)?.name
+  return editing.into !== editing.folderId && from
+    ? `${editing.label} (from ${from})`
     : editing.label
+}
 
 /** Save's edit: the feature's regions replaced, moved into the active folder only if changed. */
 export const saveActionOf = (editing: Editing, selection: ReadonlyArray<number>): DraftAction => {
   const changed = !sameSet(editing.regions, selection)
   return {
     kind: 'editFeature',
-    groupId: editing.folderId,
+    setupId: editing.folderId,
     feature: editing.ref,
     regions: ascending(selection),
     ...(changed && editing.into !== editing.folderId ? { into: editing.into } : {}),
@@ -1185,7 +1584,7 @@ const ignoreSplit = (
 }
 
 /**
- * A Z axis picked on the part (spec "Picking a Z axis"): the face's own axis as the viewer read it
+ * A Z axis picked on the part: the face's own axis as the viewer read it
  * (a flat face's outward normal or a round face's axis from the end facing the camera), where it
  * came from, and whether Flip reversed it.
  */
@@ -1233,25 +1632,30 @@ export const isStaged = (staged: StagedState): boolean =>
   staged.adopt.length > 0 ||
   staged.axis !== null
 
+/** What a Z axis is picked for: a new setup, or a setup's workholding orientation. */
+export type AimFor = 'add' | 'face' | 'addFrame' | 'turnFrame'
+
+/** Each aim's Confirm, and what it does. */
+const AIM_CONFIRM: Record<AimFor, { label: string; tip: string }> = {
+  add: { label: 'Add setup', tip: 'Add a setup cut from the picked direction.' },
+  face: { label: 'Set orientation', tip: 'Hold the part with the picked side facing up.' },
+  addFrame: { label: 'Add frame', tip: 'Add a frame cut from the picked direction.' },
+  turnFrame: { label: 'Set direction', tip: 'Cut this frame from the picked direction.' },
+}
+
 /**
- * The footer of a Z axis being picked: Add folder, or Set tilt, live once something is
- * picked that no other folder faces.
+ * The footer of a Z axis being picked: Add setup or a setup's workholding
+ * orientation, live once something is picked that no other setup faces.
  */
-export const aimFooter = (forTilt: boolean, picked: boolean, taken: string | null): Footer => {
-  const label = forTilt ? 'Set tilt' : 'Add folder'
+export const aimFooter = (aim: AimFor, picked: boolean, taken: string | null): Footer => {
+  const { label, tip } = AIM_CONFIRM[aim]
   if (!picked) {
     return { label, live: false, tip: 'Click a flat face or a round one on the part first' }
   }
   if (taken) {
     return { label, live: false, tip: `${taken} already faces this way.` }
   }
-  return {
-    label,
-    live: true,
-    tip: forTilt
-      ? 'Tilt this folder to the picked direction.'
-      : 'Add a folder machined from the picked direction.',
-  }
+  return { label, live: true, tip }
 }
 
 /** The one footer of a staging box: Discard and Confirm named for its action. */
@@ -1259,22 +1663,23 @@ export interface Footer {
   label: string
   /** Disabled while nothing is staged, but Editing's, which is always live. */
   live: boolean
-  /** Confirm's tooltip: what it does, or why it is off. */
-  tip: string
+  /** Discard's, where it is live though Confirm is not: an edit open drops at any time. */
+  discard?: boolean
+  /** Confirm's tooltip: what it does, or why it is off; null for none. */
+  tip: string | null
 }
 
 const SELECT_FIRST = 'Click regions on the part to select them first'
 
 /** The footer of a box that stages. */
 export const footerOf = (
-  box:
-    | { kind: 'folder'; mode: SelectionMode }
-    | { kind: 'tray'; tray: TrayKind }
-    | { kind: 'group' },
+  box: /** A setup's or a frame's. */
+  { kind: 'folder'; mode: SelectionMode } | { kind: 'tray'; tray: TrayKind } | { kind: 'group' },
   staged: StagedState,
   ignored: ReadonlyArray<number>,
 ): Footer => {
-  if (box.kind === 'group') {
+  // A group's edit, in its own box or in the card of the setup it is edited in.
+  if (box.kind === 'group' || staged.group) {
     const out = groupOut(staged).length
     return out > 0
       ? {
@@ -1285,6 +1690,7 @@ export const footerOf = (
       : {
           label: 'Take holes out',
           live: false,
+          discard: true,
           tip: 'Click holes of the group on the part, or their chips, first',
         }
   }
@@ -1316,7 +1722,7 @@ export const footerOf = (
     return {
       label: 'Create feature',
       live,
-      tip: live ? 'Make the selected regions one new feature in this folder.' : SELECT_FIRST,
+      tip: live ? 'Make the selected regions one new feature here.' : SELECT_FIRST,
     }
   }
   return box.tray === 'ignore'
@@ -1331,7 +1737,7 @@ export const footerOf = (
         label: openConfirmLabel(staged.selection),
         live,
         tip: live
-          ? 'Leave the selected regions to Toolpath, out of every folder and Ignore.'
+          ? 'Leave the selected regions to Toolpath, out of every setup and Ignore.'
           : SELECT_FIRST,
       }
 }
@@ -1377,7 +1783,7 @@ export const escapeStep = (
 }
 
 /** The box the right column shows: worked out from page state alone. */
-type BoxKind =
+export type BoxKind =
   | 'prompt'
   | 'feature'
   | 'group'
@@ -1391,7 +1797,7 @@ type BoxKind =
 export const boxOf = (state: {
   /** A Z axis being picked: its box, over whatever else is open. */
   aim?: boolean
-  /** A hole's group being edited: its editing box, over the feature box it opened from. */
+  /** A hole group pinned nowhere being edited: its own box, over the feature box it opened from. */
   group?: boolean
   /** The Holes box: under a feature selected from it, as a tray box is. */
   holes?: boolean
@@ -1445,8 +1851,14 @@ export const backLabel = (state: {
 }
 
 /** The folders holding each region, by id. */
-const holdersOf = (world: SessionWorld, region: number): Array<SessionFolder> =>
+const holdersOf = (world: SessionWorld, region: number): Array<SessionFrame> =>
   world.folders.filter((folder) => folder.held.some((held) => held.regions.includes(region)))
+
+/** Where a folder holds what it cuts from `direction`: "Setup 2", or a 3+2 setup's "Setup 2 · Frame 1". */
+const placeName = (folder: SessionFrame, direction: PlanDirection): string => {
+  const frame = folder.frameOf?.(direction)
+  return frame ? `${folder.name} · ${frame}` : folder.name
+}
 
 /** Where a feature's regions are now, in words: "Pinned to Folder 2 · from +Z", "Toolpath Decides". */
 export const regionStatus = (world: SessionWorld, regions: ReadonlyArray<number>): string => {
@@ -1459,7 +1871,7 @@ export const regionStatus = (world: SessionWorld, regions: ReadonlyArray<number>
     return {
       ignored: ignored.has(region),
       folders,
-      key: `${ignored.has(region)}|${folders.join(',')}`,
+      key: `${String(ignored.has(region))}|${folders.join(',')}`,
     }
   }
   const states = regions.map(stateOf)
@@ -1470,9 +1882,14 @@ export const regionStatus = (world: SessionWorld, regions: ReadonlyArray<number>
     }
     if (first.folders.length > 0) {
       return `Pinned to ${first.folders
-        .map((id) => {
-          const folder = folderOf(world, id)!
-          return `${folder.name} · from ${world.directionName(folder.direction)}`
+        .flatMap((id) => {
+          const folder = folderOf(world, id)
+          if (!folder) {
+            return []
+          }
+          const held = folder.held.find((each) => each.regions.includes(regions[0]!))
+          const direction = held ? heldDirection(folder, held) : folder.direction
+          return [`${placeName(folder, direction)} · from ${world.directionName(direction)}`]
         })
         .join(' and ')}`
     }
@@ -1488,8 +1905,9 @@ export type PinToItem =
   | { kind: 'none'; label: string; sub: string }
 
 /**
- * Pin to…: only folders facing a direction this exact feature is read from, each pinning
- * that reading, and taking over. To cut it from another direction, use Create/Edit.
+ * Pin to…: only folders cutting from a direction this exact feature is read from
+ * (`cutsFrom`), each pinning that reading, and taking over. To cut it from another direction, use
+ * Create/Edit.
  */
 export const pinToMenu = (
   world: SessionWorld,
@@ -1499,7 +1917,7 @@ export const pinToMenu = (
   const exact = world.readings.filter((reading) => sameSet(reading.regions, regions))
   const pinnable = exact.filter((reading) => !reading.unplannable)
   const offered = world.folders.flatMap((folder) => {
-    const reading = pinnable.find((each) => sameDirection(each.direction, folder.direction))
+    const reading = pinnable.find((each) => cutsFrom(folder, each.direction))
     return folder.tools && reading ? [{ folder, reading }] : []
   })
   if (offered.length === 0 && exact.length > 0 && pinnable.length === 0) {
@@ -1512,7 +1930,7 @@ export const pinToMenu = (
         kind: 'none',
         label:
           names.length > 0
-            ? `No folder faces ${names.join(' or ')}`
+            ? `No setup reaches ${names.join(' or ')}`
             : 'Not a feature Toolpath read',
         // No Create/Edit to point at without a preparationId.
         sub: noprep ? '' : 'use Create/Edit',
@@ -1525,7 +1943,7 @@ export const pinToMenu = (
     label: `Pin to ${folder.name}`,
     sub: regions.every((region) => folder.held.some((held) => held.regions.includes(region)))
       ? 'current'
-      : `from ${world.directionName(folder.direction)}`,
+      : `from ${world.directionName(reading.direction)}`,
     tag: reading.key,
   }))
 }
@@ -1555,7 +1973,7 @@ export const pinToTags = (world: SessionWorld, folderId: string, tag: string): A
 }
 
 /** A pencil in the feature box: the feature a folder holds, to edit there. */
-interface EditPencil {
+export interface EditPencil {
   folderId: string
   key: string
   ref: FeatureRef
@@ -1588,7 +2006,8 @@ export const editPencils = (
     ref: held.ref,
     regions: ascending(held.regions),
     name: held.label,
-    label: `Edit in ${folder.name}${exact ? '' : ` · ${held.label}`}`,
+    // A 3+2 setup's feature is edited in its frame: the pencil names it, as Pinned does.
+    label: `Edit in ${placeName(folder, heldDirection(folder, held))}${exact ? '' : ` · ${held.label}`}`,
   }))
 }
 
@@ -1663,31 +2082,6 @@ export const choiceRow = (
   }
 }
 
-/**
- * The folded line: "3 axis · From +Z", "… · Analyzing…", "… · Not analyzed", "… · Analysis
- * failed" for a folder the page reads as failed. An analysis asked for and not come back is
- * a direction not analyzed, as the folder's rows say.
- */
-export const foldedLine = (
-  process: string,
-  direction: PlanDirection | null,
-  analysis: DirectionAnalysis | 'failed' | undefined,
-  directionName: (direction: PlanDirection) => string,
-): string =>
-  [
-    process,
-    direction ? `From ${directionName(direction)}` : null,
-    analysis === 'analyzing'
-      ? 'Analyzing…'
-      : analysis === 'unanalyzed'
-        ? 'Not analyzed'
-        : analysis === 'failed'
-          ? 'Analysis failed'
-          : null,
-  ]
-    .filter(Boolean)
-    .join(' · ')
-
 /** A direction exactly as sent, as a key: what the page holds each ask and refusal under. */
 export const directionKey = (direction: PlanDirection): string =>
   `${direction.x},${direction.y},${direction.z}`
@@ -1696,7 +2090,7 @@ export const directionKey = (direction: PlanDirection): string =>
  * Where a folder's direction stands on the page: its features in; on their way; not
  * analyzed, to be asked for; or failed — Toolpath did not analyze it and is not on its way to it.
  */
-type DirectionStanding = 'analyzed' | 'analyzing' | 'unanalyzed' | 'failed'
+export type DirectionStanding = 'analyzed' | 'analyzing' | 'unanalyzed' | 'failed'
 
 /**
  * A direction's standing, from what the report and the part say of it (`directionAnalysis`) and
@@ -1740,18 +2134,18 @@ export const PICKED_COLOR = 0xf97316
 export const HOVER_COLOR = 0xffb066
 
 /** The regions the session paints over the plan's own colours. */
-interface SessionPaintInput {
+export interface SessionPaintInput {
   /** Selected, or staged to add with no folder open: orange. */
   picked: Iterable<number>
   /** Adopt's staged features for the open folder: in its colour, not orange. */
-  own?: { regions: Iterable<number>; color: number }
+  own?: { regions: Iterable<number>; color: number } | undefined
   /** Staged to come out (Adopt removals, regions dropped while editing, unignored): bare. */
   dropping: Iterable<number>
   /** What a click would take, or a row lit: light orange; the pop-up open, its row in orange. */
   hover: Iterable<number>
   choosing: boolean
   /** The selection's colours where a view changes them (DFM's blue); else the oranges. */
-  colors?: { picked: number; hover: number }
+  colors?: { picked: number; hover: number } | undefined
 }
 
 /**
