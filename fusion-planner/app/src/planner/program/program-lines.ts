@@ -12,8 +12,9 @@ import { type SetupOperations, toolpathActionsByKey } from '../operations'
   operation, in the plan's order, carrying what the panels read in its `metadata` — the Engine's
   action id, its place ("Setup 2 · Operation 3"), its tool and number (`@st-01`, `T9`, numbered by
   `operationsOf`), its feeds and speeds, its times and lengths, the features it cuts. A 3+2
-  setup's frames are folders under its own line (`hold:N`, by its first setup), as the estimate
-  puts a hold's setups under it.
+  setup's frames are folders under its own line (`hold:N`), as the estimate puts a hold's setups
+  under it, each listing the operations cut from its direction; the player still takes the setup's
+  operations in machining order.
 
   What is the estimate's alone is left neutral: no rates, prices or totals (every `total` is 0, no
   patches). An operation unticked (not to load into Fusion) is a disabled line, as an operation of
@@ -22,8 +23,8 @@ import { type SetupOperations, toolpathActionsByKey } from '../operations'
   folder is disabled when none of its operations is ticked, a 3+2 setup when none of its frames'
   is.
 
-  The keys are the Review list's (`operationsOf`): `setup:<setup idx>` and
-  `action:<setup idx>:<place>`, so a tick is the same key either way. (Quoting keys an action by
+  The keys are the Review list's (`operationsOf`): `setup:<setup idx>` (a frame's
+  `setup:<setup idx>:<frame>`) and `action:<setup idx>:<place>`, so a tick is the same key either way. (Quoting keys an action by
   its `idx`; the add-in by its place in its setup, which is what Load in Fusion leaves out by.)
 */
 
@@ -181,8 +182,8 @@ export const toolOf = (
 
 /**
  * A 3+2 setup's line, over its frames' folder lines as quoting's estimate puts a hold over its
- * setups' (`hold:<first setup idx>`): held in its own direction, its time its frames', loaded while
- * any of them is.
+ * setups' (`hold:<setup idx>`): held in its own direction, its time its frames', loaded while any
+ * of them is.
  */
 const holdLine = (
   hold: NonNullable<SetupOperations['hold']>,
@@ -213,6 +214,11 @@ export const programLines = (
   const setups: Array<PlanSetup> = []
   const files = new Map<string, string | null>()
   const calculated = toolpathActionsByKey(toolpaths)
+  /**
+   * What each of the plan's setups plays, by its idx, each action at its place: a 3+2 setup's frames
+   * list its actions apart, and the player takes them in machining order.
+   */
+  const playedBy = new Map<number, Map<number, PlanSetup['actions'][number]>>()
   /** Each 3+2 setup's line, by its key: where it goes in `lines`, and its frames' folder lines. */
   const holds = new Map<
     string,
@@ -227,7 +233,8 @@ export const programLines = (
     const planSetup = plan.setups.find((setup) => setup.idx === folder.setup)
     const actions = planSetup?.actions ?? []
     const ops: Array<ResolvedLine> = []
-    const played: PlanSetup['actions'] = []
+    const played = playedBy.get(folder.setup) ?? new Map<number, PlanSetup['actions'][number]>()
+    playedBy.set(folder.setup, played)
     folder.operations.forEach((operation) => {
       const action = actions[operation.place]
       const path = action ? calculated.get(`${folder.setup}:${action.idx}`) : undefined
@@ -235,7 +242,7 @@ export const programLines = (
       const machiningTime = typeof path?.machiningTime === 'number' ? path.machiningTime : null
       const file = path && !path.empty && !path.refusedReason ? (path.file ?? null) : null
       files.set(actionId, file)
-      played.push({
+      played.set(operation.place, {
         actionId,
         idx: action?.idx ?? operation.place,
         toolName: action?.toolName ?? '',
@@ -291,11 +298,15 @@ export const programLines = (
     if (folder.hold) {
       holds.get(folder.hold.key)!.frames.push(line)
     }
-    setups.push({
-      idx: folder.setup,
-      actions: played,
-      ...(folder.direction ? { direction: folder.direction } : {}),
-    })
+    if (!setups.some((setup) => setup.idx === folder.setup)) {
+      // A 3+2 setup is held in its own direction, its frames' folders each in theirs.
+      const direction = folder.hold?.direction ?? folder.direction
+      setups.push({ idx: folder.setup, actions: [], ...(direction ? { direction } : {}) })
+    }
+  }
+  for (const setup of setups) {
+    const played = playedBy.get(setup.idx) ?? new Map()
+    setup.actions = [...played.keys()].sort((a, b) => a - b).map((place) => played.get(place)!)
   }
   for (const { at, hold, frames } of holds.values()) {
     lines[at] = holdLine(hold, frames)

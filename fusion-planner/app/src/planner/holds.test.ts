@@ -1,15 +1,9 @@
-import {
-  type DraftAction,
-  type DraftSetup,
-  framesOf,
-  sameDirection,
-  SETUP_PROCESSES,
-} from '@toolpath/plan'
+import { type DraftAction, type DraftSetup, framesOf, SETUP_PROCESSES } from '@toolpath/plan'
 import { describe, expect, it } from 'vitest'
 
 import type { PlanDraft } from '../quoting/plan/plan-draft'
 import { stagedActions, stageFace, stageSetup, tryActions } from '../quoting/plan/quick-frames'
-import { fusionLayoutOf, reviewFolderOf, statedSetupsOf } from './holds'
+import { fusionLayoutOf, planFoldersOf, type PlannedSetupIn } from './holds'
 import { emptyDraft } from './local-draft'
 import { partInputsOf } from './part-inputs'
 
@@ -41,79 +35,112 @@ const tilted = (id: string) =>
     ],
   })
 
-describe('statedSetupsOf', () => {
-  it('tells a 3 axis setup as it is', () => {
-    const plain = setup('Op 10', DOWN, { features: [{ tag: 'hole1' }] })
-    expect(statedSetupsOf([plain])).toEqual([{ setup: plain, holdId: 'Op 10', frame: null }])
+/** One of Toolpath's setups: planned from the draft's setup `stated`, its actions pointing `ways`. */
+const planned = (
+  idx: number,
+  stated: number | null,
+  direction: typeof UP,
+  ways: Array<typeof UP | null>,
+): PlannedSetupIn => ({
+  idx,
+  direction,
+  ...(stated === null ? {} : { statedSetup: stated }),
+  actions: ways.map((way) => (way ? { direction: way } : {})),
+})
+
+describe('planFoldersOf', () => {
+  const draft = [setup('Op 10', DOWN), tilted('Op 20')]
+  const from = { id: 'Op 20', direction: UP }
+
+  it('names each setup for the draft setup it was planned from; a 3 axis setup has no frames', () => {
+    const [op10] = planFoldersOf(draft, [planned(0, 0, DOWN, [DOWN, DOWN])])
+    expect(op10).toEqual({ name: 'Op 10', from: { id: 'Op 10', direction: DOWN }, frames: null })
   })
 
-  it('tells a 3+2 setup as a 3 axis setup per direction, each with the features cut from it', () => {
-    const op = tilted('Op 20')
-    const frames = framesOf(op)
-    const stated = statedSetupsOf([op])
-    expect(stated.map((each) => each.setup.process)).toEqual(['3axis', '3axis', '3axis'])
-    expect(stated.map((each) => each.setup.direction)).toEqual([UP, TILT, SIDE])
-    expect(stated.map((each) => each.setup.features)).toEqual([
-      [{ tag: 'hole1' }],
-      [{ tag: 'hole2' }],
-      [{ tag: 'hole3' }],
+  it('puts each action of a 3+2 setup in the frame its tool points from, in machining order', () => {
+    const [, op20] = planFoldersOf(draft, [
+      planned(0, 0, DOWN, [DOWN]),
+      planned(1, 1, UP, [UP, SIDE, TILT, UP, TILT]),
     ])
-    // Its own direction keeps its id and name; each other is its frame's.
-    expect(stated.map((each) => each.setup.id)).toEqual(['Op 20', frames[1]!.id, frames[2]!.id])
-    expect(stated.map((each) => each.frame)).toEqual([null, frames[1]!.name, frames[2]!.name])
-    expect(stated.every((each) => each.holdId === 'Op 20' && !('frames' in each.setup))).toBe(true)
+    expect(op20).toEqual({
+      name: 'Op 20',
+      from,
+      frames: [
+        { name: 'Frame 1', direction: UP, own: true, places: [0, 3] },
+        { name: 'Frame 2', direction: TILT, own: false, places: [2, 4] },
+        { name: 'Frame 3', direction: SIDE, own: false, places: [1] },
+      ],
+    })
   })
 
-  it('keeps a 3+2 setup’s settings on each direction told', () => {
-    const op = { ...tilted('Op 20'), workholding: 'vacuumTable' as const }
-    expect(statedSetupsOf([op]).every((each) => each.setup.workholding === 'vacuumTable')).toBe(
-      true,
-    )
+  it('numbers frames as Plan Part does, leaving out one no action points from', () => {
+    const [op20] = planFoldersOf([tilted('Op 20')], [planned(0, 0, UP, [UP, SIDE])])
+    expect(op20!.frames!.map((frame) => [frame.name, frame.places])).toEqual([
+      ['Frame 1', [0]],
+      ['Frame 3', [1]],
+    ])
+  })
+
+  it('makes a direction no frame of the setup states a frame after them, and an action naming none its own', () => {
+    const [op20] = planFoldersOf([tilted('Op 20')], [planned(0, 0, UP, [DOWN, null, TILT])])
+    expect(op20!.frames!.map((frame) => [frame.name, frame.direction, frame.places])).toEqual([
+      ['Frame 1', UP, [1]],
+      ['Frame 2', TILT, [2]],
+      ['Frame 4', DOWN, [0]],
+    ])
+  })
+
+  it('names a setup Toolpath added, or one held another way than its stated setup, by its place', () => {
+    const folders = planFoldersOf(draft, [
+      planned(0, 0, DOWN, [DOWN]),
+      planned(1, null, SIDE, [SIDE]),
+    ])
+    expect(folders[1]).toEqual({ name: 'Setup 2', from: null, frames: null })
+    // A plan of other setups than these: its stated places shifted.
+    expect(planFoldersOf(draft, [planned(0, 1, DOWN, [DOWN])])[0]).toEqual({
+      name: 'Setup 1',
+      from: null,
+      frames: null,
+    })
+  })
+
+  it('reads a plan made before Toolpath stated setups by direction', () => {
+    const folders = planFoldersOf(draft, [
+      planned(0, null, DOWN, [DOWN]),
+      planned(1, null, UP, [UP]),
+    ])
+    expect(folders.map((folder) => folder.name)).toEqual(['Op 10', 'Op 20'])
   })
 })
 
 describe('fusionLayoutOf', () => {
-  it('names each of the plan’s first setups for its setup, and holds none for 3 axis setups', () => {
-    expect(fusionLayoutOf([setup('Op 10', UP), setup('Op 20', DOWN)])).toEqual({
-      setupNames: ['Op 10', 'Op 20'],
-      setupDirections: [
-        [0, 0, 1],
-        [0, 0, -1],
+  it('names each setup planned from the draft’s for it, a 3+2 setup with a folder per frame but its own', () => {
+    const layout = fusionLayoutOf(
+      [setup('Op 10', DOWN), tilted('Op 20')],
+      [
+        planned(0, 0, DOWN, [DOWN]),
+        planned(1, 1, UP, [UP, TILT, SIDE]),
+        planned(2, null, SIDE, [SIDE]),
       ],
-      holds: [],
+    )
+    expect(layout).toEqual({
+      setups: [
+        { setup: 0, direction: [0, 0, -1], name: 'Op 10', folders: [] },
+        {
+          setup: 1,
+          direction: [0, 0, 1],
+          name: 'Op 20',
+          folders: [
+            { name: 'Frame 2', direction: [TILT.x, TILT.y, TILT.z] },
+            { name: 'Frame 3', direction: [1, 0, 0] },
+          ],
+        },
+      ],
     })
   })
 
-  it('holds a 3+2 setup’s own direction and its frames as one Fusion setup, a Fusion folder per frame', () => {
-    const op = tilted('Op 20')
-    const frames = framesOf(op)
-    const layout = fusionLayoutOf([setup('Op 10', DOWN), op])
-    expect(layout.setupNames).toEqual(['Op 10', 'Op 20', frames[1]!.name, frames[2]!.name])
-    expect(layout.holds).toEqual([
-      {
-        setups: [1, 2, 3],
-        directions: [
-          [0, 0, 1],
-          [TILT.x, TILT.y, TILT.z],
-          [1, 0, 0],
-        ],
-        direction: [0, 0, 1],
-        name: 'Op 20',
-        folders: [null, frames[1]!.name, frames[2]!.name],
-      },
-    ])
-  })
-
-  it('holds nothing for a 3+2 setup cutting from its own direction alone: it is a setup like any other', () => {
-    const op = setup('Op 10', UP, { process: '3+2', features: [{ tag: 'hole1' }] })
-    expect(fusionLayoutOf([op]).holds).toEqual([])
-  })
-
-  it('tells no empty frame: Toolpath has nothing to cut from it', () => {
-    const op = setup('Op 10', UP, { process: '3+2', frames: [UP, SIDE] })
-    const layout = fusionLayoutOf([op])
-    expect(layout.setupDirections).toEqual([[0, 0, 1]])
-    expect(layout.holds).toEqual([])
+  it('lays out no plan', () => {
+    expect(fusionLayoutOf([tilted('Op 20')], [])).toEqual({ setups: [] })
   })
 })
 
@@ -188,83 +215,27 @@ describe('frames from Add frames, loaded into Fusion', () => {
 
   it('loads the 3+2 setup as one Fusion setup, a folder per frame named for it, once each frame has features', () => {
     const after = play(confirmed(), adopt('a', TILT, 'hole2'))
-    expect(fusionLayoutOf(after.setups)).toEqual({
-      setupNames: ['Setup 1', 'Frame 2', 'Frame 3'],
-      setupDirections: [
-        [0, 0, 1],
-        [TILT.x, TILT.y, TILT.z],
-        [BACK.x, BACK.y, BACK.z],
-      ],
-      holds: [
+    // Toolpath plans the one setup, each action from the frame of the feature it cuts.
+    const plan = [planned(0, 0, UP, [UP, TILT, BACK])]
+    expect(fusionLayoutOf(after.setups, plan)).toEqual({
+      setups: [
         {
-          setups: [0, 1, 2],
-          directions: [
-            [0, 0, 1],
-            [TILT.x, TILT.y, TILT.z],
-            [BACK.x, BACK.y, BACK.z],
-          ],
+          setup: 0,
           direction: [0, 0, 1],
           name: 'Setup 1',
-          folders: [null, 'Frame 2', 'Frame 3'],
+          folders: [
+            { name: 'Frame 2', direction: [TILT.x, TILT.y, TILT.z] },
+            { name: 'Frame 3', direction: [BACK.x, BACK.y, BACK.z] },
+          ],
         },
       ],
     })
   })
 
-  it('leaves out a frame added empty until a feature is added in it, as any empty frame', () => {
-    const layout = fusionLayoutOf(confirmed().setups)
-    expect(layout.holds).toEqual([
-      {
-        setups: [0, 1],
-        directions: [
-          [0, 0, 1],
-          [BACK.x, BACK.y, BACK.z],
-        ],
-        direction: [0, 0, 1],
-        name: 'Setup 1',
-        folders: [null, 'Frame 3'],
-      },
+  it('names a frame added empty as Plan Part does: a folder only once Toolpath cuts from it', () => {
+    const plan = [planned(0, 0, UP, [UP, BACK])]
+    expect(fusionLayoutOf(confirmed().setups, plan).setups[0]!.folders).toEqual([
+      { name: 'Frame 3', direction: [BACK.x, BACK.y, BACK.z] },
     ])
-  })
-})
-
-describe('reviewFolderOf', () => {
-  // Held UP, cutting hole2 tilted 1° from UP (as a frame added on the part can be) and hole3 TILT.
-  const NEAR = { x: 0, y: Math.sin(Math.PI / 180), z: Math.cos(Math.PI / 180) }
-  const op = setup('Op 20', UP, {
-    process: '3+2',
-    features: [
-      { tag: 'hole1' },
-      { tag: 'hole2', direction: NEAR },
-      { tag: 'hole3', direction: TILT },
-    ],
-  })
-  const frames = framesOf(op)
-  const frameName = (direction: typeof UP) =>
-    frames.find((frame) => sameDirection(frame.direction, direction))!.name
-  const hold = { id: 'Op 20', name: 'Op 20', direction: UP }
-  const folderOf = reviewFolderOf([setup('Op 10', DOWN), op])
-
-  it('lists a 3 axis setup as its own folder, and each direction of a 3+2 setup as its frame under it', () => {
-    expect(folderOf({ statedSetup: 0, direction: DOWN })).toEqual({ name: 'Op 10', hold: null })
-    expect(folderOf({ statedSetup: 1, direction: UP })).toEqual({ name: frameName(UP), hold })
-    expect(folderOf({ statedSetup: 2, direction: NEAR })).toEqual({ name: frameName(NEAR), hold })
-    expect(folderOf({ statedSetup: 3, direction: TILT })).toEqual({ name: frameName(TILT), hold })
-    // The setup's own direction is its first frame; one 1° off it is a frame of its own.
-    expect([frameName(UP), frameName(NEAR), frameName(TILT)]).toEqual([
-      'Frame 1',
-      'Frame 2',
-      'Frame 3',
-    ])
-  })
-
-  it('reads a setup by its direction where the plan states none, or one facing elsewhere', () => {
-    expect(folderOf({ direction: NEAR })).toEqual({ name: 'Frame 2', hold })
-    expect(folderOf({ statedSetup: 0, direction: TILT })).toEqual({ name: 'Frame 3', hold })
-  })
-
-  it('leaves a setup of Toolpath’s own, facing no way stated, to be named by its place', () => {
-    expect(folderOf({ direction: SIDE })).toBeNull()
-    expect(folderOf({ statedSetup: 9, direction: SIDE })).toBeNull()
   })
 })

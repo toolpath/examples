@@ -56,7 +56,12 @@ const toolpaths = {
     },
   ],
 }
-const folders = operationsOf(plan, 'mm', () => ({ name: 'Folder 1', hold: null }), toolpaths)
+const folders = operationsOf(
+  plan,
+  'mm',
+  [{ name: 'Folder 1', from: { id: 'f1', direction: { x: 0, y: 0, z: 1 } }, frames: null }],
+  toolpaths,
+)
 
 const programOf = (unticked: ReadonlySet<string> = new Set()) => {
   const { lines, setups, files } = programLines(folders, plan, toolpaths, unticked)

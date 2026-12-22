@@ -48,9 +48,10 @@ const plan: PlanForOperations = {
 describe('operationsOf', () => {
   it('lists each setup as its folder, and its operations, named as quoting’s estimate names them', () => {
     expect(
-      operationsOf(plan, 'mm', (s) =>
-        s.direction?.z === 1 ? { name: 'Folder 1', hold: null } : null,
-      ),
+      operationsOf(plan, 'mm', [
+        { name: 'Folder 1', from: { id: 'f1', direction: { x: 0, y: 0, z: 1 } }, frames: null },
+        { name: 'Setup 2', from: null, frames: null },
+      ]),
     ).toEqual([
       {
         key: 'setup:0',
@@ -144,46 +145,64 @@ describe('humanizePass', () => {
 })
 
 describe('a 3+2 setup’s frames', () => {
-  // Toolpath's plan of a 3+2 setup held +Z, told as one setup per direction (idx 0 and 1), then a
-  // 3 axis setup (idx 2): the plan's own setups, `plan`'s, and a third.
-  const held = { id: 'Op 20', name: 'Setup 2', direction: { x: 0, y: 0, z: 1 } }
-  const three: PlanForOperations = {
+  // Toolpath's plan of a 3+2 setup held +Z (idx 0), planned as one setup, its second and fourth
+  // actions tilted; then a 3 axis setup (idx 1).
+  const UP = { x: 0, y: 0, z: 1 }
+  const TILT = { x: 0, y: 0.5, z: 0.866 }
+  const action = (idx: number, direction: typeof UP) => ({
+    idx,
+    intent: 'Finish',
+    toolKey: 'synth-flat',
+    tool: flat,
+    direction,
+  })
+  const native: PlanForOperations = {
     ...plan,
     setups: [
-      { ...plan.setups[0]!, statedSetup: 0 },
-      { ...plan.setups[0]!, idx: 1, direction: { x: 0, y: 0.5, z: 0.866 }, statedSetup: 1 },
-      { ...plan.setups[1]!, idx: 2, statedSetup: 2 },
+      {
+        idx: 0,
+        direction: UP,
+        statedSetup: 0,
+        actions: [action(0, UP), action(1, TILT), action(2, UP), action(3, TILT)],
+      },
+      { ...plan.setups[1]!, statedSetup: 1 },
     ],
   }
-  const setups = operationsOf(three, 'mm', (setup) =>
-    setup.statedSetup === 2
-      ? { name: 'Setup 1', hold: null }
-      : { name: `Frame ${setup.statedSetup! + 1}`, hold: held },
-  )
-
-  it('puts each frame under its 3+2 setup, keyed by the setup’s first in the plan', () => {
-    expect(setups.map((setup) => [setup.key, setup.name, setup.hold?.key ?? null])).toEqual([
-      ['setup:0', 'Frame 1', 'hold:0'],
-      ['setup:1', 'Frame 2', 'hold:0'],
-      ['setup:2', 'Setup 1', null],
-    ])
-    expect(setups[1]!.hold).toEqual({
-      key: 'hold:0',
+  const setups = operationsOf(native, 'mm', [
+    {
       name: 'Setup 2',
-      direction: { x: 0, y: 0, z: 1 },
-    })
+      from: { id: 'Op 20', direction: UP },
+      frames: [
+        { name: 'Frame 1', direction: UP, own: true, places: [0, 2] },
+        { name: 'Frame 2', direction: TILT, own: false, places: [1, 3] },
+      ],
+    },
+    { name: 'Setup 1', from: { id: 'Op 10', direction: { x: 0, y: -1, z: 0 } }, frames: null },
+  ])
+
+  it('puts each frame under its 3+2 setup, keyed by the setup’s place in the plan', () => {
+    expect(setups.map((setup) => [setup.key, setup.name, setup.hold?.key ?? null])).toEqual([
+      ['setup:0:0', 'Frame 1', 'hold:0'],
+      ['setup:0:1', 'Frame 2', 'hold:0'],
+      ['setup:1', 'Setup 1', null],
+    ])
+    expect(setups[1]!.hold).toEqual({ key: 'hold:0', name: 'Setup 2', direction: UP })
+    expect(setups[1]!.direction).toEqual(TILT)
   })
 
   it('gives a frame no direction badge, as quoting’s Results tree gives a frame’s row none', () => {
     expect(setups.map((setup) => setup.badge)).toEqual([null, null, '−Y'])
   })
 
-  it('keeps each operation’s key by its own setup, so ticks and Load leave out the same', () => {
+  it('lists each frame’s operations, keyed by their place in the setup, so ticks and Load leave out the same', () => {
     expect(setups[1]!.operations.map((operation) => operation.key)).toEqual([
-      'action:1:0',
-      'action:1:1',
+      'action:0:1',
+      'action:0:3',
     ])
-    expect(leaveOutOf(setups, new Set(['action:1:1']))).toEqual([[1, 1]])
+    expect(leaveOutOf(setups, new Set(['action:0:3', 'action:0:2']))).toEqual([
+      [0, 2],
+      [0, 3],
+    ])
   })
 })
 
@@ -215,7 +234,7 @@ describe('ticks and leaving out', () => {
 
 describe('times and toolpaths', () => {
   it('takes each operation’s time and toolpath file by its setup and index, and sums its setup’s', () => {
-    const setups = operationsOf(plan, 'mm', () => null, {
+    const setups = operationsOf(plan, 'mm', [], {
       setups: [
         {
           idx: 0,

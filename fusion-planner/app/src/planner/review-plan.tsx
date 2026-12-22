@@ -335,14 +335,27 @@ export const ReviewPlan: FC<ReviewPlanProps> = ({
   const paintMode = viewMode.mode
   const theme = useMemo(() => selectionTheme(selectionColorsOf(paintMode)), [paintMode])
   const paintFaces = resultCoverage?.faces ?? null
-  const resultSetups = results.setups
-  /** The plan setup the folder selected stands for, by direction. */
-  const openResultId = openSetup?.direction
-    ? (resultSetups.find((setup) => {
-        const first = setup.orientations[0]
-        return first ? sameDirection(first.direction, openSetup.direction!) : false
-      })?.id ?? null)
-    : null
+  // The plan's setups as their faces show, a 3+2 setup's in its frames (`faceSetups`), one to one
+  // with `results.setups`.
+  const resultSetups = results.faceSetups
+  /** The plan setup the folder selected stands for, by its place; a frame's, by its direction. */
+  const openResultId = useMemo(() => {
+    const at = openSetup ? results.setups.findIndex((setup) => setup.idx === openSetup.setup) : -1
+    const setup = resultSetups[at]
+    if (!openSetup || !setup) {
+      return null
+    }
+    const frame = openSetup.hold
+      ? setup.frames.find((each) =>
+          each.orientations.some(
+            (orientation) =>
+              openSetup.direction !== null &&
+              sameDirection(orientation.direction, openSetup.direction),
+          ),
+        )
+      : undefined
+    return frame?.id ?? setup.id
+  }, [openSetup, results.setups, resultSetups])
   const notMachinedPainted = paintMode === 'notMachined' || (paintMode === 'selected' && listOpen)
   const paint: ReadonlyArray<RegionHighlight> = useMemo(() => {
     if (!paintFaces) {

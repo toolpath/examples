@@ -7,6 +7,7 @@ import {
   DEFAULT_IMPLICIT_LIBRARY,
   DEFAULT_MACHINE,
   MACHINE_ID,
+  MAX_TILT_DEG,
   TOOLPATH_DEFAULT_TOOLS,
 } from './engine-defaults'
 import { DEFAULT_INPUTS, emptyDraft } from './local-draft'
@@ -137,7 +138,7 @@ describe('planRequestOf', () => {
     })
   })
 
-  it('tells a 3+2 setup as a 3 axis setup per direction it cuts from, tilting none', () => {
+  it('sends a 3+2 setup as one setup on the machine tilting as far as it does, its features from their frames', () => {
     const tilted = folder('f1', UP, [], {
       process: '3+2',
       features: [{ tag: 'pocketA' }, { tag: 'holeB', direction: SIDE }],
@@ -153,14 +154,40 @@ describe('planRequestOf', () => {
       {
         direction: UP,
         workholding: 'syntheticVise',
-        features: [{ regions: [1, 2], featureType: 'pocket' }],
-      },
-      {
-        direction: SIDE,
-        workholding: 'syntheticVise',
-        features: [{ regions: [3], featureType: 'hole' }],
+        features: [
+          { regions: [1, 2], featureType: 'pocket' },
+          { regions: [3], featureType: 'hole', direction: SIDE },
+        ],
+        machine: { ...DEFAULT_MACHINE, maxTiltDeg: MAX_TILT_DEG },
       },
     ])
+  })
+
+  it('tilts only the 3+2 setups’ machine: a 3 axis setup takes the request’s, which tilts none', () => {
+    const setups = [
+      folder('f1', UP, ['pocketA']),
+      folder('f2', DOWN, [], { process: '3+2', features: [{ tag: 'holeB' }] }),
+    ]
+    const request = requestOf(
+      planRequestOf(draft({ setups, mayAddSetups: false, kernelVersion: 'k1' }), ANALYSIS),
+    )
+    const [three, tilting] = specSetups(request)
+    expect(three).not.toHaveProperty('machine')
+    expect(tilting).toMatchObject({ machine: { maxTiltDeg: MAX_TILT_DEG } })
+  })
+
+  it('sends a 3+2 setup only in a plan spec: on an analysis numbering no regions it is refused', () => {
+    const setups = [folder('f1', UP, ['pocketA'], { process: '3+2' })]
+    expect(
+      planRequestOf(draft({ setups, kernelVersion: 'k1' }), { ...ANALYSIS, preparationId: null }),
+    ).toEqual({ refused: REGION_PLAN_REFUSALS.notAnalyzedByRegion })
+  })
+
+  it('refuses a feature stated from a direction its setup does not reach', () => {
+    const setups = [folder('f1', UP, [], { features: [{ tag: 'holeB', direction: SIDE }] })]
+    expect(planRequestOf(draft({ setups, kernelVersion: 'k1' }), ANALYSIS)).toEqual({
+      refused: REGION_PLAN_REFUSALS.setupBeyondTilt,
+    })
   })
 
   it('sends every setup on the request’s machine and crib, whatever machine or crib it names', () => {

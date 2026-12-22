@@ -1,153 +1,154 @@
 import {
   type DraftSetup,
-  directionsOf,
-  featureDirection,
   framesOf,
   type PlanDirection,
+  plannedSetups,
   sameDirection,
 } from '@toolpath/plan'
 
 /*
-  How the draft's setups come into Fusion one to one: each setup its own Fusion setup, named for it,
-  and a 3+2 setup one Fusion setup holding all its frames, each frame's operations in a Fusion folder
-  of its name, tool-oriented. Toolpath is told each direction a 3+2 setup states features from as a
-  3 axis setup of its own (`statedSetupsOf`): its own direction first, then its frames', in frame
-  order, the order the plan keeps them first in. So a 3+2 setup is told to the importer by those
-  setups' places, as a 3+2 folder was before setups held frames. Toolpath tilting a setup itself
-  (Engine API 1.53's `maxTiltDeg`) serves a setup's tilts as one setup, which the importer can't
-  lay out: never asked for.
+  How Toolpath's plan of the draft comes into Review and into Fusion one to one. Toolpath plans a
+  3+2 setup as one setup, its machine sent with its tilt (`request.ts`), each of its actions pointing
+  from one of the setup's directions (`direction`, Engine API 1.53). Each of the plan's setups is the
+  draft setup it was planned from (`plannedSetups`: its `statedSetup`), named for it; one Toolpath
+  added is "Setup N". A 3+2 setup's actions are grouped into its frames by the direction each points
+  from, as quoting's Results tree groups a 3+2 setup's rows (`resultsView`): the setup's Plan Part
+  frames first (`framesOf`), each in its place, then each other direction an action points from,
+  "Frame N" by place, and a frame no action points from left out. Review lists a 3+2 setup over its
+  frames (`operations.ts`); Fusion loads it as one setup whose tilted passes the importer
+  tool-orients, each frame's operations in a Fusion folder of its name, but those of the setup's own
+  direction, which stay in the setup (`fusionLayoutOf`, the add-in's `fusion_layout.py`).
 */
 
 type Axis = [number, number, number]
 
-/** One setup Toolpath is told: a 3 axis setup, or one direction of a 3+2 setup's. */
-export interface StatedSetup {
-  /** As Toolpath is told it: 3 axis, held in this direction, with the features cut from it. */
-  setup: DraftSetup
-  /** The draft setup it is of. */
-  holdId: string
-  /** The frame it is of, by name ("Frame 2"); null for a 3 axis setup or a 3+2 setup's own direction. */
-  frame: string | null
+/** The parts of one of the plan's setups this reads. */
+export interface PlannedSetupIn {
+  idx: number
+  direction?: PlanDirection | null
+  /** The draft's setup it was planned from, by its place; absent for one Toolpath added. */
+  statedSetup?: number | null
+  actions: ReadonlyArray<{ direction?: PlanDirection | null }>
+}
+
+/** A frame of one of the plan's 3+2 setups: a direction its actions point from. */
+export interface PlanFrame {
+  /** "Frame N", by its place among the setup's frames and the plan's other directions. */
+  name: string
+  direction: PlanDirection
+  /** Whether it is the setup's own direction, the one it holds the part in. */
+  own: boolean
+  /** Its actions' places in the setup, in machining order. */
+  places: Array<number>
+}
+
+/** One of the plan's setups as Review lists it and Fusion loads it. */
+export interface PlanFolder {
+  /** The draft setup's name, or "Setup N" for one Toolpath added. */
+  name: string
+  /** The draft setup it was planned from, and its own direction; null for one Toolpath added. */
+  from: { id: string; direction: PlanDirection } | null
+  /** A 3+2 setup's frames that hold actions, in order; null for any other setup. */
+  frames: Array<PlanFrame> | null
 }
 
 /**
- * The setups Toolpath is told, in order: a 3 axis setup as it is; a 3+2 setup once for each
- * direction it states features from (`directionsOf`), its own first, each a 3 axis setup held that
- * way with the features cut from it and the setup's settings.
+ * A 3+2 setup's frames as its planned setup's actions point from them (quoting's `waysOf`): the
+ * setup's own frames, then the plan's other directions in the order an action first points from
+ * one, an action pointing from none said taken as the setup's own.
  */
-export const statedSetupsOf = (setups: ReadonlyArray<DraftSetup>): Array<StatedSetup> =>
-  setups.flatMap((setup): Array<StatedSetup> => {
-    if (setup.process !== '3+2') {
-      return [{ setup, holdId: setup.id, frame: null }]
-    }
-    const frames = framesOf(setup)
-    return directionsOf(setup).map((direction, at) => {
-      const own = at === 0
-      const frame = frames.find((each) => sameDirection(each.direction, direction))
-      const { frames: _frames, ...settings } = setup
-      return {
-        setup: {
-          ...settings,
-          id: own ? setup.id : (frame?.id ?? `${setup.id}:${at}`),
-          name: own ? setup.name : (frame?.name ?? setup.name),
-          process: '3axis',
-          direction,
-          features: setup.features
-            .filter((feature) => sameDirection(featureDirection(setup, feature), direction))
-            .map(({ direction: _direction, ...feature }) => feature),
-        },
-        holdId: setup.id,
-        frame: own ? null : (frame?.name ?? null),
-      }
-    })
-  })
+const framesFrom = (setup: DraftSetup, planned: PlannedSetupIn): Array<PlanFrame> => {
+  const wayOf = (action: PlannedSetupIn['actions'][number]): PlanDirection =>
+    action.direction ?? planned.direction ?? setup.direction
+  const ways = [...framesOf(setup).map((frame) => frame.direction), ...planned.actions.map(wayOf)]
+  return ways
+    .filter((each, at) => ways.findIndex((other) => sameDirection(other, each)) === at)
+    .map((direction, at) => ({
+      name: `Frame ${at + 1}`,
+      direction,
+      own: sameDirection(direction, setup.direction),
+      places: planned.actions.flatMap((action, place) =>
+        sameDirection(wayOf(action), direction) ? [place] : [],
+      ),
+    }))
+    .filter((frame) => frame.places.length > 0)
+}
 
-/** A setup held as one Fusion setup: the plan's setups it holds and their names, by place. */
-interface HoldSent {
-  /** The plan's setups (indices) it holds: the setup's own first, then each frame's. */
-  setups: Array<number>
-  /** Each one's direction, as stated: the add-in checks the plan kept them in place. */
-  directions: Array<Axis>
-  /** The Fusion setup's Z: the setup's own direction. */
+/**
+ * Each of the plan's setups as Review lists it and Fusion loads it, in the plan's order: named for
+ * the draft setup it was planned from — only where it is held that setup's way: a plan of other
+ * setups than these, its places shifted, names none — and a 3+2 setup's actions in its frames.
+ */
+export const planFoldersOf = (
+  setups: ReadonlyArray<DraftSetup>,
+  planned: ReadonlyArray<PlannedSetupIn>,
+): Array<PlanFolder> => {
+  const matched = plannedSetups(
+    setups,
+    planned.map((setup) => ({
+      directions: setup.direction ? [setup.direction] : [],
+      statedSetup: setup.statedSetup,
+    })),
+  )
+  return planned.map((each, at) => {
+    const setup = matched[at]
+    if (!setup || (each.direction && !sameDirection(each.direction, setup.direction))) {
+      return { name: `Setup ${each.idx + 1}`, from: null, frames: null }
+    }
+    return {
+      name: setup.name,
+      from: { id: setup.id, direction: setup.direction },
+      frames: setup.process === '3+2' ? framesFrom(setup, each) : null,
+    }
+  })
+}
+
+/** One of the plan's setups as the add-in's load names it and lays it out. */
+interface SetupSent {
+  /** Its place in the plan and in the CAM export. */
+  setup: number
+  /** Its direction, as planned: the add-in checks the export has it there. */
   direction: Axis
   name: string
-  /** The Fusion folder each one's operations go in: none for the setup's own direction. */
-  folders: Array<string | null>
+  /**
+   * A 3+2 setup's frames but its own direction's, each a Fusion folder of its name: the operations
+   * of the passes whose tool points from its direction go in it.
+   */
+  folders: Array<{ name: string; direction: Axis }>
 }
 
 interface FusionLayout {
-  /** The name each of the plan's first setups is stated by, by place, and its direction. */
-  setupNames: Array<string>
-  setupDirections: Array<Axis>
-  holds: Array<HoldSent>
+  setups: Array<SetupSent>
 }
 
 const axis = (d: { x: number; y: number; z: number }): Axis => [d.x, d.y, d.z]
 
-/** The Fusion setups and folders the draft's setups are, as the add-in's load takes them. */
-export const fusionLayoutOf = (setups: ReadonlyArray<DraftSetup>): FusionLayout => {
-  const stated = statedSetupsOf(setups)
-  const holds = setups.flatMap((setup): Array<HoldSent> => {
-    const members = stated.flatMap((each, at) => (each.holdId === setup.id ? [{ each, at }] : []))
-    if (setup.process !== '3+2' || members.length < 2) {
-      return []
-    }
-    return [
-      {
-        setups: members.map(({ at }) => at),
-        directions: members.map(({ each }) => axis(each.setup.direction)),
-        direction: axis(setup.direction),
-        name: setup.name,
-        folders: members.map(({ each }) => each.frame),
-      },
-    ]
-  })
-  return {
-    setupNames: stated.map((each) => each.setup.name),
-    setupDirections: stated.map((each) => axis(each.setup.direction)),
-    holds,
-  }
-}
-
-/** Where Review lists one of the plan's setups: its folder's name, and the 3+2 setup it is a frame of. */
-export interface ReviewFolder {
-  name: string
-  /** The draft's 3+2 setup it is a frame of, listed over its frames: its id, name and own direction. */
-  hold: { id: string; name: string; direction: PlanDirection } | null
-}
-
 /**
- * Where Review lists a setup of the plan, as quoting's Results tree lists a 3+2 setup's frames under
- * it: by the setup the plan says it was planned from (`statedSetup`), else by its direction. A 3 axis
- * setup is its folder, named for it; a direction of a 3+2 setup's is the frame facing it ("Frame 1"
- * its own), under the setup. Null for one of Toolpath's own (none stated, or facing no way stated).
+ * The Fusion setups and folders the plan's setups are, as the add-in's load takes them: each setup
+ * planned from one of the draft's, named for it, a 3+2 setup's frames as Review lists them
+ * (`planFoldersOf`). A setup Toolpath added keeps the importer's name.
  */
-export const reviewFolderOf = (setups: ReadonlyArray<DraftSetup>) => {
-  const stated = statedSetupsOf(setups)
-  return (planned: {
-    direction?: PlanDirection | null
-    statedSetup?: number | null
-  }): ReviewFolder | null => {
-    const way = planned.direction ?? null
-    const at = typeof planned.statedSetup === 'number' ? stated[planned.statedSetup] : undefined
-    // A plan of other setups than these, its places shifted, is read by direction.
-    const each =
-      at && (!way || sameDirection(at.setup.direction, way))
-        ? at
-        : way
-          ? stated.find((one) => sameDirection(one.setup.direction, way))
-          : undefined
-    if (!each) {
-      return null
-    }
-    const setup = setups.find((one) => one.id === each.holdId)
-    if (setup?.process !== '3+2') {
-      return { name: each.setup.name, hold: null }
-    }
-    const frame = framesOf(setup).find((one) => sameDirection(one.direction, each.setup.direction))
-    return {
-      name: frame?.name ?? each.frame ?? each.setup.name,
-      hold: { id: setup.id, name: setup.name, direction: setup.direction },
-    }
+export const fusionLayoutOf = (
+  setups: ReadonlyArray<DraftSetup>,
+  planned: ReadonlyArray<PlannedSetupIn>,
+): FusionLayout => {
+  const folders = planFoldersOf(setups, planned)
+  return {
+    setups: planned.flatMap((each, at): Array<SetupSent> => {
+      const folder = folders[at]!
+      if (!folder.from) {
+        return []
+      }
+      return [
+        {
+          setup: each.idx,
+          direction: axis(folder.from.direction),
+          name: folder.name,
+          folders: (folder.frames ?? []).flatMap((frame) =>
+            frame.own ? [] : [{ name: frame.name, direction: axis(frame.direction) }],
+          ),
+        },
+      ]
+    }),
   }
 }

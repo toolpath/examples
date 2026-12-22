@@ -32,7 +32,7 @@ import { PlanPart } from './plan-part'
 import { ReviewPlan } from './review-plan'
 import { reviewBlocked } from './review-rows'
 import { type Step, StepFooter, StepHeader } from './step-header'
-import { fusionLayoutOf, reviewFolderOf } from './holds'
+import { fusionLayoutOf, planFoldersOf } from './holds'
 import { leaveOutOf, operationsOf, type PlanForOperations, type PlanToolpaths } from './operations'
 import { autoPlanFor, planForFeatures, requestKeyOf, seedFoldersOf, userPlans } from './auto-plan'
 import { DEFAULT_WORKHOLDING, MACHINE_ID } from './engine-defaults'
@@ -87,7 +87,7 @@ const jobWords = (e: JobEvent | null): string | null => {
 interface Loaded {
   document: string
   into: Array<string>
-  /** What didn't come in as the folders say: a 3+2 folder loaded as a setup per tilt. */
+  /** What didn’t come in as the folders say: a 3+2 setup Toolpath planned other than stated. */
   notes?: Array<string>
 }
 
@@ -646,7 +646,7 @@ export const PlanPage = ({
         ? operationsOf(
             enginePlan as unknown as PlanForOperations,
             units,
-            reviewFolderOf(draft.savedDraft.setups),
+            planFoldersOf(draft.savedDraft.setups, enginePlan.setups),
             toolpathsRead,
           )
         : [],
@@ -681,7 +681,7 @@ export const PlanPage = ({
         files.key,
         { planId: latest.planId },
         setupMode === 'fusion',
-        fusionLayoutOf(draft.savedDraft.setups),
+        fusionLayoutOf(draft.savedDraft.setups, enginePlan?.setups ?? []),
         leaveOut,
         draft.leftOutSetups,
       )
