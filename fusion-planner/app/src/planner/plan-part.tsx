@@ -2749,6 +2749,9 @@ export const PlanPart: FC<PlanPartProps> = ({
                 onPick={setPicked}
                 onHoverFolder={setHoveredRow}
                 edits={edits}
+                // A folder's direction not in yet, or failed, said on its row, as quoting's tree says it.
+                analysisOf={directionAsks.analysisOf}
+                failedOf={(direction) => directionAsks.standingOf(direction) === 'failed'}
               />
               {setups.length === 0 ? (
                 <p className="px-1 py-1.5 text-xs text-gray-500 dark:text-zinc-400">

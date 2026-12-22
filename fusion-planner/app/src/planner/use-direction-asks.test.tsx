@@ -125,6 +125,14 @@ describe('useDirectionAsks', () => {
     expect(result.current.standingOf(TILT)).toBe('analyzed')
   })
 
+  it('says where a direction stands with the part for the tree, a tilt direction’s analyzed', () => {
+    const { result } = hook()
+    expect(result.current.analysisOf(UP)).toBe('analyzed')
+    expect(result.current.analysisOf(TILT)).toBe('analyzed')
+    expect(result.current.analysisOf(FACE)).toBe('unanalyzed')
+    expect(result.current.analysisOf(ODD)).toBe('undetected')
+  })
+
   it('asks once, is analyzing until the report read again lists the direction', async () => {
     const { result, rerender, onAnalyzed } = hook()
     expect(result.current.standingOf(FACE)).toBe('unanalyzed')

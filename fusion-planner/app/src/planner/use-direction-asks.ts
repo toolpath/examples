@@ -83,6 +83,8 @@ export interface DirectionAsks {
   analyze: (directions: ReadonlyArray<PlanDirection>) => void
   /** Ask again for a direction that failed. */
   retry: (direction: PlanDirection) => void
+  /** Where a direction stands with the part, asks apart (a tilt direction's analyzed). */
+  analysisOf: (direction: PlanDirection) => DirectionAnalysis
   /** Where a direction stands (`askStanding`). */
   standingOf: (direction: PlanDirection) => DirectionStanding
   /** The last refusal of a direction's ask, until it is asked again. */
@@ -235,6 +237,7 @@ export const useDirectionAsks = ({
         ask([direction])
       }
     },
+    analysisOf,
     standingOf,
     settled: Object.values(asked).every(
       (each) => each.state === 'failed' || (each.state === 'done' && each.report !== report),
