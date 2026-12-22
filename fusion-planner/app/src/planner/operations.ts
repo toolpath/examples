@@ -1,7 +1,6 @@
-import { type DraftSetup, type PlanDirection, sameDirection } from '@toolpath/plan'
+import type { PlanDirection } from '@toolpath/plan'
 import { formatLength, type Units } from '@toolpath/quoting/units'
 
-import { type RowSetup, rowSetupFrom } from '../quoting/plan/row-colors'
 import type { PlanFolder } from './holds'
 
 /*
@@ -289,31 +288,3 @@ export const leaveOutOf = (
       .filter((operation) => unticked.has(operation.key))
       .map((operation): [number, number] => [setup.setup, operation.place]),
   )
-
-/**
- * The draft's setups as Review colours its folders (`rowColorReader`): each as Plan Part colours
- * its rows (`rowSetupFrom`), and a 3+2 setup with the ways Toolpath tilted it to that it has no
- * frame for (`tilted`), each then a frame's colour of its own after every row Plan Part states, as
- * quoting's Review colours them.
- */
-export const reviewRowSetups = (
-  setups: ReadonlyArray<DraftSetup>,
-  folders: ReadonlyArray<Pick<SetupOperations, 'of' | 'hold' | 'direction'>>,
-): Array<RowSetup> =>
-  setups.map((setup) => {
-    const row = rowSetupFrom(setup)
-    const tilted: Array<PlanDirection> = []
-    for (const folder of folders) {
-      const way = folder.direction
-      if (
-        folder.of === setup.id &&
-        folder.hold &&
-        way &&
-        !sameDirection(way, setup.direction) &&
-        ![...row.frames, ...tilted].some((each) => sameDirection(each, way))
-      ) {
-        tilted.push(way)
-      }
-    }
-    return tilted.length > 0 ? { ...row, tilted } : row
-  })

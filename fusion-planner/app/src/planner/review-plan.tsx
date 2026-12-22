@@ -8,13 +8,8 @@ import {
   whyOf,
 } from '@toolpath/plan'
 import { Alert } from '@toolpath/ui'
-import {
-  DIRECTION_COLORS,
-  directionColor,
-  type PartPick,
-  type RegionHighlight,
-} from '@toolpath/viewer'
-import { allViews, shownFaces } from '@toolpath/plan/parts'
+import { type PartPick, type RegionHighlight } from '@toolpath/viewer'
+import { allViews } from '@toolpath/plan/parts'
 import { type FC, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
@@ -28,14 +23,14 @@ import {
 import type { RegionFrameRequest } from '../quoting/estimate/part-viewer'
 import { isDirection } from '../quoting/estimate/setup-direction'
 import type { ResolvedLine } from '../quoting/estimate/types'
-import { dfmPaint, notMachinedPaint } from '../quoting/plan/dfm-plan'
-import { rowColorReader } from '../quoting/plan/row-colors'
+import { dfmPaint } from '../quoting/plan/dfm-plan'
 import { directionName } from '../quoting/plan/direction-name'
-import { DONE_COLOR, faceHatches, facePaints } from '../quoting/plan/face-colors'
+import { DONE_COLOR } from '../quoting/plan/face-colors'
 import { frameRequestFor } from '../quoting/plan/feature-view'
 import { NotMachinedList, type RowGroup } from '../quoting/plan/not-machined-list'
 import { NotMachinedPanel } from '../quoting/plan/plan-tools'
 import type { NotMachinedReason } from '../quoting/plan/plan-words'
+import { hatchPlan, paintPlan } from '../quoting/plan/plan-paint'
 import { customView } from '../quoting/plan/region-view'
 import {
   selectionColorsOf,
@@ -44,7 +39,7 @@ import {
   type ViewMode,
 } from '../quoting/plan/view-mode'
 import { UNANALYZED_ARROW_COLOR } from '../quoting/viewer/plan-arrows'
-import { reviewRowSetups, type SetupOperations } from './operations'
+import type { SetupOperations } from './operations'
 import type { PartInputs } from './part-inputs'
 import {
   cycleSeconds,
@@ -55,6 +50,7 @@ import {
 import { ProgramView } from './program/program-view'
 import { useProgram } from './program/use-program'
 import { rowRules } from './program/program-rules'
+import { resultIdOf, reviewColorsOf, reviewOpenId } from './review-paint'
 import { type ListRow, listRowsOf, rowOfRegion } from './review-rows'
 import { checkGeometry, type CheckPlanInput, checkTimes, ruleFlags } from './rule-check'
 import { rulesChecked } from './rule-sets'
@@ -163,6 +159,20 @@ export const ReviewPlan: FC<ReviewPlanProps> = ({
     [shown, draft.savedDraft, planIsOfSaved, enginePlan, inputs, model],
   )
   const results = page.results
+  /**
+   * Every setup's and frame's colour, as quoting's Review Plan reads them (`reviewColorsOf`): the
+   * list's folders, the part's paint and its hatches alike, each in its row's colour.
+   */
+  const rowColors = useMemo(
+    () =>
+      reviewColorsOf(
+        draft.savedDraft.setups,
+        results,
+        inputs.planPart.directionIndex,
+        model.candidateDirections.length,
+      ),
+    [draft.savedDraft.setups, results, inputs, model],
+  )
   // Every setup and frame, for the one a feature's direction would land in (`assignTarget`).
   const folders = useMemo(() => allViews(page.constraints.setups), [page])
   const resultCoverage = results.coverage
@@ -313,12 +323,13 @@ export const ReviewPlan: FC<ReviewPlanProps> = ({
   const [ignoredShowing, setIgnoredShowing] = useState(false)
   const openIndex = openItems?.[0] ?? null
   const openRows = (openItems ?? []).flatMap((at) => listRows[at] ?? [])
-  // A folder selected alone: painted as Review Plan paints an open folder, not lit as a selection.
+  // A folder selected alone — a setup, a 3+2 setup's line or a frame: painted as Review Plan paints
+  // an open setup or frame, not lit as a selection.
   const [onlyKey] = selected
+  const openKey = selected.size === 1 && onlyKey !== undefined ? onlyKey : null
   const openSetup =
-    selected.size === 1 && onlyKey !== undefined
-      ? (operations.find((setup) => setup.key === onlyKey) ?? null)
-      : null
+    openKey !== null &&
+    operations.some((setup) => setup.key === openKey || setup.hold?.key === openKey)
   const operationTags = !openSetup && selected.size > 0 ? state.litTags : null
   const selection = useMemo(
     () =>
@@ -344,75 +355,56 @@ export const ReviewPlan: FC<ReviewPlanProps> = ({
   // The plan's setups as their faces show, a 3+2 setup's in its frames (`faceSetups`), one to one
   // with `results.setups`.
   const resultSetups = results.faceSetups
-  /** The plan setup the folder selected stands for, by its place; a frame's, by its direction. */
-  const openResultId = useMemo(() => {
-    const at = openSetup ? results.setups.findIndex((setup) => setup.idx === openSetup.setup) : -1
-    const setup = resultSetups[at]
-    if (!openSetup || !setup) {
-      return null
-    }
-    const frame = openSetup.hold
-      ? setup.frames.find((each) =>
-          each.orientations.some(
-            (orientation) =>
-              openSetup.direction !== null &&
-              sameDirection(orientation.direction, openSetup.direction),
-          ),
-        )
-      : undefined
-    return frame?.id ?? setup.id
-  }, [openSetup, results.setups, resultSetups])
+  /** What the folder selected shows open (`reviewOpenId`): a frame's faces, else its setup's. */
+  const openResultId = useMemo(
+    () => reviewOpenId(openKey, operations, results),
+    [openKey, operations, results],
+  )
   const notMachinedPainted = paintMode === 'notMachined' || (paintMode === 'selected' && listOpen)
-  const paint: ReadonlyArray<RegionHighlight> = useMemo(() => {
-    if (!paintFaces) {
-      return []
-    }
-    if (notMachinedPainted) {
-      return notMachinedPaint(paintFaces.notMachined, null)
-    }
-    if (paintMode === 'dfm') {
-      // The rules' flags, each feature in its worst rule's colour, painted face by face (a trimmed
-      // feature too); then what nothing machines, red, over them, as quoting's Rules view paints.
-      const byFace = dfmPaint(flags, null).flatMap((each) =>
+  // The rules' flags, each feature in its worst rule's colour, painted face by face (a trimmed
+  // feature too), as quoting's Rules view paints them.
+  const dfmByFace = useMemo(
+    () =>
+      dfmPaint(flags, null).flatMap((each) =>
         [...(featureOf(each.tag)?.regions ?? [])].map((region) => ({
           region,
           color: each.color,
           weight: each.weight,
         })),
-      )
-      return [...byFace, ...notMachinedPaint(paintFaces.notMachined, null)]
-    }
-    if (paintMode === 'selected') {
-      if (operationTags || openResultId === null) {
-        return []
-      }
-      const own = shownFaces({
-        faces: paintFaces,
+      ),
+    [flags, featureOf],
+  )
+  /*
+    The part painted as quoting's Review Plan paints it (`paintPlan`), each face in its row's colour:
+    Directions every setup's and frame's work, the rest grey with one open; Selected the open
+    setup's or frame's work alone; DFM the flags and what nothing machines; Not Machined that alone.
+  */
+  const paint: ReadonlyArray<RegionHighlight> = useMemo(
+    () =>
+      paintPlan({
+        coverage: paintFaces,
         setups: resultSetups,
         openId: openResultId,
-        everyFrame: false,
-        uncovered: false,
-      }).filter((face) => face.kind === 'direction')
-      return facePaints(own, colorOfFace, true)
-    }
-    const faces = shownFaces({
-      faces: paintFaces,
-      setups: resultSetups,
-      openId: openResultId,
-      everyFrame: true,
-      uncovered: false,
-    })
-    return facePaints(faces, colorOfFace, openResultId !== null)
-  }, [
-    paintFaces,
-    notMachinedPainted,
-    paintMode,
-    operationTags,
-    openResultId,
-    resultSetups,
-    flags,
-    featureOf,
-  ])
+        colorOf: rowColors.colorOf,
+        mode: paintMode,
+        notMachined: notMachinedPainted,
+        dfm: dfmByFace,
+        pickedFlag: null,
+        pickedFeature: operationTags !== null,
+        showReach: false,
+        results: true,
+      }),
+    [
+      paintFaces,
+      resultSetups,
+      openResultId,
+      rowColors,
+      paintMode,
+      notMachinedPainted,
+      dfmByFace,
+      operationTags,
+    ],
+  )
   // Ignore pressed: the faces ignored, slate, as quoting's View program paints them.
   const ignoredFaces = draft.savedDraft.done
   const ignoredPaint = useMemo(
@@ -420,13 +412,15 @@ export const ReviewPlan: FC<ReviewPlanProps> = ({
     [ignoredFaces],
   )
   const regionHighlights = ignoredShowing ? ignoredPaint : paint
+  // What other setups and frames take too, as lines across the part in their colours (`hatchPlan`).
   const hatches = useMemo(() => {
-    if (paintMode !== 'directions') {
-      return NO_HATCHES
-    }
-    const { shared } = page.faces({ tab: 'results', openId: openResultId, everyFrame: true })
-    return faceHatches(shared, colorOfFace)
-  }, [page, paintMode, openResultId])
+    const { faces, shared } = page.faces({
+      tab: 'results',
+      openId: openResultId,
+      everyFrame: paintMode === 'directions',
+    })
+    return hatchPlan(faces, shared, rowColors.colorOf)
+  }, [page, paintMode, openResultId, rowColors])
   // Not Machined: what the plan leaves and what is selected, alone; else a feature isolated.
   const isolated = useMemo(() => {
     if (paintMode === 'notMachined') {
@@ -475,34 +469,28 @@ export const ReviewPlan: FC<ReviewPlanProps> = ({
     [featureOf],
   )
 
+  // A feature in its row's colour: the setup Toolpath machines it in (`find.resultSetup`), as
+  // quoting's Review Plan reads it.
   const colorOfTag = (tag: string): number => {
     const direction = featureOf(tag)?.direction
-    const index = direction ? inputs.planPart.directionIndex(direction) : -1
-    return index >= 0 ? directionColor(index) : UNANALYZED_ARROW_COLOR
+    return direction
+      ? rowColors.colorOf({
+          direction,
+          directionIndex: inputs.planPart.directionIndex(direction),
+          setupId: page.find.resultSetup(tag)?.id,
+        })
+      : UNANALYZED_ARROW_COLOR
   }
-  /**
-   * Each setup's and frame's colour, as Plan draws its row (`rowColorReader` of the setups planned):
-   * a frame its own, a 3+2 setup's line its own, a way Toolpath tilted it to with no frame for it
-   * one of its own after them (`reviewRowSetups`); a setup Toolpath added its direction's loose one.
-   */
-  const rowColors = useMemo(
-    () =>
-      rowColorReader({
-        rowSetups: reviewRowSetups(draft.savedDraft.setups, operations),
-        resultSetups: [],
-        picks: { rows: [], directions: [] },
-        palette: DIRECTION_COLORS,
-        directionIndex: inputs.planPart.directionIndex,
-        directionCount: model.candidateDirections.length,
-      }),
-    [draft.savedDraft.setups, operations, inputs, model],
-  )
   const folderColor = (line: ResolvedLine): string => {
     const direction = isDirection(line.metadata?.direction) ? line.metadata.direction : null
-    // A folder's line is keyed as its operations are; a 3+2 setup's by its first frame's.
-    const setupId =
-      operations.find((setup) => setup.key === line.sourceKey || setup.hold?.key === line.sourceKey)
-        ?.of ?? undefined
+    // A folder's line is keyed as its operations are, a 3+2 setup's by its line (`hold:`): its
+    // colour is its row's, read through Toolpath's setup it is of (`resultIdOf`).
+    const folder = operations.find(
+      (setup) => setup.key === line.sourceKey || setup.hold?.key === line.sourceKey,
+    )
+    const setupId = folder
+      ? (resultIdOf(results, folder.setup) ?? folder.of ?? undefined)
+      : undefined
     return hex(
       direction
         ? rowColors.colorOf({
@@ -617,10 +605,5 @@ export const ReviewPlan: FC<ReviewPlanProps> = ({
   )
 }
 
-const NO_HATCHES: [] = []
 const NO_PLAN: ProgramPlanInput = { setups: [] }
-const colorOfFace = (orientation: { directionIndex: number }): number =>
-  orientation.directionIndex >= 0
-    ? directionColor(orientation.directionIndex)
-    : UNANALYZED_ARROW_COLOR
 const hex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`
