@@ -108,7 +108,7 @@ class TestPreparePart:
         assert out == {'partId': 'part-1', 'preparationId': 'prep-1', 'cached': False}
         assert [c[0] for c in client.calls] == ['upload_part', 'analyze', 'wait', 'part']
         assert cache.read_json(PartCache.REPORT)['preparationId'] == 'prep-1'
-        assert open(cache.path(PartCache.MESH)).read() == 'https://x/mesh.glb'
+        assert open(cache.path(cache.mesh())).read() == 'https://x/mesh.glb'
         assert cache.read_json(PartCache.ENGINE) == {'partId': 'part-1', 'jobId': 'job-a', 'preparationId': 'prep-1'}
         assert ('Analyzing', 0.5) in seen  # Engine percent → fraction
 
@@ -181,6 +181,19 @@ class TestPreparePart:
         d = [{'x': 0, 'y': 0.7071, 'z': 0.7071}]
         engine_jobs.add_directions(client, cache, d, fake_download)
         assert client.calls[0] == ('analyze', 'part-1', d)
+
+    def test_a_part_analyzed_into_another_preparation_keeps_its_mesh_under_a_path_of_its_own(self, cache):
+        # The palette's viewer keeps a mesh by its path: one numbered for the old regions must not be
+        # drawn for the new ones.
+        engine_jobs.prepare_part(FakeClient(), cache, fake_download)
+        before = cache.mesh()
+
+        class Reprepared(FakeClient):
+            def part(self, part_id, job_id=None):
+                return {**super().part(part_id, job_id), 'preparationId': 'prep-2'}
+        engine_jobs.add_directions(Reprepared(), cache, [{'x': 1, 'y': 0, 'z': 0}], fake_download)
+        assert cache.mesh() != before
+        assert cache.has(cache.mesh()) and not cache.has(before)
 
     def test_add_directions_asks_only_for_those_the_part_has_not_been_analyzed_from(self, cache):
         # Billed: one the cached report lists already, analyzed by an ask the palette lost track of

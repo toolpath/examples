@@ -69,7 +69,7 @@ STALE_WORDS = ('Toolpath was updated since this part was analyzed. '
 
 
 def report_ready(cache: PartCache) -> bool:
-    if not (cache.has(PartCache.REPORT) and cache.has(PartCache.MESH) and cache.has(PartCache.ENGINE)):
+    if not (cache.has(PartCache.REPORT) and cache.has(cache.mesh()) and cache.has(PartCache.ENGINE)):
         return False
     return not (cache.read_json(PartCache.ENGINE) or {}).get(STALE)
 
@@ -113,7 +113,8 @@ def _read_analysis(client: Any, cache: PartCache, part_id: str, job_id: Optional
     url = report.get('meshGlbUrl')
     if not url:
         raise RuntimeError('Toolpath gave no mesh for this part')
-    meshes = [lambda: download(url, cache.path(PartCache.MESH))]
+    mesh = PartCache.mesh_named(report.get('preparationId'))
+    meshes = [lambda: download(url, cache.path(mesh))]
     if report.get('meshStlUrl'):
         # The vibe-kit's region helpers (overlay, face lookup) read the STL.
         meshes.append(lambda: download(report['meshStlUrl'], cache.path('mesh.stl')))
@@ -126,6 +127,10 @@ def _read_analysis(client: Any, cache: PartCache, part_id: str, job_id: Optional
     engine.update({'partId': part_id, 'jobId': job_id, 'preparationId': report.get('preparationId')})
     engine.pop(STALE, None)
     cache.write_json(engine, PartCache.ENGINE)
+    # Another preparation's mesh, its regions numbered otherwise, is read no more.
+    for name in os.listdir(cache.dir):
+        if name != mesh and (name == PartCache.MESH or (name.startswith('mesh-') and name.endswith('.glb'))):
+            os.remove(cache.path(name))
     return report
 
 

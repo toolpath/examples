@@ -443,7 +443,7 @@ def _part_files(cache: PartCache) -> dict:
         'document': (source.get('document') or {}).get('name'),
         'engine': cache.read_json(PartCache.ENGINE),
         'report': url(PartCache.REPORT),
-        'mesh': url(PartCache.MESH),
+        'mesh': url(cache.mesh()),
         'sheets': url(PartCache.SHEETS),
         'draft': cache.read_json(PartCache.DRAFT),
         'plans': _plans_of(cache),

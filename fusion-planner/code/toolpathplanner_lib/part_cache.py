@@ -83,7 +83,7 @@ class PartCache:
     SOURCE = 'source.json'      # tp_import.source.describe(body): how to find the body again
     ENGINE = 'engine.json'      # {partId, jobId, preparationId}
     REPORT = 'report.json'      # the Engine's part analysis
-    MESH = 'mesh.glb'
+    MESH = 'mesh.glb'           # a cache's from before meshes were kept per preparation (`mesh`)
     SHEETS = 'sheets.json'      # each feature's datasheet, by tag: hole sizes, depths, threads
     DRAFT = 'draft.json'        # the palette's plan draft, kept between sessions
 
@@ -124,6 +124,19 @@ class PartCache:
 
     def has(self, *names: str) -> bool:
         return os.path.exists(self.path(*names))
+
+    @staticmethod
+    def mesh_named(preparation_id: Optional[str]) -> str:
+        """The GLB mesh's file for an analysis numbering its regions as `preparation_id` does."""
+        name = f'mesh-{preparation_id}.glb' if preparation_id else PartCache.MESH
+        return name if _SAFE.match(name) else PartCache.MESH
+
+    def mesh(self) -> str:
+        """The part's GLB mesh file: one per region numbering (`preparationId`, in `engine.json`),
+        as the palette's viewer keeps a mesh by its path, so a part analyzed into a new preparation
+        is drawn anew. `MESH` where the cache has none of that name, as one from before has."""
+        name = self.mesh_named((self.read_json(self.ENGINE) or {}).get('preparationId'))
+        return name if self.has(name) else self.MESH
 
     def plan_ids(self) -> list[str]:
         """The part's plans with a plan read, oldest first, by when each was made: its request is
