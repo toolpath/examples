@@ -210,9 +210,28 @@ def _operations(setup: Any) -> list:
     return [every.item(i) for i in range(every.count)]
 
 
+def _all_folders(parent: Any) -> list:
+    """The folders in `parent` (a setup or a folder), and every one nested in them, outer first:
+    Fusion lists a setup's top folders alone."""
+    folders = parent.folders
+    out: list = []
+    for i in range(folders.count):
+        folder = folders.item(i)
+        out.append(folder)
+        out.extend(_all_folders(folder))
+    return out
+
+
+def _generated_folders(setup: Any) -> list:
+    """The frame folders a load made in `setup`, marked as its operations are, nested or not."""
+    return [folder for folder in _all_folders(setup) if folder.attributes.itemByName(*GENERATED) is not None]
+
+
 def _clear_generated(design: Any, setups: list) -> int:
-    """Take out of `setups` (the user's own) the operations an earlier Generate CAM put there, and
-    their previews; the user's own operations stay. Answers how many went."""
+    """Take out of `setups` (the user's own) the operations an earlier Generate CAM put there, their
+    previews, and the frame folders it made that they leave empty; the user's own operations stay,
+    and so do the user's folders and any folder holding the user's operations. Answers how many
+    operations went."""
     gone = 0
     for setup in setups:
         for op in _operations(setup):
@@ -220,6 +239,10 @@ def _clear_generated(design: Any, setups: list) -> int:
                 if not op.deleteMe():
                     raise RuntimeError(f'Fusion did not delete {op.name} from {setup.name}')
                 gone += 1
+        # Innermost first: a folder holding only an emptied one is then empty too.
+        for folder in reversed(_generated_folders(setup)):
+            if folder.children.count == 0 and not folder.deleteMe():
+                raise RuntimeError(f'Fusion did not delete {folder.name} from {setup.name}')
     prefixes = tuple(fusion.preview_prefix(setup) for setup in setups)
     root = design.rootComponent
     for i in reversed(range(root.customGraphicsGroups.count)):
@@ -227,6 +250,15 @@ def _clear_generated(design: Any, setups: list) -> int:
         if group.id.startswith(prefixes):
             group.deleteMe()
     return gone
+
+
+def _mark_generated(setups: list, before: dict, plan_id: str) -> None:
+    """Mark the operations a load made in `setups` (the user's own) as the load's, so the next one
+    takes them out (`_clear_generated`): each one not there before it (`before`, by setup id)."""
+    for setup in setups:
+        for op in _operations(setup):
+            if op.operationId not in before[setup.operationId]:
+                op.attributes.add(GENERATED[0], GENERATED[1], plan_id)
 
 
 def _drop_previews(design: Any) -> int:
@@ -263,9 +295,11 @@ def _made_setup(design: Any, name: str) -> Optional[Any]:
 def _into_folders(setup: Any, ops: list, folders: list) -> None:
     """Move `ops`, operations an import made in `setup` in the order it made them, each into the
     Fusion folder of its name in `folders` (one per operation; None stays in the setup), each
-    folder made once, then lay them out in their order again: a folder stands where its first
-    operation stood. Before generation: nothing is moved under a running one."""
-    made: dict = {}
+    folder made once and marked as the load's (`_clear_generated` takes it out once it is empty),
+    then lay them out in their order again: a folder stands where its first operation stood. A
+    folder an earlier load made that still stands, holding the user's own operations, is used
+    again. Before generation: nothing is moved under a running one."""
+    made: dict = {folder.name: folder for folder in reversed(_generated_folders(setup))}
     order: list = []
     for op, name in zip(ops, folders):
         if name is None:
@@ -274,6 +308,7 @@ def _into_folders(setup: Any, ops: list, folders: list) -> None:
             item = made.get(name)
             if item is None:
                 item = made[name] = setup.folders.addFolder(name)
+                item.attributes.add(GENERATED[0], GENERATED[1], 'folder')
             op.moveInto(item)
         if not any(each is item for each in order):
             order.append(item)
@@ -402,9 +437,6 @@ def load_cam(
         apart = fusion_layout.made_apart(summary, {setup.name for setup in kept})
         if apart:
             notes.append(apart)
-        for setup in kept:
-            for op in _operations(setup):
-                if op.operationId not in before[setup.operationId]:
-                    op.attributes.add(GENERATED[0], GENERATED[1], plan_id)
+        _mark_generated(kept, before, plan_id)
     return {'document': document, 'summary': summary, 'into': [setup.name for setup in kept], 'notes': notes}
 

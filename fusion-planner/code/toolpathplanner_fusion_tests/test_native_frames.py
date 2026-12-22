@@ -185,12 +185,29 @@ class NativeFrames(unittest.TestCase):
         self.assertTrue(oriented(side))
         self.assertFalse(oriented(setup.children.item(1)))
 
-    def test_the_users_own_setup_takes_the_frame_as_a_folder_and_keeps_its_name(self):
+    def own_setup(self):
+        """The user's own setup "Op1" on the block, as the user makes it."""
         setups = cam(self.design).setups
         setup_input = setups.createInput(adsk.cam.OperationTypes.MillingOperation)
         setup_input.models = [self.body]
         setup_input.name = "Op1"
-        mine = setups.add(setup_input)
+        return setups.add(setup_input)
+
+    def load_into(self, mine, job, plan_id):
+        """A load into the user's `mine` as `fusion_part.load_cam` makes it: what an earlier load put
+        there taken out, the import laid out there, and what it made marked as the load's."""
+        fusion_part._clear_generated(self.design, [mine])
+        before = {mine.operationId: {op.operationId for op in fusion_part._operations(mine)}}
+        statement = fusion.setup_statement(mine, self.body)
+        stated = [{"planned": statement["direction"], "name": mine.name, "wcs": statement["wcs"], "setup": mine}]
+        summary = fusion.populate(self.body, job, generate=False, stated=stated)
+        made = self.lay_out(summary, kept=[mine], before=before)
+        fusion_part._mark_generated([mine], before, plan_id)
+        return made
+
+    def test_the_users_own_setup_takes_the_frame_as_a_folder_and_keeps_its_name(self):
+        setups = cam(self.design).setups
+        mine = self.own_setup()
         statement = fusion.setup_statement(mine, self.body)
         stated = [{"planned": statement["direction"], "name": mine.name, "wcs": statement["wcs"], "setup": mine}]
         summary = fusion.populate(self.body, self.job, generate=False, stated=stated)
@@ -200,6 +217,15 @@ class NativeFrames(unittest.TestCase):
         self.assertEqual(browser(mine), ["manual", "face", ("Frame 2", ["face"]), "face"])
         # The note has nothing to generate: the three faces do.
         self.assertEqual([op.strategy for op in made], ["face", "face", "face"])
+
+    def test_loading_again_into_the_users_setup_leaves_one_frame_folder(self):
+        mine = self.own_setup()
+        self.load_into(mine, self.job, "p1")
+        # A second load of the plan, from an export of its own, as the palette loads it again.
+        self.load_into(mine, export_of(self, self.body), "p2")
+        self.assertEqual(cam(self.design).setups.count, 1)
+        self.assertEqual(mine.folders.count, 1)
+        self.assertEqual(browser(mine), ["manual", "face", ("Frame 2", ["face"]), "face"])
 
 
 if __name__ == "__main__":
