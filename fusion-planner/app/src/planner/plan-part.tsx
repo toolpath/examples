@@ -156,6 +156,7 @@ import { addFolderBlocked } from './settings'
 import { LEFT_COLUMN } from './left-column'
 import { RIGHT_COLUMN, RightColumnFrame } from './right-column-frame'
 import { PlanViewer } from './plan-viewer'
+import { arrowsOf } from './setup-arrows'
 import type { LocalDraft } from './use-local-draft'
 
 /*
@@ -1283,16 +1284,11 @@ export const PlanPart: FC<PlanPartProps> = ({
   )
   // A 3+2 setup's machine Z and frames are lines on its reach, never arrows: none while one is
   // open or pointed at, nor while a Z axis is picked.
+  // One per setup with nothing open, a 3+2 setup's its machine Z (`arrowsOf`), as quoting draws them.
   const arrows = useSameList(
     aiming || reaching || reachHovered
       ? []
-      : (open ? [open, ...open.frames] : frames)
-          .flatMap((folder) =>
-            folder.orientations
-              .map((orientation) => orientation.directionIndex)
-              .filter((i) => i >= 0),
-          )
-          .filter((index, at, all) => all.indexOf(index) === at),
+      : arrowsOf(open ? [open] : setups, draft.setups, inputs.planPart.directionIndex),
   )
   const selectedDirection = selectedTag ? (featureOf(selectedTag)?.direction ?? null) : null
   const selectedDirectionIndex = selectedDirection
