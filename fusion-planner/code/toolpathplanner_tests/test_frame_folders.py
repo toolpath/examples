@@ -11,7 +11,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from toolpathplanner_tests.mock_adsk import setup_adsk_modules
+from toolpathplanner_tests.mock_adsk import MockCollection, setup_adsk_modules
 
 
 @pytest.fixture
@@ -23,20 +23,6 @@ def fusion_part():
         adsk.cam = sys.modules['adsk.cam'] = Mock()
     from toolpathplanner_lib import fusion_part as module
     return module
-
-
-class Items:
-    """A Fusion collection: `count` and `item(i)`."""
-
-    def __init__(self, items):
-        self.items = list(items)
-
-    @property
-    def count(self):
-        return len(self.items)
-
-    def item(self, i):
-        return self.items[i]
 
 
 class Attributes:
@@ -76,11 +62,11 @@ class Folder:
     def __init__(self, setup, name):
         self.setup, self.name = setup, name
         self.attributes = Attributes()
-        self.folders = Items([])
+        self.folders = MockCollection()
 
     @property
     def children(self):
-        return Items(op for op in self.setup.ops if op.place is self)
+        return MockCollection(op for op in self.setup.ops if op.place is self)
 
     def moveAfter(self, item):
         return True
@@ -90,16 +76,16 @@ class Folder:
         return True
 
 
-class Folders(Items):
+class Folders(MockCollection):
     """A setup's top folders (`CAMFolders`), which adds one."""
 
     def __init__(self, setup):
-        super().__init__([])
+        super().__init__()
         self.setup = setup
 
     def addFolder(self, name):
         folder = Folder(self.setup, name)
-        self.items.append(folder)
+        self.add(folder)
         return folder
 
 
@@ -112,14 +98,14 @@ class Setup:
 
     @property
     def folder_list(self):
-        return self.folders.items
+        return self.folders._items
 
     def _add_folder(self, name):
         return self.folders.addFolder(name)
 
     @property
     def allOperations(self):
-        return Items(self.ops)
+        return MockCollection(self.ops)
 
     def made(self, *names):
         """Operations an import made in it, in order."""
@@ -154,7 +140,7 @@ def test_loading_again_leaves_one_set_of_frame_folders(fusion_part):
     load(fusion_part, setup, 'p2')
     load(fusion_part, setup, 'p3')
     assert [folder.name for folder in setup.folder_list] == ['Frame 2']
-    assert [op.name for op in setup.named('Frame 2')[0].children.items] == ['p3 side']
+    assert [op.name for op in setup.named('Frame 2')[0].children] == ['p3 side']
     assert [op.name for op in setup.ops] == ['p3 top', 'p3 side', 'p3 top again']
 
 
@@ -178,4 +164,4 @@ def test_a_load_folder_holding_the_users_operation_stays_and_is_used_again(fusio
     mine.moveInto(frame)
     load(fusion_part, setup, 'p2')
     assert setup.named('Frame 2') == [frame]
-    assert [op.name for op in frame.children.items] == ['my chamfer', 'p2 side']
+    assert [op.name for op in frame.children] == ['my chamfer', 'p2 side']

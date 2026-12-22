@@ -50,7 +50,13 @@ import {
 import { ProgramView } from './program/program-view'
 import { useProgram } from './program/use-program'
 import { rowRules } from './program/program-rules'
-import { resultIdOf, reviewColorsOf, reviewHatchesOf, reviewOpenId } from './review-paint'
+import {
+  folderOfKey,
+  resultIdOf,
+  reviewColorsOf,
+  reviewHatchesOf,
+  reviewOpenId,
+} from './review-paint'
 import { type ListRow, listRowsOf, rowOfRegion } from './review-rows'
 import { checkGeometry, type CheckPlanInput, checkTimes, ruleFlags } from './rule-check'
 import { rulesChecked } from './rule-sets'
@@ -327,9 +333,7 @@ export const ReviewPlan: FC<ReviewPlanProps> = ({
   // an open setup or frame, not lit as a selection.
   const [onlyKey] = selected
   const openKey = selected.size === 1 && onlyKey !== undefined ? onlyKey : null
-  const openSetup =
-    openKey !== null &&
-    operations.some((setup) => setup.key === openKey || setup.hold?.key === openKey)
+  const openSetup = folderOfKey(operations, openKey) !== undefined
   const operationTags = !openSetup && selected.size > 0 ? state.litTags : null
   const selection = useMemo(
     () =>
@@ -467,13 +471,23 @@ export const ReviewPlan: FC<ReviewPlanProps> = ({
 
   // A feature in its row's colour: the setup Toolpath machines it in (`find.resultSetup`), as
   // quoting's Review Plan reads it.
+  /** Toolpath's setup cutting a tag, read once per plan: a hover colours every line again. */
+  const resultSetupOf = useMemo(() => {
+    const read = new Map<string, string | undefined>()
+    return (tag: string) => {
+      if (!read.has(tag)) {
+        read.set(tag, page.find.resultSetup(tag)?.id)
+      }
+      return read.get(tag)
+    }
+  }, [page])
   const colorOfTag = (tag: string): number => {
     const direction = featureOf(tag)?.direction
     return direction
       ? rowColors.colorOf({
           direction,
           directionIndex: inputs.planPart.directionIndex(direction),
-          setupId: page.find.resultSetup(tag)?.id,
+          setupId: resultSetupOf(tag),
         })
       : UNANALYZED_ARROW_COLOR
   }
@@ -481,9 +495,7 @@ export const ReviewPlan: FC<ReviewPlanProps> = ({
     const direction = isDirection(line.metadata?.direction) ? line.metadata.direction : null
     // A folder's line is keyed as its operations are, a 3+2 setup's by its line (`hold:`): its
     // colour is its row's, read through Toolpath's setup it is of (`resultIdOf`).
-    const folder = operations.find(
-      (setup) => setup.key === line.sourceKey || setup.hold?.key === line.sourceKey,
-    )
+    const folder = folderOfKey(operations, line.sourceKey)
     const setupId = folder
       ? (resultIdOf(results, folder.setup) ?? folder.of ?? undefined)
       : undefined

@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 
-import { backend, onJob } from '../backend/backend'
+import { backend } from '../backend/backend'
 import type { PartFiles } from '../backend/types'
 import { tiltCovers } from '../quoting/common/part-directions'
 import type { DirectionStanding } from '../quoting/plan/region-session'
+import { useAnalysisJob } from './use-analysis-job'
 
 /*
   The Plan page's ask for the part's analysis at its 3+2 setups' tilt, as quoting's
@@ -83,57 +84,24 @@ export const useTiltAsk = ({
   refuse: (message: string) => void
 }): TiltAsk => {
   const [asked, setAsked] = useState<TiltAsked | null>(null)
-  /** The tilt the job out is for: one at a time, as the add-in runs one per part. */
-  const out = useRef<number | null>(null)
-  /** The report the page holds now, for a job that ends after the render that asked. */
-  const now = useRef(report)
-  now.current = report
-  const callbacks = useRef({ onAnalyzed, refuse })
-  callbacks.current = { onAnalyzed, refuse }
-
-  const fail = (tilt: number, refusal: string) => {
-    out.current = null
-    callbacks.current.refuse(refusal)
-    setAsked({ tilt, state: 'failed', refusal })
-  }
-  useEffect(
-    () =>
-      onJob((e) => {
-        const tilt = out.current
-        if (e.key !== partKey || e.kind !== 'tilt' || tilt === null || e.state === 'running') {
-          return
-        }
-        if (e.state === 'failed') {
-          fail(tilt, e.error ?? NOT_ANALYZED_AT_TILT)
-          return
-        }
-        out.current = null
-        setAsked({ tilt, state: 'done', report: now.current })
-        const files = (e.result as { files?: PartFiles } | null)?.files
-        if (files) {
-          callbacks.current
-            .onAnalyzed(files)
-            .catch((err: unknown) =>
-              fail(tilt, err instanceof Error ? err.message : NOT_ANALYZED_AT_TILT),
-            )
-        }
-      }),
-    // `fail` reads only refs and setters.
-    [partKey],
-  )
+  // The tilt the job out is for: one at a time, as the add-in runs one per part.
+  const job = useAnalysisJob<number>({
+    kind: 'tilt',
+    partKey,
+    report,
+    onAnalyzed,
+    refuse,
+    unexplained: NOT_ANALYZED_AT_TILT,
+    ended: (tilt, end) => setAsked({ tilt, ...end }),
+  })
 
   const standingOf = (tilt: number) => tiltStanding(tilt, report, asked)
   const send = (tilt: number) => {
-    if (out.current !== null) {
+    if (job.out() !== null) {
       return
     }
-    out.current = tilt
     setAsked({ tilt, state: 'out' })
-    backend
-      .addTilt(partKey, tilt)
-      .catch((err: unknown) =>
-        fail(tilt, err instanceof Error ? err.message : NOT_ANALYZED_AT_TILT),
-      )
+    job.send(tilt, () => backend.addTilt(partKey, tilt))
   }
   return {
     standingOf,

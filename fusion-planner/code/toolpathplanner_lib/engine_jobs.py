@@ -206,6 +206,27 @@ def _one_analysis(cache: PartCache) -> threading.Lock:
         return _analyses.setdefault(cache.key, threading.Lock())
 
 
+def _engine_part(cache: PartCache) -> str:
+    """The part's id at the Engine, once it has been sent there."""
+    engine = cache.read_json(PartCache.ENGINE)
+    if not engine or not engine.get('partId'):
+        raise RuntimeError('This part has not been sent to Toolpath yet')
+    return engine['partId']
+
+
+def _analyze_again(
+    client: Any, cache: PartCache, part_id: str, stage: str, download: Download, progress: Progress, **asked: Any,
+) -> Json:
+    """Analyze the sent part again with what is `asked` of it (`directions`, `max_tilt_deg`), shown
+    as `stage`, then read its report and datasheets. Answers the report."""
+    progress(stage, None)
+    queued = client.analyze(part_id, feature_details=True, idempotency_key=str(uuid.uuid4()), **asked)
+    job = client.wait_for_job(queued['jobId'], _waiter(progress, stage))
+    report = _read_analysis(client, cache, part_id, job.get('id') or queued['jobId'], download)
+    with_sheets(client, cache, progress)
+    return report
+
+
 def add_directions(
     client: Any, cache: PartCache, directions: list, download: Download, progress: Progress = _no_progress,
 ) -> Json:
@@ -213,17 +234,9 @@ def add_directions(
     not analyzed. Billed, and kept on the part for good. The preparation, and so region numbers,
     may change: the palette must re-read. Run after any other analysis of the part's in progress."""
     with _one_analysis(cache):
-        engine = cache.read_json(PartCache.ENGINE)
-        if not engine or not engine.get('partId'):
-            raise RuntimeError('This part has not been sent to Toolpath yet')
-        progress(DIRECTING, None)
-        queued = client.analyze(
-            engine['partId'], feature_details=True, idempotency_key=str(uuid.uuid4()), directions=directions,
-        )
-        job = client.wait_for_job(queued['jobId'], _waiter(progress, DIRECTING))
-        report = _read_analysis(client, cache, engine['partId'], job.get('id') or queued['jobId'], download)
-        with_sheets(client, cache, progress)
-        return {'partId': engine['partId'], 'preparationId': report.get('preparationId')}
+        part_id = _engine_part(cache)
+        report = _analyze_again(client, cache, part_id, DIRECTING, download, progress, directions=directions)
+        return {'partId': part_id, 'preparationId': report.get('preparationId')}
 
 
 # The directions analysis's stage, as the palette shows it.
@@ -251,28 +264,13 @@ def add_tilt(
     Returns `{partId, preparationId, maxTiltDeg, covered}`, `maxTiltDeg` the tilt the report is now
     read for. Run after any other analysis of the part's in progress."""
     with _one_analysis(cache):
-        return _add_tilt(client, cache, max_tilt_deg, download, progress)
-
-
-def _add_tilt(
-    client: Any, cache: PartCache, max_tilt_deg: float, download: Download, progress: Progress,
-) -> Json:
-    engine = cache.read_json(PartCache.ENGINE)
-    if not engine or not engine.get('partId'):
-        raise RuntimeError('This part has not been sent to Toolpath yet')
-    report = cache.read_json(PartCache.REPORT) or {}
-    if tilt_covers(report, max_tilt_deg):
-        return {'partId': engine['partId'], 'preparationId': report.get('preparationId'),
-                'maxTiltDeg': report.get('maxTiltDeg'), 'covered': True}
-    progress(TILTING, None)
-    queued = client.analyze(
-        engine['partId'], feature_details=True, idempotency_key=str(uuid.uuid4()), max_tilt_deg=max_tilt_deg,
-    )
-    job = client.wait_for_job(queued['jobId'], _waiter(progress, TILTING))
-    report = _read_analysis(client, cache, engine['partId'], job.get('id') or queued['jobId'], download)
-    with_sheets(client, cache, progress)
-    return {'partId': engine['partId'], 'preparationId': report.get('preparationId'),
-            'maxTiltDeg': report.get('maxTiltDeg'), 'covered': False}
+        part_id = _engine_part(cache)
+        report = cache.read_json(PartCache.REPORT) or {}
+        covered = tilt_covers(report, max_tilt_deg)
+        if not covered:
+            report = _analyze_again(client, cache, part_id, TILTING, download, progress, max_tilt_deg=max_tilt_deg)
+        return {'partId': part_id, 'preparationId': report.get('preparationId'),
+                'maxTiltDeg': report.get('maxTiltDeg'), 'covered': covered}
 
 
 # The tilt analysis's stage, as the palette shows it.

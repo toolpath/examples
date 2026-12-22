@@ -248,7 +248,7 @@ export const operationsOf = (
     const hold = {
       key: `hold:${setup.idx}`,
       name: folder.name,
-      direction: folder.from?.direction ?? direction ?? folder.frames[0]!.direction,
+      direction: folder.from.direction,
     }
     return folder.frames.map((frame, k) => ({
       key: `setup:${setup.idx}:${k}`,

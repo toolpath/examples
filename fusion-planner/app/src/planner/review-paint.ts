@@ -56,6 +56,13 @@ export const reviewColorsOf = (
     directionCount,
   })
 
+/** The folder of Review's list keyed `key`: a setup's or frame's, or a 3+2 setup's line (`hold:`). */
+export const folderOfKey = <F extends Pick<SetupOperations, 'key' | 'hold'>>(
+  operations: ReadonlyArray<F>,
+  key: string | null | undefined,
+): F | undefined =>
+  key == null ? undefined : operations.find((each) => each.key === key || each.hold?.key === key)
+
 /**
  * What a folder of Review's list selected alone shows open on the part (quoting's
  * `openResultId`): a frame's own faces (`faceSetups`' frame facing its way), else Toolpath's
@@ -67,9 +74,7 @@ export const reviewOpenId = (
   operations: ReadonlyArray<Pick<SetupOperations, 'key' | 'setup' | 'direction' | 'hold'>>,
   results: Pick<ReviewResults, 'setups' | 'faceSetups'>,
 ): string | null => {
-  const folder = key
-    ? operations.find((each) => each.key === key || each.hold?.key === key)
-    : undefined
+  const folder = folderOfKey(operations, key)
   if (!folder) {
     return null
   }

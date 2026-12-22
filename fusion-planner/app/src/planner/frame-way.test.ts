@@ -291,7 +291,7 @@ describe('addFramesFooter', () => {
 
 describe('hoverLit', () => {
   // A 3+2 setup held up, reaching 30° each way; a pocket read from up on faces 3 to 5, a hole read
-  // from 30° off on face 7. One reading each, as the add-in reads a face with no tilt analysis.
+  // from 30° off on face 7. One reading each, as a part read for no tilt gives.
   const reading = (key: string, regions: Array<number>, direction: PlanDirection) => ({
     key,
     regions,

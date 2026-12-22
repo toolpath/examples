@@ -4,7 +4,6 @@ import {
   planSpecOf,
   type PlanSpecStatement,
   sendsTilt,
-  setupGroupsOf,
   type SpecFeature,
   staleCustomOf,
   staleThreadsOf,
@@ -40,9 +39,8 @@ import {
   The request carries the part's machine, crib and workholding (Settings'); a setup of the spec
   states only its workholding (and vise grip), as `planSpecOf` writes it, and takes the rest from the
   request (Engine API 1.53). The add-in has one machine and one crib, which every setup has. A 3+2
-  setup is planned as one setup, as quoting sends it (`sentSetups` in its part-pipeline.ts): its
-  group of setups (`setupGroupsOf`) states the machine with its tilt (`sendsTilt`, the machine's
-  `MAX_TILT_DEG`), so Toolpath machines each of its frames from there; a 3 axis setup takes the
+  setup is planned as one setup, as quoting sends it (`sentSetups` in its part-pipeline.ts): it
+  states the machine with its tilt (`sendsTilt`, the machine's `MAX_TILT_DEG`), so Toolpath machines each of its frames from there; a 3 axis setup takes the
   request's, which tilts none, or Toolpath would tilt it on its own. Machines differing in their
   tilt alone are one planning job, one CAM export. Quoting states every setup's machine and crib and
   none at the top; here they differ by the tilt alone, so the top keeps them and the Fusion
@@ -211,17 +209,15 @@ export const planRequestOf = (
 }
 
 /**
- * The plan spec with the machine and its tilt (`MAX_TILT_DEG`) stated on each setup of a group that
- * sends it (`setupGroupsOf`, `sendsTilt`): spec setup `k` is draft setup `k` (`planSpecOf`). The
- * groups are told apart by what is sent (workholding, grip, tilt), so none joins the one before it
- * as quoting's `joinsDirectionTwice` guards against: the add-in's one machine and crib resolve alike.
+ * The plan spec with the machine and its tilt (`MAX_TILT_DEG`) stated on each setup that sends it
+ * (`sendsTilt`, a 3+2 setup): spec setup `k` is draft setup `k` (`planSpecOf`).
  */
 const withTilts = (
   spec: PlanSpecStatement,
   setups: ReadonlyArray<DraftSetup>,
   machine: MachineSent,
 ): Record<string, unknown> => {
-  const tilts = setupGroupsOf(setups).flatMap((group) => group.map(() => sendsTilt(group[0]!)))
+  const tilts = setups.map(sendsTilt)
   return {
     ...spec,
     ...(spec.setups

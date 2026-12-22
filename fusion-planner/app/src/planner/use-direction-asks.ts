@@ -8,9 +8,10 @@ import {
 } from '@toolpath/plan'
 import { useEffect, useRef, useState } from 'react'
 
-import { backend, onJob } from '../backend/backend'
+import { backend } from '../backend/backend'
 import type { PartFiles } from '../backend/types'
 import { directionKey, type DirectionStanding } from '../quoting/plan/region-session'
+import { useAnalysisJob } from './use-analysis-job'
 
 /*
   The Plan page's asks for a direction's analysis, as quoting's `use-direction-asks.ts` asks (D-49):
@@ -113,21 +114,13 @@ export const useDirectionAsks = ({
   const [asked, setAsked] = useState<Readonly<Record<string, DirectionAsked>>>({})
   /** The asks as they stand this moment, for asks made between renders. */
   const askedNow = useRef(asked)
-  /** The directions the job out is for: one at a time, as the add-in runs one per part. */
-  const out = useRef<Array<PlanDirection> | null>(null)
   /** The directions asked for while a job is out: sent together once it ends. */
   const queued = useRef<Array<PlanDirection>>([])
-  /** The report the page holds now, for a job that ends after the render that asked. */
-  const now = useRef(report)
-  now.current = report
-  const callbacks = useRef({ onAnalyzed, refuse })
-  callbacks.current = { onAnalyzed, refuse }
-  /** Every direction the part has, analyzed, detected or tilted to, exactly as served. */
-  const known = [
-    ...(directions.analyzed ?? []),
-    ...(directions.discovered ?? []),
-    ...tiltDirections,
-  ]
+  /**
+   * The directions a near copy is refused against, as quoting's server checks (`near_known`): those
+   * analyzed or detected, which a setup's pick snaps to, as a frame's does (with the tilt's too).
+   */
+  const known = [...(directions.analyzed ?? []), ...(directions.discovered ?? [])]
   const analysisOf = (direction: PlanDirection): DirectionAnalysis =>
     directionAnalysis(direction, {
       ...directions,
@@ -145,17 +138,27 @@ export const useDirectionAsks = ({
     askedNow.current = next
     setAsked(next)
   }
+  // The directions the job out is for: one at a time, as the add-in runs one per part.
+  const job = useAnalysisJob<ReadonlyArray<PlanDirection>>({
+    kind: 'directions',
+    partKey,
+    report,
+    onAnalyzed,
+    refuse,
+    unexplained: NOT_ANALYZED_DIRECTION,
+    ended: (ways, end) => {
+      mark(ways, end)
+      sendQueued()
+    },
+  })
   const send = (ways: Array<PlanDirection>) => {
-    out.current = ways
     mark(ways, { state: 'out' })
-    backend
-      .addDirections(
+    job.send(ways, () =>
+      backend.addDirections(
         partKey,
         ways.map(({ x, y, z }) => ({ x, y, z })),
-      )
-      .catch((err: unknown) =>
-        fail(ways, err instanceof Error ? err.message : NOT_ANALYZED_DIRECTION),
-      )
+      ),
+    )
   }
   /**
    * What was asked for while a job or the tilt was out, sent now neither is: each still to be
@@ -163,7 +166,7 @@ export const useDirectionAsks = ({
    * meantime stays marked queued, which its analysis outranks.
    */
   const sendQueued = () => {
-    if (out.current !== null || part.current.tilting) {
+    if (job.out() !== null || part.current.tilting) {
       return
     }
     const ways = queued.current.filter(
@@ -180,47 +183,10 @@ export const useDirectionAsks = ({
     if (had.some((each) => sameDirection(each, way)) || matchDirection(had, way).index < 0) {
       return false
     }
-    callbacks.current.refuse(NEAR_KNOWN)
+    refuse(NEAR_KNOWN)
     mark([way], { state: 'failed', refusal: NEAR_KNOWN })
     return true
   }
-  const fail = (ways: ReadonlyArray<PlanDirection>, refusal: string) => {
-    out.current = null
-    callbacks.current.refuse(refusal)
-    mark(ways, { state: 'failed', refusal })
-    sendQueued()
-  }
-  useEffect(
-    () =>
-      onJob((e) => {
-        const ways = out.current
-        if (
-          e.key !== partKey ||
-          e.kind !== 'directions' ||
-          ways === null ||
-          e.state === 'running'
-        ) {
-          return
-        }
-        if (e.state === 'failed') {
-          fail(ways, e.error ?? NOT_ANALYZED_DIRECTION)
-          return
-        }
-        out.current = null
-        mark(ways, { state: 'done', report: now.current })
-        const files = (e.result as { files?: PartFiles } | null)?.files
-        if (files) {
-          callbacks.current
-            .onAnalyzed(files)
-            .catch((err: unknown) =>
-              fail(ways, err instanceof Error ? err.message : NOT_ANALYZED_DIRECTION),
-            )
-        }
-        sendQueued()
-      }),
-    // `fail`, `mark` and `sendQueued` read only refs and setters.
-    [partKey],
-  )
   // The tilt in: what waited for it goes, as the report it brought reads it.
   useEffect(() => {
     if (!tilting) {
@@ -235,7 +201,7 @@ export const useDirectionAsks = ({
     if (refusedNear(direction)) {
       return
     }
-    if (out.current === null && !tilting) {
+    if (job.out() === null && !tilting) {
       send([direction])
       return
     }
@@ -247,7 +213,7 @@ export const useDirectionAsks = ({
       const standing = askStanding(
         analysisOf(direction),
         askedNow.current[directionKey(direction)],
-        now.current,
+        job.now.current,
       )
       if (standing === 'unanalyzed') {
         ask(direction)

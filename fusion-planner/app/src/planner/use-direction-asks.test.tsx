@@ -211,7 +211,8 @@ describe('useDirectionAsks', () => {
 
   it('refuses a near copy of a direction the part has, asking nothing', () => {
     const { result, refuse } = hook()
-    const near = { x: 0, y: -0.9945, z: 0.1046 }
+    // 0.05° off FACE, which Toolpath detected.
+    const near = { x: -0.032195722584912004, y: -0.9950982831201892, z: 0.0944 }
     act(() => result.current.analyze(near))
     expect(addDirections).not.toHaveBeenCalled()
     expect(refuse).toHaveBeenCalledWith(NEAR_KNOWN)

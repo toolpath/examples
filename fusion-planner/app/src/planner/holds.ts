@@ -45,15 +45,20 @@ export interface PlanFrame {
   places: Array<number>
 }
 
-/** One of the plan's setups as Review lists it and Fusion loads it. */
-export interface PlanFolder {
-  /** The draft setup's name, or "Setup N" for one Toolpath added. */
-  name: string
-  /** The draft setup it was planned from, and its own direction; null for one Toolpath added. */
-  from: { id: string; direction: PlanDirection } | null
-  /** A 3+2 setup's frames that hold actions, in order; null for any other setup. */
-  frames: Array<PlanFrame> | null
-}
+/**
+ * One of the plan's setups as Review lists it and Fusion loads it: one Toolpath added, with
+ * neither, or one planned from a draft setup.
+ */
+export type PlanFolder =
+  | { name: string; from: null; frames: null }
+  | {
+      /** The draft setup's name, or "Setup N" for one Toolpath added. */
+      name: string
+      /** The draft setup it was planned from, and its own direction. */
+      from: { id: string; direction: PlanDirection }
+      /** A 3+2 setup's frames that hold actions, in order; null for any other setup. */
+      frames: Array<PlanFrame> | null
+    }
 
 /**
  * A 3+2 setup's frames as its planned setup's actions point from them (quoting's `waysOf`): the

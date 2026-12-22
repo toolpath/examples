@@ -47,8 +47,8 @@ export const frameDirections = (
 
 /**
  * The way a frame faces for a face clicked on a 3+2 setup's card (quoting's `quickFrame`), or a
- * Tool Z picked for one: the face's own axis snapped to `directions` (`frameDirections`, then the
- * directions Toolpath detected), else the axis itself, a direction the part has no features from
+ * Tool Z picked for one: the face's own axis snapped to `directions` (`frameDirections`: those
+ * analyzed or detected, then the tilt's), else the axis itself, a direction the part has no features from
  * yet. Such a frame has its direction analyzed as it is added (`useDirectionAsks`); the setup's
  * reach refuses a way its machine can't tilt to.
  */

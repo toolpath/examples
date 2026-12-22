@@ -14,7 +14,12 @@ import {
 } from '@toolpath/plan'
 import { featureProfile, type FeatureProfile, type FeatureSheets } from '@toolpath/dfm/model'
 import { formatLength, type Units } from '@toolpath/quoting/units'
-import { directionIndexOf, type PartModel, type PartModelFeature } from '@toolpath/viewer'
+import {
+  directionIndexOf,
+  withoutFeatures,
+  type PartModel,
+  type PartModelFeature,
+} from '@toolpath/viewer'
 import { normalizePartReport } from '@toolpath/viewer/engine'
 
 import { holeShapeOf } from '../quoting/common/hole-names'
@@ -153,10 +158,7 @@ export const partInputsOf = (
       isTiltDirection(whole, feature.machiningDirection),
     )
     viewerWithout = tiltFeatures.map((feature) => feature.tag.toLowerCase())
-    const read =
-      viewerWithout.length > 0
-        ? normalizePartReport(report, { withoutFeatures: viewerWithout })
-        : whole
+    const read = withoutFeatures(whole, viewerWithout)
     model = { ...read, candidateDirections: plannableDirections(analyzed, report) }
   } catch {
     return null

@@ -388,11 +388,13 @@ export const PlanPart: FC<PlanPartProps> = ({
   // The page's ask for it (quoting's `useTiltAsk`): its report then lists the features of the
   // directions the machine tilts to, which a 3+2 setup's Adopt offers.
   const tiltAsk = useTiltAsk({ partKey, report, onAnalyzed, refuse })
-  /** The tilt the 3+2 setups need: the add-in's one machine's, with any 3+2 setup; else none. */
-  const neededTilt = Math.max(
-    0,
-    ...draft.setups.map((setup) => (setup.process === '3+2' ? tiltOf(setup, rules.maxTiltOf) : 0)),
-  )
+  /** The tilt `setups` need: the add-in's one machine's, with any 3+2 setup; else none. */
+  const neededTiltOf = (setups: ReadonlyArray<DraftSetup>) =>
+    Math.max(
+      0,
+      ...setups.map((setup) => (setup.process === '3+2' ? tiltOf(setup, rules.maxTiltOf) : 0)),
+    )
+  const neededTilt = neededTiltOf(draft.setups)
   /** Ask for the part read at the 3+2 setups' tilt, where it is needed and not asked yet. */
   const ensureTilt = () => {
     if (neededTilt > 0) {
@@ -422,15 +424,6 @@ export const PlanPart: FC<PlanPartProps> = ({
     refuse,
   })
   /**
-   * The directions a pick snaps to, `directions` first, then every one Toolpath detected, each
-   * exactly as served: a direction asked for is then one the part has, never a near copy of it,
-   * which Toolpath would pass over (quoting's server refuses it, `near_known`).
-   */
-  const servedAmong = (directions: ReadonlyArray<PlanDirection>) => [
-    ...directions,
-    ...(inputs.directions.discovered ?? []),
-  ]
-  /**
    * Where a folder's own direction stands, as its card shows it: a frame's, or a 3 axis setup's;
    * null for a 3+2 setup, whose tools stay while its own is analyzed, as quoting's do: it reaches
    * others already in.
@@ -443,25 +436,19 @@ export const PlanPart: FC<PlanPartProps> = ({
         : null
   /*
     An edit of the person's that can make a 3+2 setup need the tilt — adding one, turning one 3+2 —
-    asks for it as the draft shows the edit; never a page opening, a draft read or restored, or a
-    stage moved.
+    asks for it, as the draft after it needs it; never a page opening, a draft read or restored, or
+    a stage moved. Not where the edit was refused, or left the draft as it was.
   */
-  const tiltEdited = useRef(false)
-  useEffect(() => {
-    if (tiltEdited.current) {
-      tiltEdited.current = false
-      ensureTilt()
-    }
-    // As the draft an edit made is shown; `ensureTilt` is new each render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft])
-  /** Ask for that as the draft shows this edit: not where it stays as it was, refused or unchanged. */
   const askTiltAfter = (done: EditPlanResult | null) => {
-    tiltEdited.current = done !== null && !('refused' in done) && done.before !== done.after
+    if (done && !('refused' in done) && done.before !== done.after) {
+      const tilt = neededTiltOf(done.after.setups)
+      if (tilt > 0) {
+        tiltAsk.ensure(tilt)
+      }
+    }
   }
   /** Where the part's read at a 3+2 setup's tilt stands; `analyzed` for a 3 axis one. */
-  const tiltStandingOf = (setup: DraftSetup) =>
-    setup.process === '3+2' && neededTilt > 0 ? tiltAsk.standingOf(neededTilt) : 'analyzed'
+  const tiltStandingOf = (setup: DraftSetup) => (setup.process === '3+2' ? partTilt : 'analyzed')
   /** Where a 3+2 setup's tilt directions' features stand (`TiltStatus`); absent once in, or 3 axis. */
   const tiltStateOf = (setup: DraftSetup): TiltState | undefined => {
     const standing = tiltStandingOf(setup)
@@ -913,12 +900,7 @@ export const PlanPart: FC<PlanPartProps> = ({
    */
   const framesStaged =
     quickFramesSetup && stagedFrames.setupId === quickFramesSetup.id
-      ? liveStaged(
-          stagedFrames.frames,
-          quickFramesSetup,
-          draft.setups,
-          servedAmong(frameDirections(model)),
-        )
+      ? liveStaged(stagedFrames.frames, quickFramesSetup, draft.setups, frameDirections(model))
       : []
   /** A staged frame's key on Add frames' list: its direction, or the setup it moves in. */
   const stagedKey = (frame: StagedFrame): string =>
@@ -1147,7 +1129,7 @@ export const PlanPart: FC<PlanPartProps> = ({
   // A frame may face a tilt direction of the part's too, which no setup is held along.
   const aimMatch = session.axis
     ? matchDirection(
-        servedAmong(aimFrameOf ? frameDirections(model) : model.candidateDirections),
+        aimFrameOf ? frameDirections(model) : model.candidateDirections,
         pickedDirection(session.axis),
       )
     : null
@@ -2131,7 +2113,7 @@ export const PlanPart: FC<PlanPartProps> = ({
       setup,
       region,
       faceAxis,
-      directions: servedAmong(frameDirections(model)),
+      directions: frameDirections(model),
       staged: framesStaged,
       setups: draft.setups,
       joinableAfter: (staged) => {
@@ -2392,7 +2374,7 @@ export const PlanPart: FC<PlanPartProps> = ({
               overlaps,
               miss: session.adoptMiss,
               // A 3+2 setup's tilt as it is read, in its frames too.
-              ...(setup.process === '3+2' ? { tilt: tiltStateOf(setup) } : {}),
+              tilt: tiltStateOf(setup),
             }
           : {
               kind: 'create' as const,
