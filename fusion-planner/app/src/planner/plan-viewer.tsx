@@ -27,6 +27,8 @@ import type { Direction } from '../quoting/estimate/setup-direction'
 import { type Look, PartHidden, PartSeeThrough } from '../quoting/viewer/part-look'
 import type { FaceGraph } from '../quoting/plan/face-path'
 import { RegionHatch, type RegionHatchInput } from '../quoting/viewer/region-hatch'
+import type { TiltReach } from '../quoting/viewer/tilt-reach'
+import { TiltReachView } from '../quoting/viewer/tilt-reach-view'
 import { FusionMouse } from './plan-viewer-fusion-mouse'
 import { TrackpadSwipe } from './trackpad-swipe'
 import { FaceGraphReport } from './face-graph-report'
@@ -204,6 +206,8 @@ export interface PlanViewerProps {
   hoveredFeatures?: ReadonlyArray<string>
   activeDirection: number | null
   arrows: ReadonlyArray<number>
+  /** A 3+2 setup's reach, drawn round the part (`TiltReachView`); null for none. */
+  tiltReach?: TiltReach | null
   theme?: Partial<ViewerTheme>
   onPick?: (pick: PartPick) => void
   onHover?: (pick: PartPick | null) => void
@@ -233,6 +237,7 @@ const PlanViewerBase: FC<PlanViewerProps> = ({
   hoveredFeatures,
   activeDirection,
   arrows,
+  tiltReach,
   theme,
   onPick,
   onHover,
@@ -278,6 +283,7 @@ const PlanViewerBase: FC<PlanViewerProps> = ({
         </Suspense>
       ) : null}
       <PlanArrows report={report} shown={arrows} />
+      {tiltReach ? <TiltReachView reach={tiltReach} /> : null}
       {frame ? <RegionFrame report={report} request={frame} /> : null}
       <Toolpaths toolpaths={toolpaths} />
     </>

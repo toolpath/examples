@@ -8,6 +8,7 @@ import {
   featureTypeLabel,
   frameDirectionsOf,
   frameIdOf,
+  framesOf,
   type HoleGroup,
   isTagFeature,
   MAX_SETUPS,
@@ -79,6 +80,7 @@ import {
   tryActions,
   type StagedFrame,
 } from '../quoting/plan/quick-frames'
+import { tiltReachOf, withAdded } from '../quoting/plan/tilt-reach-of'
 import {
   cssColor,
   LEVEL_ICONS,
@@ -145,7 +147,9 @@ import {
   viewModesOf,
 } from '../quoting/plan/view-mode'
 import { ViewModeToggle } from '../quoting/plan/view-mode-toggle'
+import { useSameJson } from '../quoting/common/use-same-list'
 import { UNANALYZED_ARROW_COLOR } from '../quoting/viewer/plan-arrows'
+import { shownReach } from '../quoting/viewer/part-paint'
 import { DEFAULT_MACHINE } from './engine-defaults'
 import { addFramesFooter, frameWayOf, liveStaged, quickFrameStep } from './frame-way'
 import type { PartInputs } from './part-inputs'
@@ -171,9 +175,13 @@ import type { LocalDraft } from './use-local-draft'
   Frames are added too by picking their Tool Z on the part (Add frame, under the tree) or by
   dropping a setup on the 3+2 setup. Not its tilt directions: quoting asks Toolpath to read the
   part at the setup's tilt, which the add-in can't, so a frame faces one of the part's directions.
+  A 3+2 setup open, or one of its frames, draws its reach round the part in place of arrows, as
+  quoting does (`tiltReachOf`): a dome as wide each way as the machine tilts, with a numbered line
+  for each frame and machine Z's; the frames listed on its card, or a Tool Z being picked, drawn
+  among them; a frame's row pointed at in the tree standing out.
 
   Not yet here: directions not analyzed yet (a new setup must face a direction Toolpath has
-  analyzed), tilt analysis, a 3+2 setup's reach drawn on the part, colours chosen per setup,
+  analyzed), tilt analysis, colours chosen per setup,
   drawing a hole group alone, DFM.
 */
 
@@ -307,6 +315,8 @@ export const PlanPart: FC<PlanPartProps> = ({
   const [framesNudging, setFramesNudging] = useState(false)
   const framesNudgeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [hovered, setHovered] = useState<PartPick | null>(null)
+  /** The tree's row the pointer is on: a folder's or a frame's id. */
+  const [hoveredRow, setHoveredRow] = useState<string | null>(null)
   const [shiftHeld, setShiftHeld] = useState(false)
   const [altHeld, setAltHeld] = useState(false)
   const [flash, setFlash] = useState<{
@@ -1144,35 +1154,144 @@ export const PlanPart: FC<PlanPartProps> = ({
     overlay ? hatches.filter((hatch) => !overlay.touched.has(hatch.region)) : hatches,
   )
   /*
-    On a 3+2 setup's card, Add frames' list on the part: each frame staged, and a setup shown from
-    Move Setups to Frames, drawn as if added, beside the frames it has; a frame shown from the list
-    drawn alone. Quoting draws them on the setup's reach, which the add-in doesn't draw.
+    A 3+2 setup's reach round the part, as quoting draws it (`tiltReachOf`, `TiltReachView`): the
+    section of a sphere its tool reaches, as wide each way as the machine tilts (`MAX_TILT_DEG`),
+    with a numbered line for each of its frames and one for machine Z. Every line in its
+    direction's colour, as the add-in colours rows (no colour per setup).
   */
-  const addFramesWays = quickFramesSetup
-    ? [
-        ...framesStaged.map((frame) =>
-          frame.kind === 'drop' ? null : stagedDirection(frame, draft.setups),
-        ),
-        draft.setups.find((each) => each.id === joinShown)?.direction ?? null,
-      ]
-    : []
-  const indexOfWay = (way: PlanDirection | null): Array<number> => {
-    const index = way ? inputs.planPart.directionIndex(way) : -1
-    return index >= 0 ? [index] : []
-  }
+  const directionColorOf = (direction: PlanDirection): number =>
+    colorOfIndex(inputs.planPart.directionIndex(direction))
+  /** The open 3+2 setup, or the setup of the frame open: its reach drawn in place of arrows. */
+  const reaching = openAt?.setup.process === '3+2' ? openAt.setup : null
+  const reachFrames = reaching ? framesOf(reaching) : []
+  /*
+    The frame of the open 3+2 setup facing the way the selected feature is cut, for a feature the
+    setup holds: drawn alone, as a feature selected shows only its own way. Frames listed on the
+    card draw the whole reach (`reachStaged`): nothing is selected while they hold the card.
+  */
+  const selectedWay =
+    selectedTag !== null && openAt && page.find.holds(openAt.setup.id, selectedTag)
+      ? featureOf(selectedTag)?.direction
+      : undefined
+  const selectedFrame =
+    selectedWay && openAt && !openAt.frame
+      ? reachFrames.find((frame) => sameDirection(frame.direction, selectedWay))
+      : undefined
+  const tiltReach = reaching
+    ? tiltReachOf(reaching, reachFrames, {
+        maxTiltOf: rules.maxTiltOf,
+        colorOf: directionColorOf,
+        open: openAt?.frame?.id ?? selectedFrame?.id ?? null,
+        // A frame open, or the selected feature's: its line drawn alone.
+        alone: true,
+      })
+    : null
+  /** A new frame's Tool Z picked (Add frame): drawn among its setup's frames as if added. */
+  const reachAimed = (() => {
+    const setup = aiming && aimFrameOf ? draft.setups.find((each) => each.id === aimFrameOf) : null
+    if (!setup) {
+      return null
+    }
+    const existing = framesOf(setup)
+    const aimed = aimMatch
+      ? [{ id: 'aim', name: `Frame ${existing.length + 1}`, direction: aimMatch.direction }]
+      : []
+    return tiltReachOf(setup, withAdded(existing, aimed), {
+      maxTiltOf: rules.maxTiltOf,
+      colorOf: directionColorOf,
+      // The hold the frame is picked against.
+      picking: true,
+    })
+  })()
+  /*
+    On a 3+2 setup's card, Add frames' list: each frame listed, and a setup shown from Move Setups
+    to Frames, drawn as if added, named as the frame it would become.
+  */
+  const reachStaged = (() => {
+    if (!quickFramesSetup || (framesStaged.length === 0 && joinShown === null)) {
+      return null
+    }
+    const listed: ReadonlyArray<StagedFrame> =
+      joinShown !== null &&
+      !framesStaged.some((frame) => frame.kind === 'setup' && frame.setupId === joinShown)
+        ? [...framesStaged, { kind: 'setup', setupId: joinShown }]
+        : framesStaged
+    const preview = tryActions(draft, stagedActions(listed, quickFramesSetup.id), rules)
+    const after =
+      'draft' in preview
+        ? preview.draft.setups.find((each) => each.id === quickFramesSetup.id)
+        : undefined
+    const existing = framesOf(quickFramesSetup)
+    const staged = listed.flatMap((frame) => {
+      const direction = frame.kind === 'drop' ? null : stagedDirection(frame, draft.setups)
+      // One joining a frame it has already is that frame: nothing new to draw.
+      return direction && !existing.some((each) => sameDirection(each.direction, direction))
+        ? [
+            {
+              id: stagedKey(frame),
+              name: frameNameIn(after, direction) ?? 'New frame',
+              direction,
+            },
+          ]
+        : []
+    })
+    return tiltReachOf(quickFramesSetup, withAdded(existing, staged), {
+      maxTiltOf: rules.maxTiltOf,
+      colorOf: directionColorOf,
+    })
+  })()
+  /** The reach of the 3+2 setup open: its frames being picked or listed among them. */
+  const reachOpen = aiming ? reachAimed : (reachStaged ?? tiltReach)
+  /** The place on `reach` of the frame facing `way`; -1 for none. */
+  const placeOn = (reach: typeof reachOpen, way: PlanDirection | null | undefined): number =>
+    way && reach ? reach.frames.findIndex((each) => sameDirection(each.direction, way)) : -1
+  /*
+    The frame whose row in the tree the pointer is on, and its 3+2 setup: its line stands out while
+    it is. With no reach drawn for it, its setup's whole reach is drawn, the frame's line standing
+    out. None while picking a Z axis.
+  */
+  const hoveredAt = !aiming && hoveredRow ? locate(draft.setups, hoveredRow) : undefined
+  const hoveredSetup =
+    hoveredAt?.frame && hoveredAt.setup.process === '3+2' ? hoveredAt.setup : undefined
+  const hoveredFrames = hoveredSetup ? framesOf(hoveredSetup) : []
+  /** The place on the open 3+2 setup's reach of the frame pointed at; -1 for none. */
+  const hoveredOn =
+    reaching && hoveredSetup?.id === reaching.id
+      ? placeOn(reachOpen, hoveredFrames.find((frame) => frame.id === hoveredRow)?.direction)
+      : -1
+  const reachHovered =
+    hoveredSetup && hoveredOn < 0
+      ? tiltReachOf(hoveredSetup, hoveredFrames, {
+          maxTiltOf: rules.maxTiltOf,
+          colorOf: directionColorOf,
+          open: hoveredRow,
+        })
+      : null
+  /** The reach round the part: the one pointed at, else the open setup's. */
+  const reachNow = reachHovered ?? reachOpen
+  /** The place on the reach of the frame shown from the 3+2 setup's card; -1 for none. */
+  const shownAt = reachHovered ? -1 : placeOn(reachNow, frameShownWay)
+  /** The frame pointed at, else the one shown: it stands out, as an open frame's does. */
+  const standsOut = hoveredOn >= 0 ? hoveredOn : shownAt
+  // The add-in has no toolbar Arrows: its arrows always stand by the part, so does a reach.
+  const reachDrawn = useSameJson(
+    shownReach({
+      reach: reachNow && standsOut >= 0 ? { ...reachNow, open: standsOut } : reachNow,
+      arrows: true,
+    }),
+  )
+  // A 3+2 setup's machine Z and frames are lines on its reach, never arrows: none while one is
+  // open or pointed at, nor while a Z axis is picked.
   const arrows = useSameList(
-    aiming
+    aiming || reaching || reachHovered
       ? []
-      : frameShownWay
-        ? indexOfWay(frameShownWay)
-        : [
-            ...(open ? [open, ...open.frames] : frames).flatMap((folder) =>
-              folder.orientations
-                .map((orientation) => orientation.directionIndex)
-                .filter((i) => i >= 0),
-            ),
-            ...addFramesWays.flatMap(indexOfWay),
-          ].filter((index, at, all) => all.indexOf(index) === at),
+      : (open ? [open, ...open.frames] : frames)
+          .flatMap((folder) =>
+            folder.orientations
+              .map((orientation) => orientation.directionIndex)
+              .filter((i) => i >= 0),
+          )
+          .filter((index, at, all) => all.indexOf(index) === at),
   )
   const selectedDirection = selectedTag ? (featureOf(selectedTag)?.direction ?? null) : null
   const selectedDirectionIndex = selectedDirection
@@ -2297,6 +2416,7 @@ export const PlanPart: FC<PlanPartProps> = ({
                 }}
                 picked={picked}
                 onPick={setPicked}
+                onHoverFolder={setHoveredRow}
                 edits={edits}
               />
               {setups.length === 0 ? (
@@ -2409,6 +2529,7 @@ export const PlanPart: FC<PlanPartProps> = ({
           selection={selection.length > 0 ? selection : undefined}
           activeDirection={activeDirection}
           arrows={arrows}
+          tiltReach={reachDrawn}
           theme={theme}
           onPick={forwardPick}
           onHover={onHover}
