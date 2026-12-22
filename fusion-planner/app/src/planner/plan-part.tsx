@@ -173,6 +173,7 @@ import {
   stagedKey,
   stagedReachFrames,
 } from './frame-way'
+import { type CardEdits, cardRunOf, withCardEdits } from './card-edits'
 import { holesInDirections } from './holes-paint'
 import type { PartInputs } from './part-inputs'
 import { addFolderBlocked } from './settings'
@@ -326,6 +327,8 @@ export const PlanPart: FC<PlanPartProps> = ({
     setupId: string
     frames: ReadonlyArray<StagedFrame>
   }>(() => ({ setupId: '', frames: [] }))
+  /** A setup card's own setting edits, not confirmed yet, and their Undo run (`card-edits.ts`). */
+  const [cardEdits, setCardEdits] = useState<CardEdits | null>(null)
   /**
    * A setup on Move Setups to Frames shown on the part: its features painted in its colour beside
    * the open 3+2 setup's, by the 3+2 setup's id, to show what is in that setup.
@@ -664,9 +667,11 @@ export const PlanPart: FC<PlanPartProps> = ({
   )
 
   const setOpenId = (id: string) => {
-    // Add frames' work is its card's: another card opened, or none, puts it down.
+    // Add frames' work, and a setup's changes to Confirm, are the card's: another card opened, or
+    // none, puts them down. The changes stay made.
     if (id !== openId) {
       clearAddFrames()
+      setCardEdits(null)
     }
     setAiming(false)
     setAimFrameOf(null)
@@ -1584,6 +1589,37 @@ export const PlanPart: FC<PlanPartProps> = ({
     }
     return done
   }
+  /**
+   * A setting edit on setup `setupId`'s card (its process, workholding, vise grip): made at once,
+   * in one Undo run with the card's others while that run is still the draft's last step, so the
+   * card's Discard takes them all back (`card-edits.ts`).
+   */
+  const editSetting = (setupId: string, action: DraftAction) => {
+    const run = cardRunOf(cardEdits, setupId, local.editRun) ?? crypto.randomUUID()
+    const done = editPlan(action, { coalesce: run })
+    if (done && 'refused' in done) {
+      refuse(done.refused)
+    } else if (done) {
+      setCardEdits({ setupId, run })
+    }
+    return done
+  }
+  /** The open setup card's changes' run, while its Confirm and Discard still have them. */
+  const openCardRun =
+    openAt && !openAt.frame ? cardRunOf(cardEdits, openAt.setup.id, local.editRun) : null
+  /** The open setup card's changes taken back, where they are still one step to take. */
+  const discardCardEdits = () => {
+    if (openCardRun !== null) {
+      local.undo()
+    }
+    setCardEdits(null)
+  }
+  /** The card closed, as its Confirm closes it, with nothing staged to add. */
+  const closeCard = () => {
+    session.clearMiss()
+    clearFeature()
+    setOpenId(PART_ROW)
+  }
   /*
     Dragging rows and setups, as quoting's Plan Part does (`part-plan.tsx`, tryDrop / dropAction /
     landingFor / onDrop): a setup dropped before or after another moves there (`move`), one dropped
@@ -2022,9 +2058,11 @@ export const PlanPart: FC<PlanPartProps> = ({
         ),
     )
   /**
-   * Confirm on a 3+2 setup's card: the frames listed added, in one undo step. True where they were.
+   * Confirm on a 3+2 setup's card: the frames listed added, in one undo step: in the card's own
+   * changes' run (`run`), where it has them, so Undo takes the setup's changes and its frames back
+   * together. True where they were.
    */
-  const confirmFrames = (setup: DraftSetup): boolean => {
+  const confirmFrames = (setup: DraftSetup, run: string | null = null): boolean => {
     if (framesStaged.length === 0) {
       return false
     }
@@ -2038,7 +2076,7 @@ export const PlanPart: FC<PlanPartProps> = ({
       refuse(refusalText(tried.refused, { setups: draft.setups, maxTiltOf: rules.maxTiltOf }))
       return false
     }
-    const coalesce = crypto.randomUUID()
+    const coalesce = run ?? crypto.randomUUID()
     for (const action of actions) {
       const done = editPlan(action, { coalesce })
       if (!done || 'refused' in done) {
@@ -2268,14 +2306,21 @@ export const PlanPart: FC<PlanPartProps> = ({
         }
       },
       onJoin: (id) => setStagedFrames({ setupId: setup.id, frames: stageSetup(framesStaged, id) }),
-      footer: heldForTilt(addFramesFooter(framesStaged), tiltPending),
-      onDiscard: clearAddFrames,
-      // Done, the card closes, as a folder's Confirm closes it; refused, it stays open.
+      // Lit, too, by the setup's own changes, with nothing listed (`withCardEdits`).
+      footer: withCardEdits(
+        heldForTilt(addFramesFooter(framesStaged), tiltPending),
+        openCardRun !== null,
+        framesStaged.length > 0,
+      ),
+      onDiscard: () => {
+        clearAddFrames()
+        discardCardEdits()
+      },
+      // Done, the card closes, as a folder's Confirm closes it; refused, it stays open. With
+      // nothing listed, the setup's changes are kept as made.
       onConfirm: () => {
-        if (confirmFrames(setup)) {
-          session.clearMiss()
-          clearFeature()
-          setOpenId(PART_ROW)
+        if (framesStaged.length === 0 || confirmFrames(setup, openCardRun)) {
+          closeCard()
         }
       },
     }
@@ -2318,18 +2363,26 @@ export const PlanPart: FC<PlanPartProps> = ({
         color={color}
         analysis={analysis.row ? 'unanalyzed' : undefined}
         onAnalyze={onAnalyze}
+        // Each made at once, the card's Confirm lit to keep them and Discard to take them back.
         onWorkholding={(workholding) =>
-          act({
+          editSetting(setup.id, {
             kind: 'setWorkholding',
             setupId: setup.id,
             workholding,
             processes: SETUP_PROCESSES,
           })
         }
-        onViseGrip={(viseGrip) => act({ kind: 'setViseGrip', setupId: setup.id, viseGrip })}
+        onViseGrip={(viseGrip) =>
+          editSetting(setup.id, { kind: 'setViseGrip', setupId: setup.id, viseGrip })
+        }
         onProcess={(process) =>
           askTiltAfter(
-            act({ kind: 'setProcess', setupId: setup.id, process, processes: SETUP_PROCESSES }),
+            editSetting(setup.id, {
+              kind: 'setProcess',
+              setupId: setup.id,
+              process,
+              processes: SETUP_PROCESSES,
+            }),
           )
         }
       />
@@ -2421,13 +2474,18 @@ export const PlanPart: FC<PlanPartProps> = ({
                 staging,
                 nudging: session.nudging,
                 onLight: session.setLit,
-                footer: footerOf(
-                  { kind: 'folder', mode: session.mode },
-                  session.staged,
-                  ignoredNow,
+                // Lit, too, by the setup's own changes, with nothing staged (`withCardEdits`).
+                footer: withCardEdits(
+                  footerOf({ kind: 'folder', mode: session.mode }, session.staged, ignoredNow),
+                  openCardRun !== null,
+                  isStaged(session.staged),
                 ),
-                onDiscard: session.discard,
-                onConfirm: confirmAndClose,
+                onDiscard: () => {
+                  session.discard()
+                  discardCardEdits()
+                },
+                onConfirm:
+                  openCardRun !== null && !isStaged(session.staged) ? closeCard : confirmAndClose,
               }
             : null
         }
