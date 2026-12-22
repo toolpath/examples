@@ -157,7 +157,6 @@ import {
   viewModesOf,
 } from '../quoting/plan/view-mode'
 import { ViewModeToggle } from '../quoting/plan/view-mode-toggle'
-import type { DirectionColor } from '../quoting/common/direction-colors'
 import { useSameJson } from '../quoting/common/use-same-list'
 import { UNANALYZED_ARROW_COLOR } from '../quoting/viewer/plan-arrows'
 import { shownReach } from '../quoting/viewer/part-paint'
@@ -170,6 +169,9 @@ import {
   liveStaged,
   openFromList,
   quickFrameStep,
+  reachListed,
+  stagedKey,
+  stagedReachFrames,
 } from './frame-way'
 import { holesInDirections } from './holes-paint'
 import type { PartInputs } from './part-inputs'
@@ -178,7 +180,7 @@ import { LEFT_COLUMN } from './left-column'
 import { RIGHT_COLUMN, RightColumnFrame } from './right-column-frame'
 import { PlanViewer } from './plan-viewer'
 import type { EditPlanResult } from '../quoting/plan/use-plan-draft'
-import { arrowsOf } from './setup-arrows'
+import { arrowColorsOf, arrowsOf } from './setup-arrows'
 import type { LocalDraft } from './use-local-draft'
 import { folderAnalysisOf } from './folder-analysis'
 import type { DirectionAsks } from './use-direction-asks'
@@ -218,6 +220,7 @@ import type { TiltAsk } from './use-tilt-ask'
 
 /** The add-in keeps no colours picked for rows: each row takes its own (`rowColorsOf`). */
 const NO_PICKS: PickedColors = { rows: [], directions: [] }
+const NO_STAGED: ReadonlyArray<StagedFrame> = []
 
 /**
  * The first way a setup or frame cuts from: its own, or — a 3+2 setup, whose rows are its
@@ -555,21 +558,18 @@ export const PlanPart: FC<PlanPartProps> = ({
    * The colour the row of `setupId` facing a direction has, or would have, in `setups`: the draft,
    * or a preview of what Confirm makes; the row's colour in the draft where the preview has none.
    */
-  const rowColorIn =
-    (setups: ReadonlyArray<DraftSetup>, setupId: string) =>
-    (direction: PlanDirection): number => {
-      const setup = setups.find((each) => each.id === setupId)
-      const colors = rowColorsOf(
-        setups.map(rowSetupFrom),
-        NO_PICKS,
-        DIRECTION_COLORS,
-        inputs.planPart.directionIndex,
-      )
-      return (
-        (setup ? colors.get(rowColorKey(rowSetupFrom(setup), direction)) : undefined) ??
-        colorIn(setupId)(direction)
-      )
-    }
+  const rowColorIn = (setups: ReadonlyArray<DraftSetup>, setupId: string) => {
+    const setup = setups.find((each) => each.id === setupId)
+    const row = setup ? rowSetupFrom(setup) : undefined
+    const colors = rowColorsOf(
+      setups.map(rowSetupFrom),
+      NO_PICKS,
+      DIRECTION_COLORS,
+      inputs.planPart.directionIndex,
+    )
+    return (direction: PlanDirection): number =>
+      (row ? colors.get(rowColorKey(row, direction)) : undefined) ?? colorIn(setupId)(direction)
+  }
   /** The open row in the draft: its setup, and the frame of it open, if one is. */
   const openAt = open ? locate(draft.setups, open.id) : undefined
   const coverage = page.constraints.coverage
@@ -894,13 +894,24 @@ export const PlanPart: FC<PlanPartProps> = ({
    * The frames staged on the open 3+2 setup's card that still stand on the draft (`liveStaged`): one
    * the draft lost under the list (an undo, a row removed) is let go. None elsewhere.
    */
-  const framesStaged =
-    quickFramesSetup && stagedFrames.setupId === quickFramesSetup.id
-      ? liveStaged(stagedFrames.frames, quickFramesSetup, draft.setups, frameDirections(model))
-      : []
-  /** A staged frame's key on Add frames' list: its direction, or the setup it moves in. */
-  const stagedKey = (frame: StagedFrame): string =>
-    frame.kind === 'setup' ? frame.setupId : JSON.stringify(frame.direction)
+  const framesStaged = useMemo(
+    () =>
+      quickFramesSetup && stagedFrames.setupId === quickFramesSetup.id
+        ? liveStaged(stagedFrames.frames, quickFramesSetup, draft.setups, frameDirections(model))
+        : NO_STAGED,
+    [quickFramesSetup, stagedFrames, draft.setups, model],
+  )
+  /**
+   * The draft as Confirm would leave it, Add frames' list added to the open 3+2 setup: the names
+   * and colours the list's frames show, on its card and on the reach. The draft where it refuses.
+   */
+  const framesLanded = useMemo(() => {
+    if (!quickFramesSetup) {
+      return draft
+    }
+    const tried = tryActions(draft, stagedActions(framesStaged, quickFramesSetup.id), rules)
+    return 'draft' in tried ? tried.draft : draft
+  }, [draft, framesStaged, quickFramesSetup, rules])
   /** The way of the frame shown from Add frames on the open 3+2 setup's card; null for none. */
   const frameShownWay = (() => {
     if (!quickFramesSetup || shownFrame?.setupId !== quickFramesSetup.id) {
@@ -1139,11 +1150,15 @@ export const PlanPart: FC<PlanPartProps> = ({
       ) ?? null)
     : null
   /**
-   * The colour a picked direction gives the row it makes, as the box and the reach show it while
+   * The colour the picked direction (`aimMatch`) gives the row it makes, as the box and the reach show it while
    * it is picked: the row's own once it is in (`rowColorsOf` of the setups as they would be), a new
-   * setup's or a new frame's. Null where the draft refuses it.
+   * setup's or a new frame's. Null where the draft refuses it, or with none picked.
    */
-  const aimColorOf = (direction: PlanDirection): number | null => {
+  const aimColor = ((): number | null => {
+    if (!aimMatch) {
+      return null
+    }
+    const direction = aimMatch.direction
     const aimed = '\u0000aimed'
     const tried = applyDraftAction(
       draft,
@@ -1165,7 +1180,7 @@ export const PlanPart: FC<PlanPartProps> = ({
         inputs.planPart.directionIndex,
       ).get(aimedSetup ? rowColorKey(aimedSetup, direction) : aimed) ?? null
     )
-  }
+  })()
   /**
    * The features a click's face is in, the viewer's pick for the click first, as the plan spells
    * them: what a click on a 3+2 setup's card selects where a frame faces that way (`showClicked`).
@@ -1432,10 +1447,9 @@ export const PlanPart: FC<PlanPartProps> = ({
       ? [{ id: 'aim', name: `Frame ${existing.length + 1}`, direction: aimMatch.direction }]
       : []
     const inDraft = colorIn(setup.id)
-    const aimColor = aimMatch ? aimColorOf(aimMatch.direction) : null
     return tiltReachOf(setup, withAdded(existing, aimed), {
       maxTiltOf: rules.maxTiltOf,
-      // The frame picked in the colour its card shows (`aimColorOf`), the others in their own.
+      // The frame picked in the colour its card shows (`aimColor`), the others in their own.
       colorOf: (direction) =>
         aimMatch && aimColor !== null && sameDirection(direction, aimMatch.direction)
           ? aimColor
@@ -1452,37 +1466,19 @@ export const PlanPart: FC<PlanPartProps> = ({
     if (!quickFramesSetup || (framesStaged.length === 0 && joinShown === null)) {
       return null
     }
-    const listed: ReadonlyArray<StagedFrame> =
-      joinShown !== null &&
-      !framesStaged.some((frame) => frame.kind === 'setup' && frame.setupId === joinShown)
-        ? [...framesStaged, { kind: 'setup', setupId: joinShown }]
-        : framesStaged
-    const preview = tryActions(draft, stagedActions(listed, quickFramesSetup.id), rules)
-    const after =
-      'draft' in preview
-        ? preview.draft.setups.find((each) => each.id === quickFramesSetup.id)
-        : undefined
-    const existing = framesOf(quickFramesSetup)
-    const staged = listed.flatMap((frame) => {
-      const direction = frame.kind === 'drop' ? null : stagedDirection(frame, draft.setups)
-      // One joining a frame it has already is that frame: nothing new to draw.
-      return direction && !existing.some((each) => sameDirection(each.direction, direction))
-        ? [
-            {
-              id: stagedKey(frame),
-              name: frameNameIn(after, direction) ?? 'New frame',
-              direction,
-            },
-          ]
-        : []
-    })
-    return tiltReachOf(quickFramesSetup, withAdded(existing, staged), {
+    const listed = reachListed(framesStaged, joinShown)
+    // The list with a setup shown among it is tried apart: Confirm adds the list alone.
+    const tried =
+      listed === framesStaged
+        ? null
+        : tryActions(draft, stagedActions(listed, quickFramesSetup.id), rules)
+    const landed = tried === null ? framesLanded : 'draft' in tried ? tried.draft : draft
+    const after = landed.setups.find((each) => each.id === quickFramesSetup.id)
+    const staged = stagedReachFrames(quickFramesSetup, listed, draft.setups, after)
+    return tiltReachOf(quickFramesSetup, withAdded(framesOf(quickFramesSetup), staged), {
       maxTiltOf: rules.maxTiltOf,
       // Each in the colour its row will have once added.
-      colorOf: rowColorIn(
-        'draft' in preview ? preview.draft.setups : draft.setups,
-        quickFramesSetup.id,
-      ),
+      colorOf: rowColorIn(landed.setups, quickFramesSetup.id),
     })
   })()
   /** The reach of the 3+2 setup open: its frames being picked or listed among them. */
@@ -1538,12 +1534,12 @@ export const PlanPart: FC<PlanPartProps> = ({
    * it, else its loose colour (`rowColorReader`), as quoting colours them.
    */
   const arrowColors = useSameJson(
-    model.candidateDirections.flatMap((direction, index): Array<DirectionColor> => {
-      const facing = draft.setups.find((setup) => sameDirection(setup.direction, direction))
-      const color =
-        (facing ? rowColors.rowColors.get(facing.id) : undefined) ?? rowColors.looseColors[index]
-      return color === undefined ? [] : [{ direction, color }]
-    }),
+    arrowColorsOf(
+      model.candidateDirections,
+      draft.setups,
+      rowColors.rowColors,
+      rowColors.looseColors,
+    ),
   )
   const selectedDirection = selectedTag ? (featureOf(selectedTag)?.direction ?? null) : null
   const selectedDirectionIndex = selectedDirection
@@ -2156,15 +2152,14 @@ export const PlanPart: FC<PlanPartProps> = ({
   /**
    * A 3+2 setup card's Add frames: the frames it has (Edit, Remove), those staged, each named as it
    * will be once added, the prompt for a face a setup already faces, and the 3 axis setups with
-   * features it can take in as frames.
+   * features it can take in as frames. Only the open 3+2 setup's card has it (`quickFramesSetup`),
+   * so the list as Confirm leaves it is `framesLanded`.
    */
   const addFramesOf = (setup: DraftSetup): AddFramesView => {
-    const preview = tryActions(draft, stagedActions(framesStaged, setup.id), rules)
-    const landed = 'draft' in preview ? preview.draft : draft
-    const after = landed.setups.find((each) => each.id === setup.id)
+    const after = framesLanded.setups.find((each) => each.id === setup.id)
     // Each frame in its row's colour, those listed as they will be once added (`rowColorIn`).
-    const colorFor = (direction: PlanDirection) =>
-      cssColor(rowColorIn(landed.setups, setup.id)(direction))
+    const rowColor = rowColorIn(framesLanded.setups, setup.id)
+    const colorFor = (direction: PlanDirection) => cssColor(rowColor(direction))
     const existing = frameDirectionsOf(setup).map((direction, index) => {
       const count =
         locate(draft.setups, frameIdOf(setup.id, direction))?.frame?.features.length ?? 0
@@ -2200,7 +2195,7 @@ export const PlanPart: FC<PlanPartProps> = ({
         },
       ]
     })
-    const joinable = joinableInto(setup, landed)
+    const joinable = joinableInto(setup, framesLanded)
     const asked =
       framePrompt && framePrompt.setupId === setup.id
         ? draft.setups.find((each) => each.id === framePrompt.other)
@@ -2486,11 +2481,7 @@ export const PlanPart: FC<PlanPartProps> = ({
             )
       }
       icon={LEVEL_ICONS[frameAim ? 'frame' : 'setup']}
-      color={
-        aimMatch
-          ? cssColor(aimColorOf(aimMatch.direction) ?? colorIn(undefined)(aimMatch.direction))
-          : undefined
-      }
+      color={aimMatch ? cssColor(aimColor ?? colorIn(undefined)(aimMatch.direction)) : undefined}
       onClose={stopAiming}
       rowLabel={frameAim ? 'Tool Z' : 'Setup Z'}
       direction={aimMatch && session.axis ? pickLabel(session.axis) : null}

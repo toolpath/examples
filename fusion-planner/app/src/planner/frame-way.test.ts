@@ -21,6 +21,8 @@ import {
   NO_FACE_AXIS,
   openFromList,
   quickFrameStep,
+  reachListed,
+  stagedReachFrames,
   TILT_PENDING,
 } from './frame-way'
 import { emptyDraft } from './local-draft'
@@ -247,6 +249,37 @@ describe('quickFrameStep', () => {
     expect(click(side, first.kind === 'stage' ? first.frames : [])).toEqual({
       kind: 'stage',
       frames: [],
+    })
+  })
+
+  describe('stagedReachFrames', () => {
+    // A face listed facing the side, `b` listed to move in, Frame 2 (`tilt`) listed to go, and a
+    // face facing `up`, which `a` has as Frame 1.
+    const listed: Array<StagedFrame> = [
+      { kind: 'face', direction: side, pick: sidePick },
+      { kind: 'setup', setupId: 'b' },
+      { kind: 'drop', direction: tilt },
+      { kind: 'face', direction: up, pick: sidePick },
+    ]
+
+    it('draws each new frame listed, named as it will be once added, else "New frame"', () => {
+      const after = play(draft, ...stagedActions(listed.slice(0, 2), 'a')).setups.find(
+        (each) => each.id === 'a',
+      )
+      expect(stagedReachFrames(a, listed, draft.setups, after)).toEqual([
+        { id: JSON.stringify(side), name: 'Frame 3', direction: side },
+        { id: 'b', name: 'Frame 4', direction: back },
+      ])
+      expect(
+        stagedReachFrames(a, listed, draft.setups, undefined).map((each) => each.name),
+      ).toEqual(['New frame', 'New frame'])
+    })
+
+    it('draws the setup shown from Move Setups to Frames as if listed, once', () => {
+      const faces = listed.slice(0, 1)
+      expect(reachListed(faces, null)).toBe(faces)
+      expect(reachListed(faces, 'b')).toEqual([...faces, { kind: 'setup', setupId: 'b' }])
+      expect(reachListed(listed, 'b')).toBe(listed)
     })
   })
 

@@ -1,13 +1,19 @@
 import {
   type DraftSetup,
   frameDirectionsOf,
+  framesOf,
   matchDirection,
   type PlanDirection,
   sameDirection,
 } from '@toolpath/plan'
 import type { FaceAxis, PartModel } from '@toolpath/viewer'
 
-import { stagedDirection, type StagedFrame, stageFace } from '../quoting/plan/quick-frames'
+import {
+  frameNameIn,
+  stagedDirection,
+  type StagedFrame,
+  stageFace,
+} from '../quoting/plan/quick-frames'
 import {
   type AxisPick,
   type ClickContext,
@@ -210,6 +216,43 @@ export const hoverLit = (
   alone: boolean,
   onCard: boolean,
 ): Array<number> => (onCard ? [region] : hoverRegions(ctx, region, shift, alone))
+
+/** A listed frame's key on Add frames' list: the setup it moves in, or its direction. */
+export const stagedKey = (frame: StagedFrame): string =>
+  frame.kind === 'setup' ? frame.setupId : JSON.stringify(frame.direction)
+
+/**
+ * Add frames' list as the 3+2 setup's reach draws it: the frames listed, and the setup shown from
+ * Move Setups to Frames (`shown`) as if listed too, where it isn't already.
+ */
+export const reachListed = (
+  staged: ReadonlyArray<StagedFrame>,
+  shown: string | null,
+): ReadonlyArray<StagedFrame> =>
+  shown !== null && !staged.some((frame) => frame.kind === 'setup' && frame.setupId === shown)
+    ? [...staged, { kind: 'setup', setupId: shown }]
+    : staged
+
+/**
+ * The frames `listed` adds to 3+2 setup `setup`, as its reach draws them among the frames it has
+ * (`withAdded`): each a face's way or a moved setup's, named as the frame it becomes in `after`
+ * (the setup once they are added), else "New frame". None for a frame listed to go, nor for one
+ * the setup has already, which is drawn as it is.
+ */
+export const stagedReachFrames = (
+  setup: DraftSetup,
+  listed: ReadonlyArray<StagedFrame>,
+  setups: ReadonlyArray<DraftSetup>,
+  after: DraftSetup | undefined,
+): Array<{ id: string; name: string; direction: PlanDirection }> => {
+  const existing = framesOf(setup)
+  return listed.flatMap((frame) => {
+    const direction = frame.kind === 'drop' ? null : stagedDirection(frame, setups)
+    return direction && !existing.some((each) => sameDirection(each.direction, direction))
+      ? [{ id: stagedKey(frame), name: frameNameIn(after, direction) ?? 'New frame', direction }]
+      : []
+  })
+}
 
 /**
  * What a frame's row pressed on Add frames' list does: with nothing listed, its frame opens; with

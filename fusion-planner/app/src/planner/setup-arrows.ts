@@ -1,4 +1,10 @@
-import type { DraftSetup, PlanDirection, PlanSetupView } from '@toolpath/plan'
+import {
+  type DraftSetup,
+  type PlanDirection,
+  type PlanSetupView,
+  sameDirection,
+} from '@toolpath/plan'
+import type { DirectionColor } from '../quoting/common/direction-colors'
 
 /*
   The arrows standing by the part for the tree's rows, as quoting's Plan Part draws them
@@ -38,3 +44,20 @@ export const arrowsOf = (
   rows
     .map((row) => arrowOf(row, setups, directionIndex))
     .filter((index, at, all) => index >= 0 && all.indexOf(index) === at)
+
+/**
+ * The arrows' colours: each of the part's `directions` in the colour of the first setup held along
+ * it (`rowColors`, by setup id), else its loose colour (`looseColors`, by the direction's place),
+ * as quoting colours them (`rowColorReader`). A direction with neither has none.
+ */
+export const arrowColorsOf = (
+  directions: ReadonlyArray<PlanDirection>,
+  setups: ReadonlyArray<Pick<DraftSetup, 'id' | 'direction'>>,
+  rowColors: ReadonlyMap<string, number>,
+  looseColors: ReadonlyArray<number>,
+): Array<DirectionColor> =>
+  directions.flatMap((direction, index) => {
+    const facing = setups.find((setup) => sameDirection(setup.direction, direction))
+    const color = (facing ? rowColors.get(facing.id) : undefined) ?? looseColors[index]
+    return color === undefined ? [] : [{ direction, color }]
+  })

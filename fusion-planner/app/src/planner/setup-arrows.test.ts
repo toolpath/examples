@@ -1,7 +1,7 @@
 import type { DraftSetup, PlanDirection } from '@toolpath/plan'
 import { describe, expect, it } from 'vitest'
 
-import { arrowOf, arrowsOf } from './setup-arrows'
+import { arrowColorsOf, arrowOf, arrowsOf } from './setup-arrows'
 
 const UP = { x: 0, y: 0, z: 1 }
 const TILT = { x: 0.5, y: 0, z: Math.sqrt(3) / 2 }
@@ -57,5 +57,37 @@ describe('arrowsOf', () => {
 
   it('draws none for a setup facing no direction of the part', () => {
     expect(arrowsOf([row('c', false, [])], [held, plain], directionIndex)).toEqual([])
+  })
+})
+
+describe('arrowColorsOf', () => {
+  const setups = [
+    { id: 'a', direction: TILT },
+    { id: 'b', direction: TILT },
+    { id: 'c', direction: SIDE },
+  ]
+
+  it('colours a direction as the first setup held along it, else its loose colour', () => {
+    expect(
+      arrowColorsOf(
+        ways,
+        setups,
+        new Map([
+          ['a', 0xaa],
+          ['b', 0xbb],
+        ]),
+        [0x01, 0x02, 0x03, 0x04],
+      ),
+    ).toEqual([
+      { direction: UP, color: 0x01 },
+      { direction: TILT, color: 0xaa },
+      // `c` has no colour of its own: its direction's loose one.
+      { direction: SIDE, color: 0x03 },
+      { direction: BACK, color: 0x04 },
+    ])
+  })
+
+  it('leaves out a direction with neither', () => {
+    expect(arrowColorsOf(ways, [], new Map(), [0x01])).toEqual([{ direction: UP, color: 0x01 }])
   })
 })
