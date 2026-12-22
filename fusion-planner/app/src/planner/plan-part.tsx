@@ -2,6 +2,7 @@ import {
   applyDraftAction,
   customKey,
   type DraftAction,
+  type DraftFrame,
   type DraftSetup,
   type DropAt,
   type EnginePlan,
@@ -45,10 +46,11 @@ import { useUnits } from '../quoting/common/units-context'
 import type { HoleSplit } from '../quoting/common/hole-splits'
 import type { AddFramesView } from '../quoting/plan/add-frames'
 import { directionName } from '../quoting/plan/direction-name'
-import { faceHatches, facePaints, holePaints, unreachablePaints } from '../quoting/plan/face-colors'
+import { faceHatches, facePaints, unreachablePaints } from '../quoting/plan/face-colors'
 import type { FaceGraph } from '../quoting/plan/face-path'
 import { featureHomes } from '../quoting/plan/dfm-plan'
-import { FrameSettings, SetupSettings } from '../quoting/plan/folder-details'
+import { AnalyzeRow } from '../quoting/plan/analyze-row'
+import { FrameSettings, SetupSettings, type TiltState } from '../quoting/plan/folder-details'
 import {
   groupRegions,
   holeIndexOf,
@@ -121,6 +123,7 @@ import {
   sameSet,
   type ClickContext,
   isStaged,
+  type SelectionMode,
   type SessionFrame,
   type SessionWorld,
   sessionPaint,
@@ -154,26 +157,34 @@ import {
   viewModesOf,
 } from '../quoting/plan/view-mode'
 import { ViewModeToggle } from '../quoting/plan/view-mode-toggle'
-import type { DirectionColor } from '../quoting/common/direction-colors'
 import { useSameJson } from '../quoting/common/use-same-list'
 import { UNANALYZED_ARROW_COLOR } from '../quoting/viewer/plan-arrows'
 import { shownReach } from '../quoting/viewer/part-paint'
 import { DEFAULT_MACHINE } from './engine-defaults'
 import {
   addFramesFooter,
-  frameWayOf,
+  frameDirections,
+  heldForTilt,
   hoverLit,
   liveStaged,
   openFromList,
   quickFrameStep,
+  reachListed,
+  stagedKey,
+  stagedReachFrames,
 } from './frame-way'
+import { holesInDirections } from './holes-paint'
 import type { PartInputs } from './part-inputs'
 import { addFolderBlocked } from './settings'
 import { LEFT_COLUMN } from './left-column'
 import { RIGHT_COLUMN, RightColumnFrame } from './right-column-frame'
 import { PlanViewer } from './plan-viewer'
-import { arrowsOf } from './setup-arrows'
+import type { EditPlanResult } from '../quoting/plan/use-plan-draft'
+import { arrowColorsOf, arrowsOf } from './setup-arrows'
 import type { LocalDraft } from './use-local-draft'
+import { folderAnalysisOf } from './folder-analysis'
+import type { DirectionAsks } from './use-direction-asks'
+import type { TiltAsk } from './use-tilt-ask'
 
 /*
   Plan Part in the add-in: quoting's page (`public-apps/quoting/src/plan/part-plan.tsx`) recomposed
@@ -187,24 +198,29 @@ import type { LocalDraft } from './use-local-draft'
   Every setup is on the add-in's one machine and Settings' crib; a setup's card sets its
   workholding and Process Type. A 3+2 setup's card is quoting's Add frames in place of Selection
   Mode: a click on a face lists a frame facing it (`quickFrame`), or a 3 axis setup it reaches to
-  move in, all added on Confirm as one undo step; hover lights the face alone, not its feature
-  (`hoverLit`). Features are added inside a frame, from its card. Frames are added too by picking
-  their Tool Z on the part (Add frame, under the tree) or by dropping a setup on the 3+2 setup.
-  Not its tilt directions: quoting asks Toolpath to read the part at the setup's tilt, which the
-  add-in can't, so a frame faces one of the part's directions.
+  move in, all added on Confirm as one undo step, or, on a face of a frame it has, selects the
+  feature it holds there; hover lights the face alone (`hoverLit`). Features are added inside a frame, from its card. Frames are added too by picking
+  their Tool Z on the part (Add frame, under the tree) or by dropping a setup on the 3+2 setup. A
+  frame snaps to the part's directions and its tilt directions, else faces the face's own axis. As
+  an edit needs it, never as a page or setup opens, the part is read at the 3+2 setups' tilt
+  (`useTiltAsk`, a metered analysis): its tilt directions' features are then offered by a 3+2
+  setup's Adopt alone, as quoting offers them.
   A 3+2 setup open, or one of its frames, draws its reach round the part in place of arrows, as
   quoting does (`tiltReachOf`): a dome as wide each way as the machine tilts, with a numbered line
   for each frame and machine Z's; the frames listed on its card, or a Tool Z being picked, drawn
   among them; a frame's row pointed at in the tree standing out.
 
-  Not yet here: directions not analyzed yet (a new setup must face a direction Toolpath has
-  analyzed), tilt analysis, picking a row's colour (each row takes its own, as quoting's
-  `rowColorsOf` gives it),
-  drawing a hole group alone, DFM.
+  A new setup or frame facing a direction Toolpath hasn't analyzed has it analyzed, once
+  (`useDirectionAsks`): its card says "Analyzing…" until its features are in. The page keeps both
+  asks (`PartAnalyses`), so an analysis that ends while Review or Settings is open is still read.
+
+  Not yet here: picking a row's colour (each row takes its own, as quoting's `rowColorsOf` gives
+  it), drawing a hole group alone, DFM.
 */
 
 /** The add-in keeps no colours picked for rows: each row takes its own (`rowColorsOf`). */
 const NO_PICKS: PickedColors = { rows: [], directions: [] }
+const NO_STAGED: ReadonlyArray<StagedFrame> = []
 
 /**
  * The first way a setup or frame cuts from: its own, or — a 3+2 setup, whose rows are its
@@ -244,9 +260,21 @@ const useSameList = <T,>(list: ReadonlyArray<T>): ReadonlyArray<T> => {
   return kept.current
 }
 
+/**
+ * The part's further analyses, kept by the Plan page so they outlive Plan Part: its tilt's ask, its
+ * directions' asks, and where their refusals are said (Plan Part's, while it is open).
+ */
+export interface PartAnalyses {
+  tilt: TiltAsk
+  directions: DirectionAsks
+  refusals: { current: (text: string) => void }
+}
+
 export interface PlanPartProps {
   name: string
   report: Record<string, unknown>
+  /** The part's further analyses, kept by the page: its tilt's and its directions'. */
+  analyses: PartAnalyses
   inputs: PartInputs
   enginePlan: EnginePlan | null
   /**
@@ -271,6 +299,7 @@ export interface PlanPartProps {
 export const PlanPart: FC<PlanPartProps> = ({
   name,
   report,
+  analyses,
   inputs,
   enginePlan,
   autoPlan,
@@ -281,7 +310,7 @@ export const PlanPart: FC<PlanPartProps> = ({
   onFaceGraph,
   status,
 }) => {
-  const { model, rules, featureOf, isTrimmed } = inputs
+  const { model, tiltFeatures, viewerWithout, rules, featureOf, isTrimmed } = inputs
   const draft = local.draft
   const editPlan = local.editPlan
   const { units } = useUnits()
@@ -366,6 +395,72 @@ export const PlanPart: FC<PlanPartProps> = ({
     refusals.current += 1
     setFlash({ text, at: pointer.current, key: Date.now() })
   }, [])
+
+  // --- the part read at the 3+2 setups' tilt ---------------------------------------------------
+  // The page's ask for it (quoting's `useTiltAsk`): its report then lists the features of the
+  // directions the machine tilts to, which a 3+2 setup's Adopt offers. Its refusals, and the
+  // directions' asks', are said here while Plan Part is open.
+  const { tilt: tiltAsk, directions: directionAsks } = analyses
+  useEffect(() => {
+    analyses.refusals.current = refuse
+    return () => {
+      analyses.refusals.current = () => {}
+    }
+  }, [analyses.refusals, refuse])
+  /** The tilt `setups` need: the add-in's one machine's, with any 3+2 setup; else none. */
+  const neededTiltOf = (setups: ReadonlyArray<DraftSetup>) =>
+    Math.max(
+      0,
+      ...setups.map((setup) => (setup.process === '3+2' ? tiltOf(setup, rules.maxTiltOf) : 0)),
+    )
+  const neededTilt = neededTiltOf(draft.setups)
+  /** Ask for the part read at the 3+2 setups' tilt, where it is needed and not asked yet. */
+  const ensureTilt = () => {
+    if (neededTilt > 0) {
+      tiltAsk.ensure(neededTilt)
+    }
+  }
+  /**
+   * The tilt directions, which a frame snaps to, not in yet: on their way, or not asked. A frame's
+   * Confirm waits for them (`heldForTilt`), so a frame never faces a near copy of one, which would be
+   * analyzed apart (billed). Failed, a frame faces the face's own axis.
+   */
+  const partTilt = neededTilt > 0 ? tiltAsk.standingOf(neededTilt) : 'analyzed'
+  const tiltPending = partTilt === 'analyzing' || partTilt === 'unanalyzed'
+  /** What a folder's card says of its own direction's analysis (`folderAnalysisOf`). */
+  const folderAnalysis = (setup: DraftSetup, frame: DraftFrame | null | undefined) =>
+    folderAnalysisOf(
+      !frame && setup.process === '3+2',
+      directionAsks.standingOf(frame ? frame.direction : setup.direction),
+    )
+  /*
+    An edit of the person's that can make a 3+2 setup need the tilt — adding one, turning one 3+2 —
+    asks for it, as the draft after it needs it; never a page opening, a draft read or restored, or
+    a stage moved. Not where the edit was refused, or left the draft as it was.
+  */
+  const askTiltAfter = (done: EditPlanResult | null) => {
+    if (done && !('refused' in done) && done.before !== done.after) {
+      const tilt = neededTiltOf(done.after.setups)
+      if (tilt > 0) {
+        tiltAsk.ensure(tilt)
+      }
+    }
+  }
+  /** Where the part's read at a 3+2 setup's tilt stands; `analyzed` for a 3 axis one. */
+  const tiltStandingOf = (setup: DraftSetup) => (setup.process === '3+2' ? partTilt : 'analyzed')
+  /** Where a 3+2 setup's tilt directions' features stand (`TiltStatus`); absent once in, or 3 axis. */
+  const tiltStateOf = (setup: DraftSetup): TiltState | undefined => {
+    const standing = tiltStandingOf(setup)
+    return standing === 'analyzing'
+      ? { analyzing: true }
+      : standing === 'failed'
+        ? {
+            analyzing: false,
+            refusal: tiltAsk.refusal,
+            onRetry: () => tiltAsk.retry(neededTilt),
+          }
+        : undefined
+  }
 
   // --- the plan as the views read it ----------------------------------------------------------
   const shown = useMemo(() => customView(draft, model.features), [draft, model.features])
@@ -463,21 +558,18 @@ export const PlanPart: FC<PlanPartProps> = ({
    * The colour the row of `setupId` facing a direction has, or would have, in `setups`: the draft,
    * or a preview of what Confirm makes; the row's colour in the draft where the preview has none.
    */
-  const rowColorIn =
-    (setups: ReadonlyArray<DraftSetup>, setupId: string) =>
-    (direction: PlanDirection): number => {
-      const setup = setups.find((each) => each.id === setupId)
-      const colors = rowColorsOf(
-        setups.map(rowSetupFrom),
-        NO_PICKS,
-        DIRECTION_COLORS,
-        inputs.planPart.directionIndex,
-      )
-      return (
-        (setup ? colors.get(rowColorKey(rowSetupFrom(setup), direction)) : undefined) ??
-        colorIn(setupId)(direction)
-      )
-    }
+  const rowColorIn = (setups: ReadonlyArray<DraftSetup>, setupId: string) => {
+    const setup = setups.find((each) => each.id === setupId)
+    const row = setup ? rowSetupFrom(setup) : undefined
+    const colors = rowColorsOf(
+      setups.map(rowSetupFrom),
+      NO_PICKS,
+      DIRECTION_COLORS,
+      inputs.planPart.directionIndex,
+    )
+    return (direction: PlanDirection): number =>
+      (row ? colors.get(rowColorKey(row, direction)) : undefined) ?? colorIn(setupId)(direction)
+  }
   /** The open row in the draft: its setup, and the frame of it open, if one is. */
   const openAt = open ? locate(draft.setups, open.id) : undefined
   const coverage = page.constraints.coverage
@@ -616,6 +708,15 @@ export const PlanPart: FC<PlanPartProps> = ({
       label: featureTypeLabel(feature.featureType),
       unplannable: rules.unplannable?.(tagKey(feature.tag)) === true,
     }))
+    // The tilt directions' features: only a 3+2 setup reaching them offers them (`folderReadings`).
+    const tiltReadings = tiltFeatures.map((feature) => ({
+      key: feature.tag,
+      regions: feature.regionIdxs ?? [],
+      direction: feature.machiningDirection,
+      type: feature.featureType,
+      label: featureTypeLabel(feature.featureType),
+      tilt: true,
+    }))
     // Each setup, its features each from its direction; a 3+2 setup reaching what the add-in's
     // machine tilts to.
     const sessionFolders = draft.setups.map((setup): SessionFrame => {
@@ -666,6 +767,7 @@ export const PlanPart: FC<PlanPartProps> = ({
     )
     return {
       readings,
+      tiltReadings,
       folders: sessionFolders,
       ignored: ignoredNow,
       directionName,
@@ -673,7 +775,18 @@ export const PlanPart: FC<PlanPartProps> = ({
       trimmed,
       holeGroupOf: holeIndex.othersOf,
     }
-  }, [model, enginePlan, autoPlan, draft, featureOf, rules, ignoredNow, staleCustom, holeIndex])
+  }, [
+    model,
+    tiltFeatures,
+    enginePlan,
+    autoPlan,
+    draft,
+    featureOf,
+    rules,
+    ignoredNow,
+    staleCustom,
+    holeIndex,
+  ])
   /** The session's readings by their faces: where a hole's group can be put. */
   const readingsOfFaces = useMemo(
     () => readingsByFaces(sessionWorld.readings),
@@ -695,6 +808,9 @@ export const PlanPart: FC<PlanPartProps> = ({
     [homes, folders, page, readingsOfFaces, sessionWorld.folders, rowColorOf],
   )
   const partRegions = useMemo(() => model.regions.map((region) => region.idx), [model])
+  /** The open folder's direction being analyzed, or failed: no features to stage from it yet. */
+  // Clicks on the part inspect while the open folder's own direction is analyzed, or failed.
+  const openAwaits = openAt ? folderAnalysis(openAt.setup, openAt.frame).box !== null : false
   const sessionAt = useMemo((): ClickContext['at'] => {
     if (aiming) {
       return { kind: 'aim', folderId: null }
@@ -705,6 +821,11 @@ export const PlanPart: FC<PlanPartProps> = ({
     if (openId === MARK_DONE) {
       return { kind: 'tray', tray: 'ignore' }
     }
+    // A folder awaiting its features: its clicks select, as Inspect's do, as quoting's
+    // `awaitsTools`.
+    if (openAwaits) {
+      return { kind: 'inspect' }
+    }
     // A setup stages its features; a frame of a 3+2 setup its setup's, from the frame's direction.
     return openAt
       ? {
@@ -713,8 +834,20 @@ export const PlanPart: FC<PlanPartProps> = ({
           ...(openAt.frame ? { direction: openAt.frame.direction } : {}),
         }
       : { kind: 'inspect' }
-  }, [openId, openAt, aiming])
+  }, [openId, openAt, aiming, openAwaits])
+  /** The 3+2 setup whose features are staged, in it or in a frame of it. */
+  const sessionTilted =
+    sessionAt.kind === 'folder'
+      ? draft.setups.find((setup) => setup.id === sessionAt.id && setup.process === '3+2')
+      : undefined
   const session = useRegionSession({
+    tiltOut: sessionTilted !== undefined && tiltStandingOf(sessionTilted) !== 'analyzed',
+    // A click on a face is an edit begun, as staging one is (`stagedInTiltedSetup`).
+    onMiss: () => {
+      if (sessionTilted) {
+        ensureTilt()
+      }
+    },
     world: sessionWorld,
     draft,
     rules,
@@ -761,13 +894,24 @@ export const PlanPart: FC<PlanPartProps> = ({
    * The frames staged on the open 3+2 setup's card that still stand on the draft (`liveStaged`): one
    * the draft lost under the list (an undo, a row removed) is let go. None elsewhere.
    */
-  const framesStaged =
-    quickFramesSetup && stagedFrames.setupId === quickFramesSetup.id
-      ? liveStaged(stagedFrames.frames, quickFramesSetup, draft.setups)
-      : []
-  /** A staged frame's key on Add frames' list: its direction, or the setup it moves in. */
-  const stagedKey = (frame: StagedFrame): string =>
-    frame.kind === 'setup' ? frame.setupId : JSON.stringify(frame.direction)
+  const framesStaged = useMemo(
+    () =>
+      quickFramesSetup && stagedFrames.setupId === quickFramesSetup.id
+        ? liveStaged(stagedFrames.frames, quickFramesSetup, draft.setups, frameDirections(model))
+        : NO_STAGED,
+    [quickFramesSetup, stagedFrames, draft.setups, model],
+  )
+  /**
+   * The draft as Confirm would leave it, Add frames' list added to the open 3+2 setup: the names
+   * and colours the list's frames show, on its card and on the reach. The draft where it refuses.
+   */
+  const framesLanded = useMemo(() => {
+    if (!quickFramesSetup) {
+      return draft
+    }
+    const tried = tryActions(draft, stagedActions(framesStaged, quickFramesSetup.id), rules)
+    return 'draft' in tried ? tried.draft : draft
+  }, [draft, framesStaged, quickFramesSetup, rules])
   /** The way of the frame shown from Add frames on the open 3+2 setup's card; null for none. */
   const frameShownWay = (() => {
     if (!quickFramesSetup || shownFrame?.setupId !== quickFramesSetup.id) {
@@ -989,8 +1133,12 @@ export const PlanPart: FC<PlanPartProps> = ({
   }
 
   // --- clicks on the part -----------------------------------------------------------------------
+  // A frame may face a tilt direction of the part's too, which no setup is held along.
   const aimMatch = session.axis
-    ? matchDirection(model.candidateDirections, pickedDirection(session.axis))
+    ? matchDirection(
+        aimFrameOf ? frameDirections(model) : model.candidateDirections,
+        pickedDirection(session.axis),
+      )
     : null
   // A new frame is refused only by its own setup's frames; a new setup by any row facing that way.
   const aimRows = aimFrameOf ? frames.filter((frame) => frame.setupId === aimFrameOf) : frames
@@ -1002,11 +1150,15 @@ export const PlanPart: FC<PlanPartProps> = ({
       ) ?? null)
     : null
   /**
-   * The colour a picked direction gives the row it makes, as the box and the reach show it while
+   * The colour the picked direction (`aimMatch`) gives the row it makes, as the box and the reach show it while
    * it is picked: the row's own once it is in (`rowColorsOf` of the setups as they would be), a new
-   * setup's or a new frame's. Null where the draft refuses it.
+   * setup's or a new frame's. Null where the draft refuses it, or with none picked.
    */
-  const aimColorOf = (direction: PlanDirection): number | null => {
+  const aimColor = ((): number | null => {
+    if (!aimMatch) {
+      return null
+    }
+    const direction = aimMatch.direction
     const aimed = '\u0000aimed'
     const tried = applyDraftAction(
       draft,
@@ -1028,7 +1180,7 @@ export const PlanPart: FC<PlanPartProps> = ({
         inputs.planPart.directionIndex,
       ).get(aimedSetup ? rowColorKey(aimedSetup, direction) : aimed) ?? null
     )
-  }
+  })()
   /**
    * The features a click's face is in, the viewer's pick for the click first, as the plan spells
    * them: what a click on a 3+2 setup's card selects where a frame faces that way (`showClicked`).
@@ -1157,21 +1309,22 @@ export const PlanPart: FC<PlanPartProps> = ({
     joinShown,
     colorOf,
   ])
-  // The Holes box open under Directions: only its holes coloured, each in its direction's colour, the
-  // rest of the part bare.
-  const holesInDirections =
+  const holesPainted =
     holesOpen && paintMode === 'directions'
-      ? holePaints(
-          holesRows.map((row) => {
-            const direction = featureOf(row.group.holes[0]!.tag)?.direction
-            return {
-              regions: row.regions,
-              color: direction ? colorIn(undefined)(direction) : UNANALYZED_ARROW_COLOR,
-            }
-          }),
+      ? holesInDirections(
+          holesRows.map((row) => ({ tag: row.group.holes[0]!.tag, regions: row.regions })),
+          {
+            directionOf: (tag) => featureOf(tag)?.direction,
+            homeColorOf: (tag) => {
+              const home = homeOf(tag)
+              const view = home ? folders.find((each) => each.id === home.id) : undefined
+              return view ? rowColorOf(view) : null
+            },
+            directionColorOf: colorIn(undefined),
+          },
         )
       : null
-  const regionHighlights = useSameList(holesInDirections ?? regionHighlightsNow)
+  const regionHighlights = useSameList(holesPainted ?? regionHighlightsNow)
 
   /** The group of identical holes the selected feature is one of, where it is a hole. */
   const selectedGroup = selectedTag ? holeIndex.groupOf(selectedTag) : null
@@ -1294,10 +1447,9 @@ export const PlanPart: FC<PlanPartProps> = ({
       ? [{ id: 'aim', name: `Frame ${existing.length + 1}`, direction: aimMatch.direction }]
       : []
     const inDraft = colorIn(setup.id)
-    const aimColor = aimMatch ? aimColorOf(aimMatch.direction) : null
     return tiltReachOf(setup, withAdded(existing, aimed), {
       maxTiltOf: rules.maxTiltOf,
-      // The frame picked in the colour its card shows (`aimColorOf`), the others in their own.
+      // The frame picked in the colour its card shows (`aimColor`), the others in their own.
       colorOf: (direction) =>
         aimMatch && aimColor !== null && sameDirection(direction, aimMatch.direction)
           ? aimColor
@@ -1314,37 +1466,19 @@ export const PlanPart: FC<PlanPartProps> = ({
     if (!quickFramesSetup || (framesStaged.length === 0 && joinShown === null)) {
       return null
     }
-    const listed: ReadonlyArray<StagedFrame> =
-      joinShown !== null &&
-      !framesStaged.some((frame) => frame.kind === 'setup' && frame.setupId === joinShown)
-        ? [...framesStaged, { kind: 'setup', setupId: joinShown }]
-        : framesStaged
-    const preview = tryActions(draft, stagedActions(listed, quickFramesSetup.id), rules)
-    const after =
-      'draft' in preview
-        ? preview.draft.setups.find((each) => each.id === quickFramesSetup.id)
-        : undefined
-    const existing = framesOf(quickFramesSetup)
-    const staged = listed.flatMap((frame) => {
-      const direction = frame.kind === 'drop' ? null : stagedDirection(frame, draft.setups)
-      // One joining a frame it has already is that frame: nothing new to draw.
-      return direction && !existing.some((each) => sameDirection(each.direction, direction))
-        ? [
-            {
-              id: stagedKey(frame),
-              name: frameNameIn(after, direction) ?? 'New frame',
-              direction,
-            },
-          ]
-        : []
-    })
-    return tiltReachOf(quickFramesSetup, withAdded(existing, staged), {
+    const listed = reachListed(framesStaged, joinShown)
+    // The list with a setup shown among it is tried apart: Confirm adds the list alone.
+    const tried =
+      listed === framesStaged
+        ? null
+        : tryActions(draft, stagedActions(listed, quickFramesSetup.id), rules)
+    const landed = tried === null ? framesLanded : 'draft' in tried ? tried.draft : draft
+    const after = landed.setups.find((each) => each.id === quickFramesSetup.id)
+    const staged = stagedReachFrames(quickFramesSetup, listed, draft.setups, after)
+    return tiltReachOf(quickFramesSetup, withAdded(framesOf(quickFramesSetup), staged), {
       maxTiltOf: rules.maxTiltOf,
       // Each in the colour its row will have once added.
-      colorOf: rowColorIn(
-        'draft' in preview ? preview.draft.setups : draft.setups,
-        quickFramesSetup.id,
-      ),
+      colorOf: rowColorIn(landed.setups, quickFramesSetup.id),
     })
   })()
   /** The reach of the 3+2 setup open: its frames being picked or listed among them. */
@@ -1400,12 +1534,12 @@ export const PlanPart: FC<PlanPartProps> = ({
    * it, else its loose colour (`rowColorReader`), as quoting colours them.
    */
   const arrowColors = useSameJson(
-    model.candidateDirections.flatMap((direction, index): Array<DirectionColor> => {
-      const facing = draft.setups.find((setup) => sameDirection(setup.direction, direction))
-      const color =
-        (facing ? rowColors.rowColors.get(facing.id) : undefined) ?? rowColors.looseColors[index]
-      return color === undefined ? [] : [{ direction, color }]
-    }),
+    arrowColorsOf(
+      model.candidateDirections,
+      draft.setups,
+      rowColors.rowColors,
+      rowColors.looseColors,
+    ),
   )
   const selectedDirection = selectedTag ? (featureOf(selectedTag)?.direction ?? null) : null
   const selectedDirectionIndex = selectedDirection
@@ -1528,6 +1662,8 @@ export const PlanPart: FC<PlanPartProps> = ({
   /** A 3+2 setup's Add frame: a Tool Z picked on the part, or, pressed again, that stopped. */
   const onAddFrame = (setupId: string) => {
     if (!held()) {
+      // Its tilt directions, which the frame snaps to, asked for where not in yet.
+      ensureTilt()
       setAimFrameOf(setupId)
       setAiming(!addingFrame)
     }
@@ -1765,6 +1901,24 @@ export const PlanPart: FC<PlanPartProps> = ({
     part: false,
     locked: false,
   })
+  /*
+    Something staged in an open 3+2 setup's tools, or a frame's — a click on the part, a feature
+    opened to edit — is an edit of the person's: the part read at the setups' tilt is asked for then,
+    where it is not in yet (`ensureTilt`), never as the setup or frame opens. A hole group's edit
+    only takes holes out, reading nothing at the tilt: it asks nothing.
+  */
+  const stagedInTiltedSetup =
+    box === 'folder' &&
+    openAt?.setup.process === '3+2' &&
+    session.group === null &&
+    isStaged(session.staged)
+  useEffect(() => {
+    if (stagedInTiltedSetup) {
+      ensureTilt()
+    }
+    // As something is first staged; `ensureTilt` is new each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stagedInTiltedSetup])
 
   const featureBoxView = ((): FeatureBoxView | null => {
     if (!selectedFeature) {
@@ -1874,6 +2028,10 @@ export const PlanPart: FC<PlanPartProps> = ({
     if (framesStaged.length === 0) {
       return false
     }
+    if (tiltPending) {
+      ensureTilt()
+      return false
+    }
     const actions = stagedActions(framesStaged, setup.id)
     const tried = tryActions(draft, actions, rules)
     if ('refused' in tried) {
@@ -1890,6 +2048,14 @@ export const PlanPart: FC<PlanPartProps> = ({
         return false
       }
     }
+    // The new frames' directions analyzed where Toolpath hasn't yet, in one job: their features
+    // follow.
+    directionAsks.analyze(
+      framesStaged.flatMap((frame) => {
+        const way = frame.kind === 'drop' ? null : stagedDirection(frame, draft.setups)
+        return way ? [way] : []
+      }),
+    )
     clearAddFrames()
     return true
   }
@@ -1921,7 +2087,8 @@ export const PlanPart: FC<PlanPartProps> = ({
     select.placeFeature({ tag: tags[0]!, region, readings: tags, chosen: tags.length < 2 })
   }
   /**
-   * A click on a 3+2 setup's card, as `quickFrameStep` decides it: a frame facing the face listed
+   * A click on a 3+2 setup's card, as `quickFrameStep` decides it: the face's own axis snapped to
+   * the part's directions and tilt directions (`frameDirections`), then a frame facing it listed
    * (`stageFace`), or, listed already, taken off; refused; what was clicked shown (`showClicked`)
    * where the setup has that frame; the setup listed to move in that brings it shown; or asked
    * whether to move in a setup facing that way. Frames only: features are added in the frame.
@@ -1932,11 +2099,15 @@ export const PlanPart: FC<PlanPartProps> = ({
     faceAxis: FaceAxis | null,
     readings: ReadonlyArray<string>,
   ) => {
+    if (faceAxis) {
+      // Its tilt directions' features, asked for where not in yet: the frame's, once opened.
+      ensureTilt()
+    }
     const step = quickFrameStep({
       setup,
       region,
       faceAxis,
-      directions: model.candidateDirections,
+      directions: frameDirections(model),
       staged: framesStaged,
       setups: draft.setups,
       joinableAfter: (staged) => {
@@ -1953,6 +2124,8 @@ export const PlanPart: FC<PlanPartProps> = ({
     })
     switch (step.kind) {
       case 'refuse':
+        // The prompt for an earlier face goes with it, as quoting's does before a refusal.
+        setFramePrompt(null)
         refuse(step.words)
         return
       case 'show':
@@ -1979,15 +2152,14 @@ export const PlanPart: FC<PlanPartProps> = ({
   /**
    * A 3+2 setup card's Add frames: the frames it has (Edit, Remove), those staged, each named as it
    * will be once added, the prompt for a face a setup already faces, and the 3 axis setups with
-   * features it can take in as frames.
+   * features it can take in as frames. Only the open 3+2 setup's card has it (`quickFramesSetup`),
+   * so the list as Confirm leaves it is `framesLanded`.
    */
   const addFramesOf = (setup: DraftSetup): AddFramesView => {
-    const preview = tryActions(draft, stagedActions(framesStaged, setup.id), rules)
-    const landed = 'draft' in preview ? preview.draft : draft
-    const after = landed.setups.find((each) => each.id === setup.id)
+    const after = framesLanded.setups.find((each) => each.id === setup.id)
     // Each frame in its row's colour, those listed as they will be once added (`rowColorIn`).
-    const colorFor = (direction: PlanDirection) =>
-      cssColor(rowColorIn(landed.setups, setup.id)(direction))
+    const rowColor = rowColorIn(framesLanded.setups, setup.id)
+    const colorFor = (direction: PlanDirection) => cssColor(rowColor(direction))
     const existing = frameDirectionsOf(setup).map((direction, index) => {
       const count =
         locate(draft.setups, frameIdOf(setup.id, direction))?.frame?.features.length ?? 0
@@ -2020,26 +2192,21 @@ export const PlanPart: FC<PlanPartProps> = ({
                 : 'a setup',
           color: colorFor(direction),
           shown: frameShownWay !== null && sameDirection(frameShownWay, direction),
-          moved: frame.kind === 'setup',
         },
       ]
     })
-    const joinable = joinableInto(setup, landed)
+    const joinable = joinableInto(setup, framesLanded)
     const asked =
       framePrompt && framePrompt.setupId === setup.id
         ? draft.setups.find((each) => each.id === framePrompt.other)
         : undefined
-    /** Each staged frame's direction: a face's or a moved setup's, or the existing frame's. */
-    const directionOfKey = (key: string): PlanDirection | null => {
-      const frame = framesStaged.find((each) => stagedKey(each) === key)
-      if (frame) {
-        return stagedDirection(frame, draft.setups)
-      }
-      return frameDirectionsOf(setup).find((each) => JSON.stringify(each) === key) ?? null
-    }
+    /** The direction of the frame it has whose row is `key` (Edit, Remove). */
+    const directionOfKey = (key: string): PlanDirection | null =>
+      frameDirectionsOf(setup).find((each) => JSON.stringify(each) === key) ?? null
     return {
       existing,
       rows,
+      tilt: tiltStateOf(setup),
       prompt:
         framePrompt && asked
           ? {
@@ -2082,8 +2249,8 @@ export const PlanPart: FC<PlanPartProps> = ({
         }),
       onOpen: (key) => {
         const direction = directionOfKey(key)
-        // Nothing listed: the frame opens. Else the card holds, its footer nudging: the list is
-        // added by Confirm alone (`openFromList`).
+        // A frame it has: with nothing listed, it opens. Else the card holds, its footer nudging:
+        // the list is added by Confirm alone (`openFromList`), and a listed frame has no Edit.
         if (openFromList(framesStaged) === 'hold') {
           holdFrames()
           return
@@ -2101,7 +2268,7 @@ export const PlanPart: FC<PlanPartProps> = ({
         }
       },
       onJoin: (id) => setStagedFrames({ setupId: setup.id, frames: stageSetup(framesStaged, id) }),
-      footer: addFramesFooter(framesStaged),
+      footer: heldForTilt(addFramesFooter(framesStaged), tiltPending),
       onDiscard: clearAddFrames,
       // Done, the card closes, as a folder's Confirm closes it; refused, it stays open.
       onConfirm: () => {
@@ -2128,8 +2295,16 @@ export const PlanPart: FC<PlanPartProps> = ({
     }`
     /** A 3+2 setup's own card adds frames by a click (`quickFrame`), but for an edit open in it. */
     const framesCard = quickFramesSetup !== null
+    /** Its own direction's analysis: a 3+2 setup's own never in its tools' place. */
+    const analysis = folderAnalysis(setup, frame)
+    const way = frame ? frame.direction : setup.direction
+    const onAnalyze = () =>
+      analysis.row === 'retry' ? directionAsks.retry(way) : directionAsks.analyze([way])
     const settings = frame ? (
-      <FrameSettings frame={frame} color={color} />
+      <>
+        <FrameSettings frame={frame} color={color} />
+        <AnalyzeRow analysis={analysis.row ? 'unanalyzed' : undefined} onAnalyze={onAnalyze} />
+      </>
     ) : (
       <SetupSettings
         setup={setup}
@@ -2141,6 +2316,8 @@ export const PlanPart: FC<PlanPartProps> = ({
         }
         machine={{ name: DEFAULT_MACHINE.name, processes: SETUP_PROCESSES }}
         color={color}
+        analysis={analysis.row ? 'unanalyzed' : undefined}
+        onAnalyze={onAnalyze}
         onWorkholding={(workholding) =>
           act({
             kind: 'setWorkholding',
@@ -2151,7 +2328,9 @@ export const PlanPart: FC<PlanPartProps> = ({
         }
         onViseGrip={(viseGrip) => act({ kind: 'setViseGrip', setupId: setup.id, viseGrip })}
         onProcess={(process) =>
-          act({ kind: 'setProcess', setupId: setup.id, process, processes: SETUP_PROCESSES })
+          askTiltAfter(
+            act({ kind: 'setProcess', setupId: setup.id, process, processes: SETUP_PROCESSES }),
+          )
         }
       />
     )
@@ -2179,6 +2358,8 @@ export const PlanPart: FC<PlanPartProps> = ({
               effects: session.effects,
               overlaps,
               miss: session.adoptMiss,
+              // A 3+2 setup's tilt as it is read, in its frames too.
+              tilt: tiltStateOf(setup),
             }
           : {
               kind: 'create' as const,
@@ -2188,6 +2369,17 @@ export const PlanPart: FC<PlanPartProps> = ({
             }
     return (
       <FolderCard
+        analyzing={analysis.box === 'analyzing' ? `Analyzing ${directionName(way)}…` : null}
+        failed={
+          analysis.box === 'failed'
+            ? {
+                refusal: directionAsks.refusalOf(way),
+                onRetry: () => directionAsks.retry(way),
+                onDelete: () => edits.onRemove(open.id),
+                deleteLabel: `Delete ${level}`,
+              }
+            : undefined
+        }
         name={open.name}
         icon={LEVEL_ICONS[level]}
         subtitle={subtitle}
@@ -2215,7 +2407,14 @@ export const PlanPart: FC<PlanPartProps> = ({
           box === 'folder' && !framesCard
             ? {
                 mode: session.mode,
-                onMode: session.setMode,
+                onMode: (mode: SelectionMode) => {
+                  session.setMode(mode)
+                  // An edit of the person's in a 3+2 setup or a frame: its tilt asked for where not
+                  // in yet.
+                  if (setup.process === '3+2') {
+                    ensureTilt()
+                  }
+                },
                 noprep,
                 overlap: session.overlap,
                 onOverlap: session.setOverlap,
@@ -2242,25 +2441,28 @@ export const PlanPart: FC<PlanPartProps> = ({
     if (!aimMatch || aimTaken) {
       return
     }
-    // Snapped to the part's directions as a face clicked for a frame is (`frameWayOf`).
-    const snapped = frameWayOf(aimMatch.direction, model.candidateDirections)
-    if ('refused' in snapped) {
-      refuse(snapped.refused)
+    // A frame waits for the tilt directions it may snap to (`heldForTilt`).
+    if (frameAim && tiltPending) {
+      ensureTilt()
       return
     }
     const id = crypto.randomUUID()
     const added = editPlan(
       frameAim
-        ? { kind: 'addFrame', setupId: frameAim.id, direction: snapped.way }
-        : { kind: 'addSetup', direction: snapped.way, id },
+        ? { kind: 'addFrame', setupId: frameAim.id, direction: aimMatch.direction }
+        : { kind: 'addSetup', direction: aimMatch.direction, id },
     )
+    // A setup added 3+2 needs the tilt, asked as the draft shows it.
+    askTiltAfter(added)
     if (!added || 'refused' in added) {
       if (added) {
         refuse(added.refused)
       }
       return
     }
-    setOpenId(frameAim ? frameIdOf(frameAim.id, snapped.way) : id)
+    setOpenId(frameAim ? frameIdOf(frameAim.id, aimMatch.direction) : id)
+    // Its direction analyzed where Toolpath hasn't yet: its features follow.
+    directionAsks.analyze([aimMatch.direction])
   }
   const stopAiming = () => {
     session.discard()
@@ -2279,11 +2481,7 @@ export const PlanPart: FC<PlanPartProps> = ({
             )
       }
       icon={LEVEL_ICONS[frameAim ? 'frame' : 'setup']}
-      color={
-        aimMatch
-          ? cssColor(aimColorOf(aimMatch.direction) ?? colorIn(undefined)(aimMatch.direction))
-          : undefined
-      }
+      color={aimMatch ? cssColor(aimColor ?? colorIn(undefined)(aimMatch.direction)) : undefined}
       onClose={stopAiming}
       rowLabel={frameAim ? 'Tool Z' : 'Setup Z'}
       direction={aimMatch && session.axis ? pickLabel(session.axis) : null}
@@ -2291,10 +2489,9 @@ export const PlanPart: FC<PlanPartProps> = ({
       miss={session.axisMiss}
       taken={aimTaken ? { name: aimTaken.name, onOpen: () => setOpenId(aimTaken.id) } : null}
       nudging={session.nudging}
-      footer={aimFooter(
-        frameAim ? 'addFrame' : 'add',
-        session.axis !== null,
-        aimTaken?.name ?? null,
+      footer={heldForTilt(
+        aimFooter(frameAim ? 'addFrame' : 'add', session.axis !== null, aimTaken?.name ?? null),
+        frameAim !== undefined && tiltPending,
       )}
       onDiscard={session.discard}
       onConfirm={confirmAim}
@@ -2541,6 +2738,9 @@ export const PlanPart: FC<PlanPartProps> = ({
                 onPick={setPicked}
                 onHoverFolder={setHoveredRow}
                 edits={edits}
+                // A folder's direction not in yet, or failed, said on its row, as quoting's tree says it.
+                analysisOf={directionAsks.analysisOf}
+                failedOf={(direction) => directionAsks.standingOf(direction) === 'failed'}
               />
               {setups.length === 0 ? (
                 <p className="px-1 py-1.5 text-xs text-gray-500 dark:text-zinc-400">
@@ -2646,6 +2846,7 @@ export const PlanPart: FC<PlanPartProps> = ({
       <div className="relative min-w-0 flex-1">
         <PlanViewer
           report={report}
+          withoutFeatures={viewerWithout}
           regionHighlights={withRegionTools}
           regionHatches={regionHatches}
           pickedRegions={pickedRegions.length > 0 ? pickedRegions : undefined}

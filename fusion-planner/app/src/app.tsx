@@ -19,10 +19,13 @@ import { OpeningPage } from './shell/opening-page'
 import { StartPage } from './shell/start-page'
 import { preselectedBody } from './shell/start-state'
 
-/** The Engine report with its mesh links pointed at the cached copy (presigned links expire). */
-function localReport(report: Record<string, unknown>, files: PartFiles): Record<string, unknown> {
-  return { ...report, meshGlbUrl: files.mesh, meshStlUrl: null }
-}
+/** The part's Engine report, its mesh links pointed at the cached copy (presigned links expire). */
+const readReport = (files: PartFiles): Promise<Record<string, unknown>> =>
+  fetchJson<Record<string, unknown>>(files.report!).then((report) => ({
+    ...report,
+    meshGlbUrl: files.mesh,
+    meshStlUrl: null,
+  }))
 
 interface OpenPart {
   files: PartFiles
@@ -112,6 +115,14 @@ const Pages = () => {
     (files: PartFiles) => setPart((was) => (was ? { ...was, files } : was)),
     [],
   )
+  /** The open part analyzed anew (at its tilt): its files, and its report read again. */
+  const takeAnalysis = useCallback(
+    (files: PartFiles) =>
+      readReport(files).then((report) =>
+        setPart((was) => (was && was.files.key === files.key ? { ...was, files, report } : was)),
+      ),
+    [],
+  )
 
   // The palette always follows Fusion's active document: another document in front goes to
   // its Settings, whatever was open — a part in Plan or Review, or one being analyzed (that job runs
@@ -165,7 +176,7 @@ const Pages = () => {
         if (done && start && (!done.token || done.token === start.body?.token)) {
           opening.current = null
           const files = done
-          fetchJson<Record<string, unknown>>(files.report!).then(
+          readReport(files).then(
             (report) => {
               if (nextAt.current !== null) {
                 timing(
@@ -174,7 +185,7 @@ const Pages = () => {
                 )
                 nextAt.current = null
               }
-              setPart({ files, report: localReport(report, files), start })
+              setPart({ files, report, start })
               setOpeningShown(false)
             },
             (err: Error) => {
@@ -241,6 +252,7 @@ const Pages = () => {
         report={part.report}
         start={part.start}
         onFiles={takeFiles}
+        onAnalyzed={takeAnalysis}
         onOtherBody={otherBody}
         onOtherPart={otherPart}
       />

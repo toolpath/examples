@@ -210,9 +210,28 @@ def _operations(setup: Any) -> list:
     return [every.item(i) for i in range(every.count)]
 
 
+def _all_folders(parent: Any) -> list:
+    """The folders in `parent` (a setup or a folder), and every one nested in them, outer first:
+    Fusion lists a setup's top folders alone."""
+    folders = parent.folders
+    out: list = []
+    for i in range(folders.count):
+        folder = folders.item(i)
+        out.append(folder)
+        out.extend(_all_folders(folder))
+    return out
+
+
+def _generated_folders(setup: Any) -> list:
+    """The frame folders a load made in `setup`, marked as its operations are, nested or not."""
+    return [folder for folder in _all_folders(setup) if folder.attributes.itemByName(*GENERATED) is not None]
+
+
 def _clear_generated(design: Any, setups: list) -> int:
-    """Take out of `setups` (the user's own) the operations an earlier Generate CAM put there, and
-    their previews; the user's own operations stay. Answers how many went."""
+    """Take out of `setups` (the user's own) the operations an earlier Generate CAM put there, their
+    previews, and the frame folders it made that they leave empty; the user's own operations stay,
+    and so do the user's folders and any folder holding the user's operations. Answers how many
+    operations went."""
     gone = 0
     for setup in setups:
         for op in _operations(setup):
@@ -220,6 +239,10 @@ def _clear_generated(design: Any, setups: list) -> int:
                 if not op.deleteMe():
                     raise RuntimeError(f'Fusion did not delete {op.name} from {setup.name}')
                 gone += 1
+        # Innermost first: a folder holding only an emptied one is then empty too.
+        for folder in reversed(_generated_folders(setup)):
+            if folder.children.count == 0 and not folder.deleteMe():
+                raise RuntimeError(f'Fusion did not delete {folder.name} from {setup.name}')
     prefixes = tuple(fusion.preview_prefix(setup) for setup in setups)
     root = design.rootComponent
     for i in reversed(range(root.customGraphicsGroups.count)):
@@ -227,6 +250,15 @@ def _clear_generated(design: Any, setups: list) -> int:
         if group.id.startswith(prefixes):
             group.deleteMe()
     return gone
+
+
+def _mark_generated(setups: list, before: dict, plan_id: str) -> None:
+    """Mark the operations a load made in `setups` (the user's own) as the load's, so the next one
+    takes them out (`_clear_generated`): each one not there before it (`before`, by setup id)."""
+    for setup in setups:
+        for op in _operations(setup):
+            if op.operationId not in before[setup.operationId]:
+                op.attributes.add(GENERATED[0], GENERATED[1], plan_id)
 
 
 def _drop_previews(design: Any) -> int:
@@ -248,6 +280,15 @@ def _drop_previews(design: Any) -> int:
     return gone
 
 
+def _users_setup(stated: list, spec: Json, name: Optional[str]) -> Optional[Any]:
+    """The user's setup the importer filled with the export's setup `spec`: the one stated for its
+    direction (`fusion.stated_for`, as the importer places it), where its summary row names it
+    (`name`), not one it went elsewhere than. By the setup itself, as two of the user's can share a
+    name."""
+    setup = (fusion.stated_for(stated, spec['direction']) or {}).get('setup')
+    return setup if setup is not None and setup.name == name else None
+
+
 def _made_setup(design: Any, name: str) -> Optional[Any]:
     """The setup an import made of `name` (the importer names each in its summary)."""
     cam = fusion.cam_of(design)
@@ -260,40 +301,69 @@ def _made_setup(design: Any, name: str) -> Optional[Any]:
     return None
 
 
-def _lay_out(design: Any, summary: list, setups: list, holds: list, names: dict) -> list:
-    """Make the import's setups the palette's folders one to one: each held folder's tilts into
-    Fusion folders of their names in its setup, and each made setup named for its folder. Answers
-    the setups made, to generate. Before generation: nothing is moved under a running one."""
-    milling = [i for i, s in enumerate(setups) if plan.is_milling(s)]
+def _into_folders(setup: Any, ops: list, folders: list) -> None:
+    """Move `ops`, operations an import made in `setup` in the order it made them, each into the
+    Fusion folder of its name in `folders` (one per operation; None stays in the setup), each
+    folder made once and marked as the load's (`_clear_generated` takes it out once it is empty),
+    then lay them out in their order again: a folder stands where its first operation stood. A
+    folder an earlier load made that still stands, holding the user's own operations, is used
+    again. Before generation: nothing is moved under a running one."""
+    made: dict = {folder.name: folder for folder in reversed(_generated_folders(setup))}
+    order: list = []
+    for op, name in zip(ops, folders):
+        if name is None:
+            item = op
+        else:
+            item = made.get(name)
+            if item is None:
+                item = made[name] = setup.folders.addFolder(name)
+                item.attributes.add(GENERATED[0], GENERATED[1], 'folder')
+            op.moveInto(item)
+        if not any(each is item for each in order):
+            order.append(item)
+    for before, item in zip(order, order[1:]):
+        item.moveAfter(before)
+
+
+def _lay_out(design: Any, job: Json, summary: list, laid: dict, stated: list, before: dict) -> list:
+    """Make the import's setups the palette's folders one to one: each setup it made named for the
+    plan's setup (`laid`, by place in the export), and each 3+2 setup's operations in a Fusion
+    folder per frame, those of its own direction in the setup (`fusion_layout`), in a setup it made
+    or one of the user's (`stated`, as the importer was given them; their operations from before the
+    load, `before` by setup id, stay as they were). A summary row names the setup it went into as it
+    is named now. Answers the setups the import made, and the operations it made in the user's, to
+    generate."""
+    milling = [i for i, s in enumerate(job['setups']) if plan.is_milling(s)]
     # The summary: lathe setups' rows first, then one per milling setup in the export's order.
     rows = dict(zip(milling, summary[len(summary) - len(milling):]))
+    # Each Fusion setup the import filled, in the export's order, and its export setups there.
+    filled: dict = {}
+    for index, row in rows.items():
+        name = row.get('fusion_setup')
+        setup = _users_setup(stated, job['setups'][index], name) or (_made_setup(design, name) if name else None)
+        if setup is None:
+            continue
+        entry = filled.setdefault(setup.operationId, {'setup': setup, 'members': []})
+        folders = (laid.get(index) or {}).get('folders') or []
+        entry['members'].append((index, row, fusion_layout.pass_folders(job, index, folders)))
     made = []
-    held = set()
-    for hold in holds:
-        members = [rows[i] for i in hold['setups']]
-        setup = _made_setup(design, members[0]['fusion_setup'])
-        if setup is None:
-            continue
-        held.update(hold['setups'])
-        ops = [setup.operations.item(i) for i in range(setup.operations.count)]
-        for (start, end), folder_name in zip(fusion_layout.member_slices([m['passes'] for m in members]),
-                                             hold['folders']):
-            if folder_name is None or start == end:
-                continue
-            folder = setup.folders.addFolder(folder_name)
-            for op in ops[start:end]:
-                op.moveInto(folder)
-        setup.name = hold['name']
-        made.append(setup)
-    for i, row in rows.items():
-        if i in held:
-            continue
-        setup = _made_setup(design, row['fusion_setup'])
-        if setup is None:
-            continue
-        if i in names:
-            setup.name = names[i]
-        made.append(setup)
+    for entry in filled.values():
+        setup = entry['setup']
+        old = before.get(setup.operationId)
+        ops = [op for op in _operations(setup) if old is None or op.operationId not in old]
+        folders = fusion_layout.operation_folders([(row['passes'], f) for _, row, f in entry['members']])
+        if any(folders):
+            _into_folders(setup, ops, folders)
+        if old is None:
+            index = entry['members'][0][0]
+            if index in laid:
+                setup.name = laid[index]['name']
+                for _, row, _ in entry['members']:
+                    row['fusion_setup'] = setup.name
+            made.append(setup)
+        else:
+            # A note (a Manual NC comment) has nothing to generate.
+            made.extend(op for op in ops if op.strategy != 'manual')
     return made
 
 
@@ -306,16 +376,17 @@ def load_cam(
     document, and start Fusion generating them (without waiting). Raises ValueError, saying why,
     where the body isn't there unchanged.
 
-    `layout` (`fusion_layout`) makes the setups made the palette's folders one to one: a 3+1 or 3+2
-    folder one Fusion setup holding its tilts (the importer's `holds`), each tilt's operations in a
-    Fusion folder of its name, and each setup named for its folder.
+    The importer makes a setup per plan setup, a 3+2 setup's tilted passes in a tool orientation
+    of their tool frames. `layout` (`fusion_layout`) makes them the palette's folders one to one:
+    each setup made named for the plan's setup, and a 3+2 setup's operations in a Fusion folder
+    per frame, its own direction's in the setup.
 
     With `use_setups`, and the body machined in setups of the user's own, each of Toolpath's setups
     goes into the user's setup facing its way, in that setup's WCS as it stands, its stock and
-    fixtures kept (the importer's `stated`); a setup facing no way of the user's is made beside
-    them. What an earlier load put into the user's setups is taken out first, and the setups it
-    made; the user's own operations stay. Otherwise the setups an earlier load made are replaced.
-    The importer holds no tilts in the user's setups: there, a held folder loads a setup per tilt.
+    fixtures kept (the importer's `stated`), a 3+2 setup's frames in their folders there too; a
+    setup facing no way of the user's is made beside them. What an earlier load put into the
+    user's setups is taken out first, and the setups it made; the user's own operations stay.
+    Otherwise the setups an earlier load made are replaced.
 
     `leave_out` are operations not to load, each `[setup, place]` (`cam_choice.actions_kept`).
     `left_out_setups` are ids of the user's setups Settings left unticked: nothing goes into them.
@@ -343,44 +414,38 @@ def load_cam(
     job = plan.Plan(zip_path)
     if leave_out:
         job.job['actions'] = cam_choice.actions_kept(job.job['actions'], leave_out)
-    setups = job.job['setups']
-    holds, notes = fusion_layout.holds_for(layout, setups)
+    laid, notes = fusion_layout.setups_for(layout, job.job['setups'])
     document = adsk.core.Application.get().activeDocument.name
     # Ids as strings: Fusion's are numbers, the palette keeps them as it was given them.
     left_out = {str(each) for each in left_out_setups or []}
     from .fusion_context import plannable_setups
     kept = [s for s in plannable_setups(body) if str(s.operationId) not in left_out] if use_setups else []
-    if not kept:
-        summary = fusion.populate(
-            body, job, generate=False, wait=False, delete_made=True,
-            holds=[{'setups': h['setups'], 'direction': h['direction']} for h in holds] or None,
-            progress=imported,
-        )
-        _drop_previews(design)
-        stage('Folders and names')
-        made = _lay_out(design, summary, setups, holds, fusion_layout.setup_names(layout, setups))
-        if made:
-            stage('Starting generation')
-            fusion.cam_of(design).generateToolpath(fusion.collection(made))
-        return {'document': document, 'summary': summary, 'into': [], 'notes': notes}
-    if holds:
-        notes.append('3+2 folders load as a setup per tilt when going into your own setups')
-    _clear_generated(design, kept)
-    for setup in fusion.made_beside(body, kept):
-        fusion.delete_setup(design, setup)
     stated = []
     before = {}
-    for setup in kept:
-        statement = fusion.setup_statement(setup, body)
-        stated.append({'planned': statement['direction'], 'name': setup.name, 'wcs': statement['wcs'], 'setup': setup})
-        before[setup.operationId] = {op.operationId for op in _operations(setup)}
-    summary = fusion.populate(body, job, generate=True, wait=False, stated=stated, progress=imported)
+    if kept:
+        _clear_generated(design, kept)
+        for setup in fusion.made_beside(body, kept):
+            fusion.delete_setup(design, setup)
+        for setup in kept:
+            statement = fusion.setup_statement(setup, body)
+            stated.append({
+                'planned': statement['direction'], 'name': setup.name, 'wcs': statement['wcs'], 'setup': setup,
+            })
+            before[setup.operationId] = {op.operationId for op in _operations(setup)}
+    # Generated once laid out: nothing is moved under a running operation.
+    summary = fusion.populate(
+        body, job, generate=False, wait=False, delete_made=not kept, stated=stated or None, progress=imported,
+    )
     _drop_previews(design)
-    apart = fusion_layout.made_apart(summary, {setup.name for setup in kept})
-    if apart:
-        notes.append(apart)
-    for setup in kept:
-        for op in _operations(setup):
-            if op.operationId not in before[setup.operationId]:
-                op.attributes.add(GENERATED[0], GENERATED[1], plan_id)
+    stage('Folders and names')
+    made = _lay_out(design, job.job, summary, laid, stated, before)
+    if made:
+        stage('Starting generation')
+        fusion.cam_of(design).generateToolpath(fusion.collection(made))
+    if kept:
+        apart = fusion_layout.made_apart(summary, {setup.name for setup in kept})
+        if apart:
+            notes.append(apart)
+        _mark_generated(kept, before, plan_id)
     return {'document': document, 'summary': summary, 'into': [setup.name for setup in kept], 'notes': notes}
+

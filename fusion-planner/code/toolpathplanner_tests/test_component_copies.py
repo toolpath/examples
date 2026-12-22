@@ -180,6 +180,28 @@ def test_a_body_through_an_occurrence_the_design_lacks_comes_back_as_it_came(doc
     assert doc.fusion.design_body(lost, doc.design) is lost
 
 
+def test_a_part_inserted_from_another_document_loads_and_one_the_open_document_never_shows_is_refused(
+    doc, monkeypatch,
+):
+    """vibe-kit's importer refuses any part whose component is another document's; the add-in
+    loads onto Blade:1, inserted from fidget_piston_designV2, in the open document's design, which
+    selects it through that occurrence. A body of the other document seen through no occurrence
+    here stays refused."""
+    monkeypatch.setattr(SOURCE_DESIGN, 'parentDocument', SimpleNamespace(
+        creationId='piston-id', name='fidget_piston_designV2',
+    ), raising=False)
+    active = doc.fusion.app.activeDocument
+    monkeypatch.setattr(active, 'creationId', 'barrel-id', raising=False)
+    monkeypatch.setattr(active, 'name', 'barrel_machiningV2', raising=False)
+    doc.fusion.check_in_active_design(doc.part)
+    loose = Body(
+        entityToken='t-body1', nativeObject=None, assemblyContext=None, name='Body1',
+        parentComponent=SimpleNamespace(parentDesign=SOURCE_DESIGN),
+    )
+    with pytest.raises(ValueError, match="'Body1' is in the document 'fidget_piston_designV2', not in the active"):
+        doc.fusion.check_in_active_design(loose)
+
+
 def test_a_part_inserted_from_another_document_is_recorded_as_the_open_document_s(monkeypatch):
     """barrel_machiningV2 (2026-12-11): Body1 is in fidget_piston_designV2, inserted. The cache
     recorded that document, so the open one never held "the body as it was analyzed"."""

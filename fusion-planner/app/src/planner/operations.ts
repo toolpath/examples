@@ -1,12 +1,13 @@
 import type { PlanDirection } from '@toolpath/plan'
 import { formatLength, type Units } from '@toolpath/quoting/units'
 
-import type { ReviewFolder } from './holds'
+import type { PlanFolder } from './holds'
 
 /*
   The Review step's operations, laid out as the estimate prototype's View program lists them: each
   setup of Toolpath's plan as its folder and the operations in it — a 3+2 setup's frames each a
-  folder under the setup's, as quoting's estimate lists a hold's setups — named as quoting's estimate
+  folder under the setup's (`planFoldersOf`: its operations by the direction each points from), as
+  quoting's Results tree lists a setup's frames — named as quoting's estimate
   names its lines (`estimate/adapter.ts`, `estimate/tool-format.ts`) — a setup
   "Setup 2", an operation by its pass ("Adaptive Rough"), its tool by number, type and diameter
   ("@st-01 · Flat endmill · Ø6.35 mm"), or a shop library's tool by its own name. Times and
@@ -23,6 +24,8 @@ interface PlanTool {
 }
 interface PlanAction {
   idx: number
+  /** The direction its tool points from: in a 3+2 setup, one of its frames' (Engine API 1.53). */
+  direction?: PlanDirection | null
   intent?: string
   planCase?: string
   toolName?: string
@@ -74,14 +77,15 @@ export interface PlanToolpaths {
 }
 
 export interface SetupOperations {
+  /** `setup:<idx>`; a 3+2 setup's frame `setup:<idx>:<its place among the setup's frames>`. */
   key: string
   /** The setup's index in the plan, and in its CAM export. */
   setup: number
-  /** Its folder's name — a frame's ("Frame 2") — else "Setup N". */
+  /** Its folder's name: its setup's, a frame's ("Frame 2"), or "Setup N" for one Toolpath added. */
   name: string
   /**
-   * The draft's setup it is of (`ReviewFolder.of`), its colour read from it; null for a setup
-   * Toolpath added.
+   * The draft's setup it is of (`PlanFolder.from`), its colour read from it (`rowColorReader`);
+   * null for a setup Toolpath added.
    */
   of: string | null
   direction: PlanDirection | null
@@ -91,7 +95,7 @@ export interface SetupOperations {
    */
   badge: string | null
   /**
-   * The 3+2 setup it is a frame of, listed over its frames: keyed by its first setup in the plan
+   * The 3+2 setup it is a frame of, listed over its frames: keyed by its place in the plan
    * (`hold:<idx>`, as quoting's estimate keys a hold), named for it, held in its own direction.
    * Null for a folder of its own.
    */
@@ -187,36 +191,20 @@ export const toolpathActionsByKey = <A extends { idx: number }>(
   )
 
 /**
- * Each setup and its operations, in the plan's order; a setup named for its folder, and put under
- * the 3+2 setup it is a frame of, by `folderOf` (`reviewFoldersOf`).
+ * Each setup and its operations, in the plan's order; a setup named for its folder (`folders`, by
+ * its place in the plan: `planFoldersOf`), a 3+2 setup's operations in a folder per frame under it.
  */
 export const operationsOf = (
   plan: PlanForOperations,
   units: Units,
-  folderOf: (setup: PlanSetup) => ReviewFolder | null = () => null,
+  folders: ReadonlyArray<PlanFolder> = [],
   toolpaths: PlanToolpaths | null = null,
 ): Array<SetupOperations> => {
   const numbers = numberTools(plan)
   const calculated = toolpathActionsByKey(toolpaths)
-  const folders = plan.setups.map((setup) => folderOf(setup))
-  const holdOf = (at: number): SetupOperations['hold'] => {
-    const hold = folders[at]?.hold
-    if (!hold) {
-      return null
-    }
-    // Keyed by its first setup in the plan, which is at or before this one.
-    const first = plan.setups[folders.findIndex((folder) => folder?.hold?.id === hold.id)]!
-    return { key: `hold:${first.idx}`, name: hold.name, direction: hold.direction }
-  }
-  const rows = plan.setups.map((setup, at) => ({
-    key: `setup:${setup.idx}`,
-    setup: setup.idx,
-    name: folders[at]?.name ?? `Setup ${setup.idx + 1}`,
-    of: folders[at]?.of ?? null,
-    direction: setup.direction ?? null,
-    badge: folders[at]?.hold ? null : directionLabel(setup.direction ?? null),
-    hold: holdOf(at),
-    operations: setup.actions.map((action, place) => {
+  const operationOf =
+    (setup: PlanSetup) =>
+    (action: PlanAction, place: number): OperationRow => {
       const key = toolKeyOf(action)
       const entry = plan.tools?.[key]
       const tool = action.tool
@@ -237,8 +225,42 @@ export const operationsOf = (
         seconds: typeof toolpath?.machiningTime === 'number' ? toolpath.machiningTime : null,
         toolpathFile: toolpath?.file ?? null,
       }
-    }),
-  }))
+    }
+  const rows = plan.setups.flatMap((setup, at): Array<Omit<SetupOperations, 'seconds'>> => {
+    const folder = folders[at]
+    const operations = setup.actions.map(operationOf(setup))
+    const direction = setup.direction ?? null
+    const of = folder?.from?.id ?? null
+    if (!folder?.frames) {
+      return [
+        {
+          key: `setup:${setup.idx}`,
+          setup: setup.idx,
+          name: folder?.name ?? `Setup ${setup.idx + 1}`,
+          of,
+          direction,
+          badge: directionLabel(direction),
+          hold: null,
+          operations,
+        },
+      ]
+    }
+    const hold = {
+      key: `hold:${setup.idx}`,
+      name: folder.name,
+      direction: folder.from.direction,
+    }
+    return folder.frames.map((frame, k) => ({
+      key: `setup:${setup.idx}:${k}`,
+      setup: setup.idx,
+      name: frame.name,
+      of,
+      direction: frame.direction,
+      badge: null,
+      hold,
+      operations: frame.places.map((place) => operations[place]!),
+    }))
+  })
   return rows.map((setup) => ({
     ...setup,
     seconds: setup.operations.some((operation) => operation.seconds !== null)

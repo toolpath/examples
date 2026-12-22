@@ -109,6 +109,37 @@ describe('partInputsOf', () => {
     expect(draft.setups[0]?.frames).toEqual([{ x: 1, y: 0, z: 0 }])
   })
 
+  it('keeps a tilt direction’s features out of the part, for a 3+2 setup’s Adopt alone', () => {
+    const TILT = { x: 0, y: 0.5, z: 0.8660254037844386 }
+    const tilted = {
+      ...report,
+      maxTiltDeg: MAX_TILT_DEG,
+      tiltDirections: [TILT],
+      features: [
+        ...report.features,
+        {
+          featureTag: 'TiltPocket',
+          regionIdxs: [0],
+          featureType: 'pocket',
+          machiningDirection: TILT,
+        },
+      ],
+    }
+    const inputs = partInputsOf(tilted, null, null)!
+    expect(inputs.model.features.map((feature) => feature.tag)).toEqual(['TopFace', 'hole1'])
+    expect(inputs.tiltFeatures.map((feature) => feature.tag)).toEqual(['TiltPocket'])
+    expect(inputs.viewerWithout).toEqual(['tiltpocket'])
+    // Frames still snap to it: the model keeps the report's tilt directions.
+    expect(inputs.model.tiltDirections).toEqual([TILT])
+    expect(inputs.featureOf('TiltPocket')).toBeNull()
+  })
+
+  it('keeps every feature in the part with no tilt read', () => {
+    const inputs = partInputsOf(report, null, null)!
+    expect(inputs.tiltFeatures).toEqual([])
+    expect(inputs.viewerWithout).toEqual([])
+  })
+
   it('is null for a report the viewer cannot read', () => {
     expect(partInputsOf({ nope: true }, null, null)).toBeNull()
   })

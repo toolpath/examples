@@ -1,6 +1,9 @@
 import {
   type DraftSetup,
+  outOfReach,
   planSpecOf,
+  type PlanSpecStatement,
+  sendsTilt,
   type SpecFeature,
   staleCustomOf,
   staleThreadsOf,
@@ -18,11 +21,12 @@ import {
   KERNEL_MATERIALS,
   type KernelMaterial,
   libraryName,
+  MACHINE_ID,
+  MAX_TILT_DEG,
   type MachineSent,
   TOOLPATH_DEFAULT_TOOLS,
   type Workholding,
 } from './engine-defaults'
-import { statedSetupsOf } from './holds'
 
 /*
   The body of a new plan (`POST /v1/parts/{id}/plans`) from the draft as applied: the rules of
@@ -35,7 +39,13 @@ import { statedSetupsOf } from './holds'
   The request carries the part's machine, crib and workholding (Settings'); a setup of the spec
   states only its workholding (and vise grip), as `planSpecOf` writes it, and takes the rest from the
   request (Engine API 1.53). The add-in has one machine and one crib, which every setup has. A 3+2
-  setup is told as a 3 axis setup per direction it cuts from (`statedSetupsOf`), as Fusion loads it.
+  setup is planned as one setup, as quoting sends it (`sentSetups` in its part-pipeline.ts): it
+  states the machine with its tilt (`sendsTilt`, the machine's `MAX_TILT_DEG`), so Toolpath machines each of its frames from there; a 3 axis setup takes the
+  request's, which tilts none, or Toolpath would tilt it on its own. Machines differing in their
+  tilt alone are one planning job, one CAM export. Quoting states every setup's machine and crib and
+  none at the top; here they differ by the tilt alone, so the top keeps them and the Fusion
+  libraries stay named once (`with_libraries`). Only a plan spec states a setup's machine: a 3+2
+  setup is never sent as `setupPlan`.
 */
 
 /** The analysis the part's regions are numbered by: its report's. */
@@ -100,12 +110,17 @@ export const planRequestOf = (
     workholding = DEFAULT_WORKHOLDING,
   }: { machine?: MachineSent; workholding?: Workholding } = {},
 ): PlanRequestResult => {
-  const setups: Array<DraftSetup> = statedSetupsOf(draft.setups).map((each) => ({
-    ...each.setup,
-    // Every setup is on the request's machine and crib: stated as such, none is a group of its own.
-    machineProfileId: '',
+  const setups: Array<DraftSetup> = draft.setups.map((setup) => ({
+    ...setup,
+    // Every setup is on the request's machine and crib: stated as such, none is a group of its own
+    // but by its workholding, grip and tilt.
+    machineProfileId: MACHINE_ID,
     toolCrib: [...draft.inputs.toolCrib],
   }))
+  // Edits keep every feature within reach (`newlyOutOfReach`); a draft stored before is refused here.
+  if (outOfReach(setups, () => MAX_TILT_DEG).length > 0) {
+    return { refused: REGION_PLAN_REFUSALS.setupBeyondTilt }
+  }
   const row: DraftRow = {
     setups,
     mayAddSetups: draft.mayAddSetups,
@@ -140,7 +155,10 @@ export const planRequestOf = (
       Boolean(inputs.custom) ||
       Boolean(inputs.additionalDirections) ||
       Boolean(inputs.threads) ||
-      setups.some((setup) => setup.workholding !== workholding || setup.viseGrip !== undefined)
+      setups.some(
+        (setup) =>
+          setup.workholding !== workholding || setup.viseGrip !== undefined || sendsTilt(setup),
+      )
     const { preparationId } = analysis
     if (preparationId) {
       if (
@@ -175,7 +193,7 @@ export const planRequestOf = (
       if (tooManyRegions) {
         return { refused: REGION_PLAN_REFUSALS.tooManyRegions }
       }
-      return { request: { ...base, planSpec: spec } }
+      return { request: { ...base, planSpec: withTilts(spec, setups, machine) } }
     }
     if (specOnly) {
       return { refused: REGION_PLAN_REFUSALS.notAnalyzedByRegion }
@@ -187,6 +205,28 @@ export const planRequestOf = (
       ...(inputs.statement ? { setupPlan: inputs.statement } : {}),
       ...(inputs.done ? { doneRegions: inputs.done } : {}),
     },
+  }
+}
+
+/**
+ * The plan spec with the machine and its tilt (`MAX_TILT_DEG`) stated on each setup that sends it
+ * (`sendsTilt`, a 3+2 setup): spec setup `k` is draft setup `k` (`planSpecOf`).
+ */
+const withTilts = (
+  spec: PlanSpecStatement,
+  setups: ReadonlyArray<DraftSetup>,
+  machine: MachineSent,
+): Record<string, unknown> => {
+  const tilts = setups.map(sendsTilt)
+  return {
+    ...spec,
+    ...(spec.setups
+      ? {
+          setups: spec.setups.map((setup, at) =>
+            tilts[at] ? { ...setup, machine: { ...machine, maxTiltDeg: MAX_TILT_DEG } } : setup,
+          ),
+        }
+      : {}),
   }
 }
 

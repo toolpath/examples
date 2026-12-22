@@ -443,7 +443,7 @@ def _part_files(cache: PartCache) -> dict:
         'document': (source.get('document') or {}).get('name'),
         'engine': cache.read_json(PartCache.ENGINE),
         'report': url(PartCache.REPORT),
-        'mesh': url(PartCache.MESH),
+        'mesh': url(cache.mesh()),
         'sheets': url(PartCache.SHEETS),
         'draft': cache.read_json(PartCache.DRAFT),
         'plans': _plans_of(cache),
@@ -675,12 +675,29 @@ def _handle_plan(data: dict) -> dict:
 
 
 def _handle_add_directions(data: dict) -> dict:
+    """Analyze the part from the directions of setups and frames made facing ones Toolpath has not
+    analyzed (`engine_jobs.add_directions`): billed, so the palette asks only as an edit makes one.
+    The done event carries the part's files."""
     cache, client = _cache(data['key']), _client()
 
     def job(progress):
-        engine_jobs.add_directions(client, cache, data['directions'], engine_api.download, progress)
-        return _part_files(cache)
-    return {'job': _runner.start('directions', cache.key, _engine_job(client, job))}
+        out = engine_jobs.add_directions(client, cache, data['directions'], engine_api.download, progress)
+        return {**out, 'files': _part_files(cache)}
+    # Each ask its own job, run after any other analysis of the part's: never one already running,
+    # which would drop these directions.
+    return {'job': _runner.start('directions', cache.key, _engine_job(client, job), queue=True)}
+
+
+def _handle_add_tilt(data: dict) -> dict:
+    """Analyze the part at a 3+2 setup's tilt (`engine_jobs.add_tilt`): billed, so the palette asks
+    only as an edit needs it. The done event carries the part's files and whether the report was
+    read for the tilt already (`covered`)."""
+    cache, client = _cache(data['key']), _client()
+
+    def job(progress):
+        out = engine_jobs.add_tilt(client, cache, float(data['maxTiltDeg']), engine_api.download, progress)
+        return {**out, 'files': _part_files(cache)}
+    return {'job': _runner.start('tilt', cache.key, _engine_job(client, job))}
 
 
 def _on_main_and_wait(fn: Callable[[], Any]) -> Any:
@@ -904,5 +921,6 @@ _handlers: dict[str, Callable[[dict], Any]] = {
     'save_draft': _handle_save_draft,
     'plan': _handle_plan,
     'add_directions': _handle_add_directions,
+    'add_tilt': _handle_add_tilt,
     'load_cam': _handle_load_cam,
 }

@@ -1,8 +1,8 @@
 import type { FeatureSheets } from '@toolpath/dfm/model'
-import { type EnginePlan, sameJson } from '@toolpath/plan'
+import { type DirectionsKnown, type EnginePlan, type PlanDirection, sameJson } from '@toolpath/plan'
 import { ArrowLeftIcon, ArrowUUpLeftIcon, ArrowUUpRightIcon } from '@phosphor-icons/react'
 import { Button } from '@toolpath/ui'
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { backend, fetchJson } from '../backend/backend'
 import { timed, timing } from '../backend/diagnostics'
@@ -32,7 +32,7 @@ import { PlanPart } from './plan-part'
 import { ReviewPlan } from './review-plan'
 import { reviewBlocked } from './review-rows'
 import { type Step, StepFooter, StepHeader } from './step-header'
-import { fusionLayoutOf, reviewFoldersOf } from './holds'
+import { fusionLayoutOf, planFoldersOf } from './holds'
 import { leaveOutOf, operationsOf, type PlanForOperations, type PlanToolpaths } from './operations'
 import { autoPlanFor, planForFeatures, requestKeyOf, seedFoldersOf, userPlans } from './auto-plan'
 import { DEFAULT_WORKHOLDING, MACHINE_ID } from './engine-defaults'
@@ -40,7 +40,9 @@ import { fusionLibrariesOf, planRequestOf, specFeaturesOf } from './request'
 import { useLocalDraft } from './use-local-draft'
 import { afterConfirm, loadBlocked } from './confirm-plan'
 import { JobCard, standInJob } from './job-card'
+import { useDirectionAsks } from './use-direction-asks'
 import { usePartJob } from './use-part-job'
+import { useTiltAsk } from './use-tilt-ask'
 
 /*
   The Plan page of one part once it is analyzed, in steps under one header, each reachable from the
@@ -63,6 +65,14 @@ const NOTHING_UNTICKED: ReadonlySet<string> = new Set()
 
 const SETUPS_CHANGED =
   'Plan didn’t match your Fusion setups, so its folders now start from them. Check Plan, then Confirm plan again.'
+
+/** A part with no inputs read yet: no directions to ask about. */
+const NO_DIRECTIONS: DirectionsKnown = { analyzed: [], discovered: [], pending: false }
+const NO_WAYS: ReadonlyArray<PlanDirection> = []
+
+/** Said while Confirm plan waits for the part's analyses (`PartAnalyses`) to come in. */
+export const ANALYZING_FIRST =
+  'Toolpath is analyzing the part: Confirm plan once its new features are in.'
 
 /** The part's plan (Confirm plan) and Load in Fusion jobs. */
 const PLAN_JOBS: ReadonlyArray<JobKind> = ['plan', 'generate']
@@ -87,7 +97,7 @@ const jobWords = (e: JobEvent | null): string | null => {
 interface Loaded {
   document: string
   into: Array<string>
-  /** What didn't come in as the folders say: a 3+2 folder loaded as a setup per tilt. */
+  /** What didn’t come in as the folders say: a 3+2 setup Toolpath planned other than stated. */
   notes?: Array<string>
 }
 
@@ -108,6 +118,8 @@ export interface PlanPageProps {
   /** The settings the part was opened with: put onto its draft once, as it opens. */
   start: PartSettings
   onFiles: (files: PartFiles) => void
+  /** The part analyzed anew (at its tilt): its files, and its report read again. */
+  onAnalyzed: (files: PartFiles) => Promise<void>
   /** Another part body picked in Settings (null: cleared): analyzed only on Next, back in Settings. */
   onOtherBody: (body: ChosenBody | null, toolCrib: Crib) => void
   /** Another part's setups ticked in Settings: back to Settings before analysis, on that part. */
@@ -119,6 +131,7 @@ export const PlanPage = ({
   report,
   start,
   onFiles,
+  onAnalyzed,
   onOtherBody,
   onOtherPart,
 }: PlanPageProps) => {
@@ -209,7 +222,8 @@ export const PlanPage = ({
     return () => {
       cancelled = true
     }
-  }, [files.sheets])
+    // Read again with the report: an analysis anew (at the tilt) keeps them at the same place.
+  }, [files.sheets, report])
 
   const [context, setContext] = useState<FusionContext | null>(null)
   const [contextError, setContextError] = useState<string | null>(null)
@@ -242,6 +256,24 @@ export const PlanPage = ({
       ),
     [report, enginePlan, autoPlan, faceGraph, sheets, units],
   )
+  // The part's further analyses, asked from Plan Part but kept here, as Review and Settings take
+  // its place: a job that ends meanwhile is still read, and its direction not asked for again.
+  const refusals = useRef<(text: string) => void>(() => {})
+  const refuse = useCallback((text: string) => refusals.current(text), [])
+  const tiltAsk = useTiltAsk({ partKey: files.key, report, onAnalyzed, refuse })
+  const directionAsks = useDirectionAsks({
+    partKey: files.key,
+    report,
+    directions: inputs?.directions ?? NO_DIRECTIONS,
+    tiltDirections: inputs?.model.tiltDirections ?? NO_WAYS,
+    tilting: tiltAsk.running,
+    onAnalyzed,
+    refuse,
+  })
+  const analyses = { tilt: tiltAsk, directions: directionAsks, refusals }
+  // Confirm plan waits for them: a plan made meanwhile would read the part as it was, and could
+  // name a direction Toolpath has no features of yet.
+  const analyzing = tiltAsk.running || !directionAsks.settled
   // Next starts fresh (`freshDraft`): the draft kept for the part isn't reopened, only its inputs;
   // unless the part is sent as it was before (`start.resume`, `resumesKept`): then its kept draft
   // reopens as it was, folders and edits, on Plan, or on Review where Settings' Review tab opened it
@@ -646,7 +678,7 @@ export const PlanPage = ({
         ? operationsOf(
             enginePlan as unknown as PlanForOperations,
             units,
-            reviewFoldersOf(draft.savedDraft.setups, enginePlan.setups),
+            planFoldersOf(draft.savedDraft.setups, enginePlan.setups),
             toolpathsRead,
           )
         : [],
@@ -681,7 +713,7 @@ export const PlanPage = ({
         files.key,
         { planId: latest.planId },
         setupMode === 'fusion',
-        fusionLayoutOf(draft.savedDraft.setups),
+        fusionLayoutOf(draft.savedDraft.setups, enginePlan?.setups ?? []),
         leaveOut,
         draft.leftOutSetups,
       )
@@ -690,6 +722,7 @@ export const PlanPage = ({
 
   const status =
     refusal ??
+    (analyzing ? ANALYZING_FIRST : null) ??
     jobWords(job) ??
     loadedWords(job) ??
     readError ??
@@ -729,7 +762,7 @@ export const PlanPage = ({
         variant="success"
         size="md"
         isLoading={confirming}
-        disabled={busy || confirming}
+        disabled={busy || confirming || analyzing}
         onClick={() => void confirmPlan()}
       >
         Confirm plan
@@ -883,6 +916,7 @@ export const PlanPage = ({
             <PlanPart
               name={files.name ?? 'Part'}
               report={report}
+              analyses={analyses}
               inputs={inputs}
               enginePlan={enginePlan}
               autoPlan={autoPlan}

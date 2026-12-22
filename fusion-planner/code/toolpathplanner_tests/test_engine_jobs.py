@@ -18,13 +18,18 @@ class FakeClient:
         self.calls: list = []
         self.fail_plan = fail_plan
         self.fail_sheets = fail_sheets
+        # The tilt the part is read for: set by an analysis that names one, kept by those after.
+        self.tilt: Optional[float] = None
 
     def upload_part(self, path):
         self.calls.append(('upload_part', path.endswith('part.step')))
         return 'part-1'
 
-    def analyze(self, part_id, feature_details=True, idempotency_key=None, directions=None):
+    def analyze(self, part_id, feature_details=True, idempotency_key=None, directions=None, max_tilt_deg=None):
         self.calls.append(('analyze', part_id, directions))
+        if max_tilt_deg is not None:
+            self.calls.append(('tilt', max_tilt_deg))
+            self.tilt = max_tilt_deg or None
         return {'jobId': 'job-a'}
 
     def wait_for_job(self, job_id, on_update=lambda j: None):
@@ -36,7 +41,7 @@ class FakeClient:
 
     def part(self, part_id, job_id=None):
         self.calls.append(('part', part_id, job_id))
-        return {'partId': part_id, 'preparationId': 'prep-1', 'regions': [],
+        return {'partId': part_id, 'preparationId': 'prep-1', 'regions': [], 'maxTiltDeg': self.tilt,
                 'features': [{'featureId': f'f{i}', 'featureTag': f'T{i}'} for i in range(60)],
                 'meshGlbUrl': 'https://x/mesh.glb', 'meshStlUrl': 'https://x/mesh.stl'}
 
@@ -103,7 +108,7 @@ class TestPreparePart:
         assert out == {'partId': 'part-1', 'preparationId': 'prep-1', 'cached': False}
         assert [c[0] for c in client.calls] == ['upload_part', 'analyze', 'wait', 'part']
         assert cache.read_json(PartCache.REPORT)['preparationId'] == 'prep-1'
-        assert open(cache.path(PartCache.MESH)).read() == 'https://x/mesh.glb'
+        assert open(cache.path(cache.mesh())).read() == 'https://x/mesh.glb'
         assert cache.read_json(PartCache.ENGINE) == {'partId': 'part-1', 'jobId': 'job-a', 'preparationId': 'prep-1'}
         assert ('Analyzing', 0.5) in seen  # Engine percent → fraction
 
@@ -176,6 +181,102 @@ class TestPreparePart:
         d = [{'x': 0, 'y': 0.7071, 'z': 0.7071}]
         engine_jobs.add_directions(client, cache, d, fake_download)
         assert client.calls[0] == ('analyze', 'part-1', d)
+
+    def test_a_part_analyzed_into_another_preparation_keeps_its_mesh_under_a_path_of_its_own(self, cache):
+        # The palette's viewer keeps a mesh by its path: one numbered for the old regions must not be
+        # drawn for the new ones.
+        engine_jobs.prepare_part(FakeClient(), cache, fake_download)
+        before = cache.mesh()
+
+        class Reprepared(FakeClient):
+            def part(self, part_id, job_id=None):
+                return {**super().part(part_id, job_id), 'preparationId': 'prep-2'}
+        engine_jobs.add_directions(Reprepared(), cache, [{'x': 1, 'y': 0, 'z': 0}], fake_download)
+        assert cache.mesh() != before
+        assert cache.has(cache.mesh()) and not cache.has(before)
+
+    def test_add_directions_asks_only_for_those_the_part_has_not_been_analyzed_from(self, cache):
+        # Billed: one the cached report lists already, analyzed by an ask the palette lost track of
+        # (its job ended while Plan was closed), is not analyzed again.
+        engine_jobs.prepare_part(FakeClient(), cache, fake_download)
+        side, up = {'x': 1, 'y': 0, 'z': 0}, {'x': 0, 'y': 0, 'z': 1}
+        new = {'x': 0, 'y': 0.7071067811865476, 'z': 0.7071067811865476}
+
+        def listed(*directions):
+            report = cache.read_json(PartCache.REPORT)
+            cache.write_json({**report, 'candidateDirections': list(directions)}, PartCache.REPORT)
+        listed(up, side)
+        client = FakeClient()
+        engine_jobs.add_directions(client, cache, [side, new], fake_download)
+        assert client.calls[0] == ('analyze', 'part-1', [new])
+        listed(up, side, new)
+        client = FakeClient()
+        out = engine_jobs.add_directions(client, cache, [side], fake_download)
+        assert client.calls == []
+        assert out == {'partId': 'part-1', 'preparationId': 'prep-1'}
+
+    def test_add_tilt_analyzes_the_part_at_the_tilt_and_keeps_its_report(self, cache):
+        engine_jobs.prepare_part(FakeClient(), cache, fake_download)
+        client = FakeClient()
+        out = engine_jobs.add_tilt(client, cache, 90, fake_download)
+        assert client.calls[:2] == [('analyze', 'part-1', None), ('tilt', 90)]
+        assert out == {'partId': 'part-1', 'preparationId': 'prep-1', 'maxTiltDeg': 90, 'covered': False}
+        assert cache.read_json(PartCache.REPORT)['maxTiltDeg'] == 90
+        # Its features' datasheets are read again: the tilt directions' features are new.
+        assert cache.has(PartCache.SHEETS)
+
+    def test_add_tilt_asks_nothing_of_a_report_read_for_that_tilt_or_more(self, cache):
+        engine_jobs.prepare_part(FakeClient(), cache, fake_download)
+        engine_jobs.add_tilt(FakeClient(), cache, 90, fake_download)
+        client = FakeClient()
+        for tilt in (90, 45):
+            out = engine_jobs.add_tilt(client, cache, tilt, fake_download)
+            assert out['covered'] is True and out['maxTiltDeg'] == 90
+        assert client.calls == []
+
+    def test_a_parts_further_analyses_run_one_at_a_time(self, cache):
+        # A direction asked for while the tilt is analyzed waits for it: the analysis after reads
+        # the tilt kept on the part, so the report written last holds both.
+        engine_jobs.prepare_part(FakeClient(), cache, fake_download)
+        in_tilt, release = threading.Event(), threading.Event()
+        order: list = []
+
+        class Slow(FakeClient):
+            def wait_for_job(self, job_id, on_update=lambda j: None):
+                if self.tilt is not None and not release.is_set():
+                    in_tilt.set()
+                    release.wait(5)
+                order.append('tilt done' if self.tilt is not None else 'directions done')
+                return super().wait_for_job(job_id, on_update)
+
+            def analyze(self, part_id, **kwargs):
+                order.append('tilt' if kwargs.get('max_tilt_deg') else 'directions')
+                return super().analyze(part_id, **kwargs)
+
+        tilting = threading.Thread(target=engine_jobs.add_tilt, args=(Slow(), cache, 90, fake_download))
+        tilting.start()
+        assert in_tilt.wait(5)
+        directing = threading.Thread(
+            target=engine_jobs.add_directions, args=(Slow(), cache, [{'x': 1, 'y': 0, 'z': 0}], fake_download))
+        directing.start()
+        directing.join(0.2)
+        assert order == ['tilt']
+        release.set()
+        tilting.join(5)
+        directing.join(5)
+        assert order == ['tilt', 'tilt done', 'directions', 'directions done']
+
+    def test_add_tilt_before_analysis_is_refused(self, cache):
+        cache.ensure()
+        with pytest.raises(RuntimeError, match='not been sent'):
+            engine_jobs.add_tilt(FakeClient(), cache, 90, fake_download)
+
+    def test_tilt_covers_only_a_report_read_for_that_tilt_or_more(self):
+        assert engine_jobs.tilt_covers({'maxTiltDeg': 90}, 90)
+        assert engine_jobs.tilt_covers({'maxTiltDeg': 90}, 30)
+        assert not engine_jobs.tilt_covers({'maxTiltDeg': 30}, 90)
+        assert not engine_jobs.tilt_covers({'maxTiltDeg': None}, 90)
+        assert not engine_jobs.tilt_covers({}, 90)
 
 
 class TestPlanAndToolpaths:
@@ -350,6 +451,16 @@ class TestJobRunner:
         c = runner.start('prepare', 'other', lambda p: None)
         gate.set()
         assert a == b and a != c
+
+    def test_a_job_that_queues_is_its_own_while_another_of_its_kind_runs(self):
+        # Two asks for directions are two jobs, each heard by its own id: the second runs after the
+        # first (`engine_jobs._one_analysis`), not folded into it with its directions dropped.
+        gate = threading.Event()
+        runner = jobs.JobRunner(lambda e: None)
+        a = runner.start('directions', 'k', lambda p: gate.wait(5), queue=True)
+        b = runner.start('directions', 'k', lambda p: None, queue=True)
+        gate.set()
+        assert a != b
 
 
 class TestGenerate:

@@ -4,8 +4,9 @@
 `part.step`, a tool per tool entry, a turning setup per lathe setup of a turned part with the
 operations `turning` translates each of its actions into, then a milling setup per milling setup
 with its WCS at the setup's tool frame and the operations `operations` translates each pass
-into. Where the user stated their own setups for the calculation (`body_setups`), their milling
-setups take the operations instead, in the user's WCS. Export lengths are mm; Fusion's API speaks
+into, a pass tilted off it (3+2) in a tool orientation of its own tool frame. Where the user
+stated their own setups for the calculation (`body_setups`), their milling setups take the
+operations instead, in the user's WCS. Export lengths are mm; Fusion's API speaks
 cm, so every length is scaled once where it enters Fusion.
 """
 
@@ -20,7 +21,8 @@ import adsk.cam
 import adsk.core
 import adsk.fusion
 
-from . import cld, operations, placement, plan, step, turning
+from . import assembly, cld, operations, placement, plan, stated as statement, step, turning
+from .stated import is_made
 
 CM_PER_MM = 0.1
 # How far from a face point its face may be found.
@@ -29,9 +31,6 @@ FACE_TOL_MM = 0.01
 GEOMETRY_PREFIX = "tp-rs geometry: "
 FACES_PREFIX = "tp-rs faces: "
 PREVIEW_PREFIX = "tp-rs: "
-# The attribute group marking what an import made, and the name marking a setup it made.
-ATTRIBUTES = "Toolpath"
-MADE = "made"
 # Fusion refuses an arc it cannot tell from its chord, by a rule of its own: of radius 0.397 mm
 # one of 6 µm, of radius 10 mm one of 16 µm, each within 12 nm of its chord (2706.1.17). Such an
 # arc goes in as its chord where that stays this close to it.
@@ -49,7 +48,7 @@ app = adsk.core.Application.get()
 
 def materialize(
     export_path, generate=True, editable="on", cld="off", name=None, stated=None, library_tools=None,
-    progress=None, wait=False, holds=None,
+    progress=None, wait=False, report=None,
 ):
     """Open a new document holding the export's part, setups and operations, named `name`; or
     named after the export's file and what it holds, in place of an unsaved document of that
@@ -58,14 +57,13 @@ def materialize(
     `editable` (one of `MODES`) and `cld` (one of `CLD_MODES`) say whether each pass gets its
     editable operations and its imported toolpath, and whether they start suppressed. `stated`
     are the setups the user stated for the calculation, as `populate` takes them, each made
-    anew under its name and WCS. `library_tools`, `generate`, `wait`, `progress` and `holds` are
-    `populate`'s. Returns a summary: per setup, each pass's operations and whether Fusion created
+    anew under its name and WCS. `library_tools`, `generate`, `wait`, `progress` and `report`
+    are `populate`'s. Returns a summary: per setup, each pass's operations and whether Fusion created
     them, plus the reason where it did not, after a row for the note a job nothing calculated
     leaves in each setup.
     """
     check_modes(editable, cld)
     job = plan.Plan(export_path)
-    plan.check_holds(holds, job.job["setups"], stated=bool(stated), cld=cld == "on")
     if name is None:
         name = os.path.basename(export_path).split(".")[0]
         # Named for what it holds, so a re-import replaces only the document of the same kind.
@@ -89,19 +87,20 @@ def materialize(
     part = step.import_file(design.rootComponent, path)
     return populate(
         part, job, generate, editable, cld, stated=[dict(s, setup=None) for s in stated or []],
-        library_tools=library_tools, progress=progress, wait=wait, holds=holds,
+        library_tools=library_tools, progress=progress, wait=wait, report=report,
     )
 
 
 def populate(
     part, job, generate=True, editable="on", cld="off", delete_setups=False, stated=None, clear_stated=False,
-    library_tools=None, progress=None, wait=False, holds=None, delete_made=False,
+    library_tools=None, progress=None, wait=False, delete_made=False, report=None,
 ):
     """Build the export `job` (a `plan.Plan`) into the design holding `part`, around it:
     the body or occurrence the setups machine, standing where the export's part does, and the
     only one whose faces they select. The modes and the summary are `materialize`'s.
     `delete_setups` first deletes every setup in the document, with what earlier imports built
-    for theirs; `delete_made` only the setups earlier imports made, leaving the user's own.
+    for theirs; `delete_made` only the setups earlier imports made, and what they made in the
+    user's own, leaving the rest of the user's setups (`delete_existing_setups`).
 
     `stated` are the setups the user stated for the calculation, each `{planned, name, wcs,
     setup}`: the direction it was planned in, its name and WCS then, and the Fusion setup, or
@@ -109,44 +108,61 @@ def populate(
     stands now, leaving its stock and fixtures as they are; with none, into a setup made under
     the name and WCS stated; and where the Fusion setup has turned since, into one of its own,
     with a note. Each setup made stands in the export's order among the user's. `clear_stated`
-    first deletes what the Fusion setups hold (`clear_setups`), and the setups earlier imports
-    made beside them (`made_beside`).
+    first deletes what earlier imports made in the Fusion setups (`clear_setups`), and the setups
+    earlier imports made beside them (`made_beside`), before `delete_made`; a Fusion setup stated
+    with `delete_made` must not be one an import made, which it would delete. An entry may also
+    state `stock` (a body or an occurrence to select as the setup's solid stock, or "previous")
+    and `fixtures` (occurrences), each set all or nothing on its setup before any operation is
+    made there, on the user's setup too (`stated.choose_stock`, `stated.set_fixtures`): one that
+    fails is put back as it was and said in the report, and the import goes on. It may state
+    `frame_stated`, that its `wcs` is the user's, and `check_wcs`, the frame the user's setup
+    must read as. A Fusion setup machining another copy of the `part` body (`copy_of`) is read in
+    part coordinates, and what goes into it is drawn, selected and previewed on that copy.
+
+    Every milling setup made or filled has its WCS read back (`setup_frame`, in part coordinates)
+    and held against the one it was meant to have (`stated.frame_mismatch`). Where the user
+    stated that frame (`frame_stated`, `check_wcs`) and Fusion reads another, no operation is made
+    in it and its summary rows carry the `error`; where it is the plan's own, the operations are
+    made as ever and the report notes it (`frameNote`).
+
+    `report`, a dict where given, gets `setups`, one entry per such setup as it is made
+    (`stated.setup_row`); `cleared`, `{setup, operations}` for each setup the import did not
+    make that it deleted operations from (`clear_setups`, `delete_existing_setups`); and
+    `removedOwn`, `{setup, operations}` for each setup an earlier import made that it deleted
+    whole with operations in it the kit did not make (`delete_setup`).
 
     `library_tools` are the export's tools a shop's tool library holds, each its Fusion JSON
-    there by tool id: each is made as its library states it, its number too, and every other
-    tool from the export's geometry, numbered after them.
+    there by tool id: each is made as its library states it, its number too where that is a
+    positive number no library tool before it has, and every other tool from the export's
+    geometry, numbered after them (`plan.library_numbers`). Their JSON is not changed.
 
     `generate` starts Fusion generating the editable operations once all are made, their rows
     marked `generating`, and returns without waiting for it unless `wait`. `progress(done, total,
     message)`, where given, hears how far the import is: each pass as its geometry is drawn, where
     it is, and as its operations are made.
 
-    `holds` (`plan.check_holds`) put several export setups into one Fusion setup each
-    (`plan.fusion_setups`): each pass translated in its own setup's WCS as without holds, its
-    operations given a tool orientation of that WCS where the Fusion setup's is another, and
-    their heights left as WCS z there (`orient`). Each summary row, one per export setup in
-    the export's order, names its Fusion setup and its hold, or None.
+    Each pass is translated in its own frame (`plan.action_frame`). A pass whose frame differs from
+    its setup's WCS (`plan.has_own_frame`), as a 3+2 setup's tilted ones do, has its operations
+    given a tool orientation of that frame, their heights left as z there (`orient`), and its
+    summary row says its `tool_direction`. Each summary row, one per export setup in the export's order, names its
+    Fusion setup.
     """
     check_modes(editable, cld)
-    plan.check_holds(holds, job.job["setups"], stated=bool(stated), cld=cld == "on")
+    # The active document's design, which the part must be in: switching to CAM below creates the
+    # CAM product in the active document, and no other document is ever activated.
+    check_in_active_design(part)
     design = part_design(part)
     if is_part_design(design):
         raise ValueError("a part design takes no components, and the import adds some: make it hybrid first")
-    # Switching to CAM creates the CAM product, in the active document.
-    design.parentDocument.activate()
     library_tools = {k: v for k, v in (library_tools or {}).items() if k in job.job["tools"]}
     tools = {}
-    # Numbered as the library numbers them, where it does.
-    fixed = {}
-    for tool_id, tool in library_tools.items():
-        number = (tool.get("post-process") or {}).get("number")
-        if isinstance(number, int):
-            fixed[tool_id] = number
-    numbers = plan.tool_numbers(job.job, fixed)
+    # Numbered as the library numbers them, where it does once (`plan.library_numbers`).
+    numbers, _ = plan.library_numbers(job.job, library_tools)
     for tool_id, entry in job.job["tools"].items():
         make = turning.fusion_tool if entry["kind"] == "TurningTool" else operations.fusion_tool
         try:
-            made = library_tools[tool_id] if tool_id in library_tools else make(tool_id, entry, numbers[tool_id])
+            made = (plan.with_number(library_tools[tool_id], numbers[tool_id]) if tool_id in library_tools
+                    else make(tool_id, entry, numbers[tool_id]))
             tools[tool_id] = adsk.cam.Tool.createFromJson(json.dumps(made))
         except operations.Unmapped:
             pass
@@ -160,13 +176,20 @@ def populate(
     if editable == "off" and not job.is_calculated:
         raise ValueError("a job tp-rs only planned has no toolpath: it needs its editable operations")
     cam = cam_of(design)
-    if (delete_setups or delete_made) and cam is not None:
-        delete_existing_setups(design, cam, made_only=not delete_setups)
+    report = {} if report is None else report
+    report.setdefault("setups", [])
+    cleared = report.setdefault("cleared", [])
+    removed = report.setdefault("removedOwn", [])
+    # What imports made in the stated setups first: they select the helpers deleted below.
     if clear_stated:
         kept = [s["setup"] for s in stated or [] if s["setup"] is not None]
-        clear_setups(design, kept)
+        cleared += clear_setups(design, kept)
         for setup in made_beside(part, kept):
-            delete_setup(design, setup)
+            removed += delete_setup(design, setup)
+    if (delete_setups or delete_made) and cam is not None:
+        more_cleared, more_removed = delete_existing_setups(design, cam, made_only=not delete_setups)
+        cleared += more_cleared
+        removed += more_removed
 
     pass_count = sum(len(s["actions"]) for s in lathe) + sum(len(s["passes"]) for s in milling)
     step = Progress(progress, pass_count if editable == "off" else 2 * pass_count)
@@ -184,46 +207,37 @@ def populate(
     # pass's geometry is drawn first, in the Design workspace, and the operations made after.
     app.userInterface.workspaces.itemById("FusionSolidEnvironment").activate()
     drawn_lathe = []
-    for setup_spec in lathe:
-        geometry = geometry_component(design, setup_spec["name"])
-        actions = [
-            drawn(
-                setup_spec, a, lambda: turning.translate(a, job.job, setup_spec),
-                job.job["tools"][a["tool"]]["name"], geometry,
-            )
-            for a in setup_spec["actions"]
-        ]
-        drawn_lathe.append((setup_spec, geometry, actions))
-    # Each Fusion milling setup, one hidden occurrence for it, and its export setups' passes drawn
-    # there, each in its export setup's WCS; with the lines of that WCS's tool orientation where
-    # it needs one, its heights then left WCS z (`orient`).
-    specs = dict(zip([i for i, s in enumerate(job.job["setups"]) if plan.is_milling(s)], milling))
     drawn_milling = []
-    for group in plan.fusion_setups(job.job["setups"], holds):
-        geometry = None
-        members = []
-        moved = None
-        for index in group["members"]:
-            setup, setup_spec, elsewhere = place_setup(specs[index], stated or [], part)
-            if geometry is None:
-                # A setup of the user's machining another copy of the part has its geometry
-                # drawn in part coordinates and moved there (`copy_of`).
-                copy = copy_of(setup, part) if setup is not None else None
-                moved = (copy, to_copy(part, copy)) if copy is not None else None
-                geometry = geometry_component(design, group["name"] or setup_spec["name"], moved and moved[1])
-            oriented = index in group["oriented"] and editable != "off"
+    with SketchBatch():
+        for setup_spec in lathe:
+            geometry = geometry_component(design, setup_spec["name"])
+            actions = [
+                drawn(
+                    setup_spec, a, lambda: turning.translate(a, job.job, setup_spec),
+                    job.job["tools"][a["tool"]]["name"], geometry,
+                )
+                for a in setup_spec["actions"]
+            ]
+            drawn_lathe.append((setup_spec, geometry, actions))
+        # Each milling setup, one hidden occurrence for it with its passes drawn there, each in its
+        # own frame; with the lines of a tilted pass's tool orientation, its heights then left z
+        # there (`orient`).
+        for setup_spec in milling:
+            setup, setup_spec, elsewhere = place_setup(setup_spec, stated or [], part)
+            # A setup of the user's machining another copy of the part has its geometry drawn in
+            # part coordinates and moved there (`copy_of`).
+            copy = copy_of(setup, part) if setup is not None else None
+            moved = (copy, to_copy(part, copy)) if copy is not None else None
+            geometry = geometry_component(design, setup_spec["name"], moved and moved[1])
+            orientations = tool_orientations(setup_spec, geometry) if editable != "off" else {}
             drawn_passes = [
                 drawn(
-                    setup_spec, dict(p, references={}) if oriented else p,
-                    lambda: operations.translate(p, setup_spec["wcs"]), p["tool_name"], geometry,
+                    setup_spec, dict(p, references={}) if k in orientations else p,
+                    lambda: operations.translate(p, p["frame"]), p["tool_name"], geometry,
                 )
-                for p in setup_spec["passes"]
+                for k, p in enumerate(setup_spec["passes"])
             ]
-            lines = None
-            if oriented:
-                lines = axis_lines(geometry, setup_spec["wcs"], f"{setup_spec['name']} tool orientation")
-            members.append((index, setup_spec, elsewhere, drawn_passes, lines))
-        drawn_milling.append((setup, group, geometry, members, moved))
+            drawn_milling.append((setup, setup_spec, elsewhere, geometry, drawn_passes, orientations, moved))
 
     app.userInterface.workspaces.itemById("CAMEnvironment").activate()
     cam = cam_of(design)
@@ -253,71 +267,93 @@ def populate(
             elif "failed" in action:
                 note_failed(setup, action, row)
             rows.append(row)
-        summary.append({"setup": setup_spec["name"], "passes": rows, "fusion_setup": setup.name, "hold": None})
+        summary.append({"setup": setup_spec["name"], "passes": rows, "fusion_setup": setup.name})
     # tp-rs's own toolpaths are imported first, every milling setup's: once a sheet's STEP is
     # imported for an editable operation, Fusion's CAM import refuses every file for the rest of
     # the job. Each is then moved behind its pass's editable operations, which take their stock
     # as what the operations before them leave, and would find tp-rs's pass already cut.
     built = []
-    for index, (setup, fusion_setup, geometry, members, moved) in enumerate(drawn_milling):
-        if setup is None:
-            stock = initial_stock(job) if index == 0 and not lathe else None
-            spec = members[0][1] if fusion_setup["wcs"] is None else fusion_setup
-            setup = create_setup(cam, spec, stock, part, geometry)
+    for index, (setup, setup_spec, elsewhere, geometry, drawn_passes, orientations, moved) in enumerate(drawn_milling):
+        planned = setup_spec["direction"]
+        mine = stated_for(stated or [], planned) or {}
+        stock = mine.get("stock")
+        stock_error = None
+        made = setup is None
+        if made:
+            if stock is None:
+                stock = initial_stock(job) if index == 0 and not lathe else None
+            elif isinstance(stock, str):  # "previous"
+                stock = None
+            own = stock is not None and not isinstance(stock, dict)
+            setup = create_setup(cam, setup_spec, None if own else stock, part, geometry, own_stock=own)
+            if own:
+                stock_error = statement.choose_stock(setup, stock)
+            expected, strict = setup_spec["wcs"], bool(mine.get("frame_stated"))
+        else:
+            if stock is not None:
+                stock_error = statement.choose_stock(setup, stock)
+            expected, strict = mine.get("check_wcs"), True
+        fixtures = None
+        if mine.get("fixtures"):
+            fixtures = statement.set_fixtures(setup, mine["fixtures"]) or "selected"
+        frame = setup_frame(setup, part)
+        mismatch = statement.frame_mismatch(setup.name, frame, expected, strict) if expected else None
+        error = mismatch if strict else None
+        report["setups"].append(statement.setup_row(
+            setup.name, planned, made, frame, stock, fixtures, error, None if strict else mismatch, stock_error))
+        if error:
+            # Stopped before any operation: the setup stays as it is, for the person to look at.
+            built.append((setup_spec, setup, [], [], {}, error, moved))
+            continue
         setup_previews = previews.setdefault(setup.operationId, [])
-        for export_index, setup_spec, elsewhere, drawn_passes, lines in members:
-            passes = []
-            heading_rows = []
-            if elsewhere:
-                heading = {"name": "Not in your setup", "kind": None, "operations": []}
-                note(setup, heading["name"], elsewhere, heading)
-                heading_rows.append(heading)
-            # A job nothing calculated says so ahead of what it makes in each setup, which posts
-            # alone: in its first export setup's row.
-            if not job.is_calculated and export_index == members[0][0]:
-                heading = {"name": "Not calculated", "kind": None, "operations": []}
-                note(setup, heading["name"], plan.NOT_CALCULATED, heading)
-                heading_rows.append(heading)
-            for p, prepared in zip(setup_spec["passes"], drawn_passes):
-                before = len(created)
-                row = {"name": p["name"], "kind": p["kind"], "operations": []}
-                if "failed" in p:
-                    row["failed"] = p["failed"]
-                    if editable == "off":
-                        note_failed(setup, p, row)
-                if cld == "on":
-                    import_cld(cam, setup, p, setup_spec["wcs"], tools, row, created)
-                group = preview_toolpath(design.rootComponent, setup, p, moved and moved[1])
-                setup_previews.append(group)
-                imported = [op for op, _ in created[before:]]
-                for op in imported:
-                    previews[op.operationId] = [group]
-                passes.append((p, prepared, row, group, imported))
-            orientation = None if lines is None else (*lines, geometry)
-            built.append(
-                (setup_spec, setup, passes, heading_rows, export_index, fusion_setup["hold"], orientation, moved)
-            )
+        passes = []
+        heading_rows = []
+        if elsewhere:
+            heading = {"name": "Not in your setup", "kind": None, "operations": []}
+            note(setup, heading["name"], elsewhere, heading)
+            heading_rows.append(heading)
+        # A job nothing calculated says so ahead of what it makes in each setup, which posts alone.
+        if not job.is_calculated:
+            heading = {"name": "Not calculated", "kind": None, "operations": []}
+            note(setup, heading["name"], plan.NOT_CALCULATED, heading)
+            heading_rows.append(heading)
+        for k, (p, prepared) in enumerate(zip(setup_spec["passes"], drawn_passes)):
+            before = len(created)
+            row = {"name": p["name"], "kind": p["kind"], "operations": []}
+            if plan.has_own_frame(p, setup_spec["wcs"]):
+                row["tool_direction"] = plan.direction_name(p["frame"]["z_axis"])
+            if "failed" in p:
+                row["failed"] = p["failed"]
+                if editable == "off":
+                    note_failed(setup, p, row)
+            if cld == "on":
+                import_cld(cam, setup, p, setup_spec["wcs"], tools, row, created)
+            group = preview_toolpath(design.rootComponent, setup, p, moved and moved[1])
+            setup_previews.append(group)
+            imported = [op for op, _ in created[before:]]
+            for op in imported:
+                previews[op.operationId] = [group]
+            passes.append((p, prepared, row, group, imported))
+        built.append((setup_spec, setup, passes, heading_rows, orientations, None, moved))
     if stated:
         keep_in_order([setup for _, setup, *_ in built])
-    # One row per export setup, in the export's order.
-    rows_of = {}
-    for setup_spec, setup, passes, heading_rows, export_index, hold, orientation, moved in built:
+    for setup_spec, setup, passes, heading_rows, orientations, error, moved in built:
         if moved is None:
-            machined, setup_sheets, at = part, sheets, None
+            machined, setup_sheets = part, sheets
         else:
             machined, at = moved
             setup_sheets = moved_sheets.setdefault(at, Sheets(design, job, at))
         # The setup's last operation in pass order so far: each pass's own, or the note left in
         # their place, go to the end, and its imported ones behind them.
         last = None
-        for p, prepared, row, group, imported in passes:
+        for k, (p, prepared, row, group, imported) in enumerate(passes):
             step(f"Making {setup_spec['name']}, {p['name']}")
             if editable == "off":
                 continue
             before, count = len(created), setup.operations.count
             create_operations(
                 setup, p, prepared, tools, machined, setup_sheets, created, row,
-                preset_of=lambda tool, strategy: preset(tool, p, strategy), orientation=orientation,
+                preset_of=lambda tool, strategy: preset(tool, p, strategy), orientation=orientations.get(k),
             )
             for op, _ in created[before:]:
                 previews[op.operationId] = [group]
@@ -327,11 +363,10 @@ def populate(
                 if last is not None:
                     op.moveAfter(last)
                 last = op
-        rows_of[export_index] = {
+        summary.append({
             "setup": setup_spec["name"], "passes": heading_rows + [row for _, _, row, _, _ in passes],
-            "fusion_setup": setup.name, "hold": hold,
-        }
-    summary += [rows_of[i] for i in sorted(rows_of)]
+            "fusion_setup": setup.name, **({"error": error} if error else {}),
+        })
     follow_selection(previews)
 
     # Fusion refuses to generate all while an imported operation is protected; it needs none.
@@ -340,7 +375,7 @@ def populate(
     if editable == "suppressed":
         for op, op_row in editable_ops:
             op.isSuppressed = True
-            op_row["suppressed"] = True
+            op_row["isSuppressed"] = True
     elif generate and editable_ops:
         future = cam.generateToolpath(collection([op for op, _ in editable_ops]))
         for _, op_row in editable_ops:
@@ -376,12 +411,17 @@ class Progress:
             self.report(self.done, self.total, message)
 
 
+def stated_for(stated, direction):
+    """The entry of `stated` (see `populate`) planned in `direction`, or None."""
+    return next((s for s in stated if plan.same_axis(s["planned"], direction)), None)
+
+
 def place_setup(setup_spec, stated, part=None):
     """Where an export's milling setup goes: `(setup, spec, elsewhere)`, the user's Fusion setup
     it fills, or None for one to make, the spec as it reads there, and why it goes elsewhere than
     the user stated, or None. A Fusion setup machining another copy of the `part` body is read
     in part coordinates (`setup_frame`). See `populate`."""
-    mine = next((s for s in stated if plan.same_axis(s["planned"], setup_spec["direction"])), None)
+    mine = stated_for(stated, setup_spec["direction"])
     if mine is None:
         return None, setup_spec, None
     if mine["setup"] is None:
@@ -409,64 +449,78 @@ def keep_in_order(setups):
             setup.moveBefore(setups[1])
 
 
-def is_made(setup):
-    """Whether an import made `setup`, rather than the user."""
-    return setup.attributes.itemByName(ATTRIBUTES, MADE) is not None
-
-
 def made_beside(part, kept):
-    """The setups earlier imports made holding `part`, a body, but for those in `kept`: those an
-    import into the user's own setups would make again."""
-    body = adsk.fusion.BRepBody.cast(part)
-    if body is None:
-        return []
+    """The setups earlier imports made holding `part`, a body or an occurrence (any of its
+    bodies), but for those in `kept`: those an import into the user's own setups would make
+    again."""
     ids = {setup.operationId for setup in kept}
-    return [setup for setup in body_setups(body) if is_made(setup) and setup.operationId not in ids]
+    found = {}
+    for body in part_bodies(part):
+        for setup in body_setups(body):
+            if is_made(setup) and setup.operationId not in ids:
+                found.setdefault(setup.operationId, setup)
+    return list(found.values())
 
 
-def delete_setup(design, setup):
-    """Delete a setup an import made, and its previews. Its helper occurrence stays, as
-    `clear_setups` leaves those."""
-    prefix = preview_prefix(setup)
-    name = setup.name
-    if not setup.deleteMe():
-        raise RuntimeError(f"Fusion did not delete setup {name}")
-    for group in list(design.rootComponent.customGraphicsGroups):
-        if group.id.startswith(prefix):
-            group.deleteMe()
-
-
-def clear_setups(design, setups):
-    """Delete what `setups` hold, with the previews imports made for them. The helper occurrences
-    stay, hidden: a setup an earlier import made takes its WCS and stock from its own, and
-    deleting geometry a setup selects takes Fusion down (2706.1.17)."""
-    for setup in setups:
-        for child in items(setup.children):
-            if not child.deleteMe():
-                raise RuntimeError(f"Fusion did not delete {child.name} from {setup.name}")
-    prefixes = tuple(preview_prefix(setup) for setup in setups)
+def delete_previews(design, prefixes):
+    """Delete the previews whose ids start with `prefixes` (a string or a tuple of them)."""
     for group in list(design.rootComponent.customGraphicsGroups):
         if group.id.startswith(prefixes):
             group.deleteMe()
 
 
+def delete_setup(design, setup):
+    """Delete a setup and its previews; `[{setup, operations}]`, the operations in it the kit did
+    not make (`stated.own_operations`) where an import made it and it held some, else []. Its
+    helper occurrence stays, as `clear_setups` leaves those."""
+    prefix = preview_prefix(setup)
+    name = setup.name
+    own = statement.own_operations(setup) if is_made(setup) else []
+    if not setup.deleteMe():
+        raise RuntimeError(f"Fusion did not delete setup {name}")
+    delete_previews(design, prefix)
+    return [{"setup": name, "operations": own}] if own else []
+
+
+def clear_made_in(setup):
+    """`stated.clear_made` of `setup`: `[{setup, operations}]` where it is one the user made and
+    lost some, else []."""
+    deleted = statement.clear_made(setup)
+    return [{"setup": setup.name, "operations": deleted}] if deleted and not is_made(setup) else []
+
+
+def clear_setups(design, setups):
+    """Delete what imports made in `setups` (`stated.clear_made`), leaving what the user made
+    there, with the previews imports made for them; `{setup, operations}` deleted, for each
+    setup an import did not make that lost some (`clear_made_in`). The helper occurrences stay,
+    hidden: a setup an earlier import made takes its WCS and stock from its own, and deleting
+    geometry a setup selects takes Fusion down (2706.1.17)."""
+    cleared = [row for setup in setups for row in clear_made_in(setup)]
+    delete_previews(design, tuple(preview_prefix(setup) for setup in setups))
+    return cleared
+
+
 def delete_existing_setups(design, cam, made_only=False):
-    """Every setup in the document, or with `made_only` every setup an import made, then the
-    helper occurrences and previews imports made for them. Setups first: deleting geometry a
-    setup selects takes Fusion down. `made_only` is for documents whose own setups hold nothing
-    an import put there (no `stated` import), so nothing left selects the helpers."""
+    """Every setup in the document, or with `made_only` every setup an import made and what
+    imports made in the user's own (`stated.clear_made`), then the helper occurrences and
+    previews imports made for them. Setups and operations first: deleting geometry a setup
+    selects takes Fusion down. With `made_only`, nothing left selects the helpers: an import
+    selects them only in the setups and operations it makes. Answers `(cleared, removed)`:
+    `{setup, operations}` for each of the user's setups it deleted operations from
+    (`clear_made_in`), and for each setup an import made that held operations the kit did not
+    make (`delete_setup`)."""
+    cleared, removed = [], []
     for setup in list(cam.setups):
         if made_only and not is_made(setup):
-            continue
-        if not setup.deleteMe():
-            raise RuntimeError(f"Fusion did not delete setup {setup.name}")
+            cleared += clear_made_in(setup)
+        else:
+            removed += delete_setup(design, setup)
     root = design.rootComponent
     for occ in list(root.occurrences):
         if occ.component.name.startswith((GEOMETRY_PREFIX, FACES_PREFIX)):
             occ.deleteMe()
-    for group in list(root.customGraphicsGroups):
-        if group.id.startswith(PREVIEW_PREFIX):
-            group.deleteMe()
+    delete_previews(design, PREVIEW_PREFIX)
+    return cleared, removed
 
 
 def check_modes(editable, cld):
@@ -550,10 +604,36 @@ def part_bodies(part):
 
 
 def part_design(part):
-    """The design `part`, a body or an occurrence, is machined in: the open document's. Not its
-    component's own: a component inserted from another document (an xref) answers that
-    document's design, which holds no setups of the user's and takes no helper geometry."""
+    """The design `part`, a body or an occurrence, is programmed in: the active document's. Never
+    the design a body seen through a linked occurrence belongs to, which is another document's: a
+    component inserted from another document (an xref) answers that document's design, which
+    holds no setups of the user's and takes no helper geometry (`check_in_active_design`)."""
     return adsk.fusion.Design.cast(app.activeDocument.products.itemByProductType("DesignProductType"))
+
+
+def foreign_why(part):
+    """`(why, linked)`: why `part`, a body or an occurrence, cannot be programmed in the active
+    document's design (`assembly.foreign_design`), or None; and whether it is seen through an
+    occurrence or is an external reference, which makes it a linked design's where it is foreign."""
+    body = adsk.fusion.BRepBody.cast(part)
+    occ = None if body else adsk.fusion.Occurrence.cast(part)
+    native = (body.parentComponent if body else occ.component).parentDesign.parentDocument
+    active = app.activeDocument
+    linked = (body or occ).assemblyContext is not None or (occ is not None and occ.isReferencedComponent)
+    why = assembly.foreign_design(
+        part.name, (active.creationId, active.name), (native.creationId, native.name), linked)
+    return why, linked
+
+
+def check_in_active_design(part):
+    """Refuse, with a ValueError saying what to do, a part whose body or component belongs to a
+    design other than the active document's and is not seen through an occurrence there. One seen
+    through an occurrence, an external reference (an xref) included, is programmed in the active
+    document's design (`part_design`): its setups, helper geometry and sheets go there, and select
+    the part through that occurrence; nothing is written into the linked design."""
+    why, linked = foreign_why(part)
+    if why and not linked:
+        raise ValueError(why)
 
 
 def is_part_design(design):
@@ -576,6 +656,64 @@ def part_faces(part, p, tolerance=FACE_TOL_MM, moved=None):
     return [f for f in found if body_key(f.body, design) in keys]
 
 
+class SketchBatch:
+    """Helper sketches drawn into one base feature per component while a batch is open.
+
+    In a parametric design each sketch added the plain way is a timeline feature, and Fusion sorts
+    the timeline again for every one: 480 sketches of 20 lines took 43 s that way and 28 s inside
+    base features, and a 149-pass import halved (2706.1.14). A base feature takes sketches only
+    while it is being edited, and one edit at a time, so the batch keeps one open, moves it when
+    the component changes, and `pause` closes it for work that needs none open. A direct design
+    has no timeline: there the batch does nothing.
+    """
+
+    current = None  # the open batch, or None
+
+    def __init__(self):
+        self.features = {}  # component entity token -> its base feature
+        self.editing = None
+
+    def __enter__(self):
+        SketchBatch.current = self
+        return self
+
+    def __exit__(self, *_):
+        self.pause()
+        SketchBatch.current = None
+
+    def pause(self):
+        if self.editing is not None:
+            self.editing.finishEdit()
+            self.editing = None
+
+    def sketch(self, component):
+        """A new sketch on the component's XY plane, inside its base feature."""
+        token = component.entityToken
+        feature = self.features.get(token)
+        if feature is None or feature is not self.editing:
+            self.pause()
+            if feature is None:
+                feature = self.features[token] = component.features.baseFeatures.add()
+            feature.startEdit()
+            self.editing = feature
+        return component.sketches.addToBaseOrFormFeature(component.xYConstructionPlane, feature, False)
+
+
+def new_sketch(component):
+    """A sketch on the component's XY plane: in the open batch's base feature where the design has a
+    timeline, else added the plain way."""
+    batch = SketchBatch.current
+    if batch is not None and component.parentDesign.designType == adsk.fusion.DesignTypes.ParametricDesignType:
+        return batch.sketch(component)
+    return component.sketches.add(component.xYConstructionPlane)
+
+
+def pause_sketch_batch():
+    """Close the open batch's base feature edit, before work that needs none open."""
+    if SketchBatch.current is not None:
+        SketchBatch.current.pause()
+
+
 def geometry_component(design, setup_name, moved=None):
     """A hidden occurrence holding one setup's helper geometry, in part coordinates; standing
     where `moved` (`placement.rows`) takes the part, for a setup machining another copy of it.
@@ -588,7 +726,9 @@ def geometry_component(design, setup_name, moved=None):
 
 def hidden_occurrence(design, name, moved=None):
     """A new hidden occurrence named `name` in the design's root, standing where `moved`
-    (`placement.rows`) takes part coordinates, or at the origin."""
+    (`placement.rows`) takes part coordinates, or at the origin. No sketch batch stays open over
+    it (`pause_sketch_batch`)."""
+    pause_sketch_batch()
     where = adsk.core.Matrix3D.create() if moved is None else matrix(moved)
     occ = design.rootComponent.occurrences.addNewComponent(where)
     occ.component.name = name
@@ -608,7 +748,7 @@ class Sketcher:
     """
 
     def __init__(self, component, name):
-        self.sketch = component.sketches.add(component.xYConstructionPlane)
+        self.sketch = new_sketch(component)
         self.sketch.name = name
         self.sketch.isComputeDeferred = True
 
@@ -762,16 +902,20 @@ def append_cad_objects(obj, name, entities):
 # --- setups -----------------------------------------------------------------
 
 
-def create_setup(cam, spec, stock, part, geometry):
+def create_setup(cam, spec, stock, part, geometry, own_stock=False):
     """A setup with its WCS at the setup's tool frame, where every height the export states is
     measured; the first holds the initial stock, every later one what the setups before it left.
+    `stock` is None for what the setups before it left, or a box (`initial_stock`); with
+    `own_stock` the stock is left as Fusion makes it, for the user's (`stated.choose_stock`).
     """
     setup_input = cam.setups.createInput(adsk.cam.OperationTypes.MillingOperation)
     setup_input.name = spec["name"]
     setup_input.models = [part]
     setup = cam.setups.add(setup_input)
-    setup.attributes.add(ATTRIBUTES, MADE, "import")
-    if stock is None:
+    statement.mark(setup)
+    if own_stock:
+        pass
+    elif stock is None:
         continue_stock(setup)
     else:
         set_box_stock(setup, stock, geometry)
@@ -871,20 +1015,6 @@ def setup_statement(setup, part=None):
     where the setup machines another copy of it (`setup_frame`)."""
     wcs = setup_frame(setup, part)
     return {"id": setup.operationId, "name": setup.name, "direction": wcs["z_axis"], "wcs": wcs}
-
-
-def find_setup(design, statement):
-    """The design's setup a calculation stated (`setup_statement`): the one of its id, or where
-    that is gone, the milling setup of its name, as the one an import made again in its place;
-    None where neither is there."""
-    cam = cam_of(design)
-    if cam is None:
-        return None
-    setups = list(cam.setups)
-    return next((s for s in setups if s.operationId == statement["id"]), None) or next(
-        (s for s in setups if s.operationType == adsk.cam.OperationTypes.MillingOperation and s.name == statement["name"]),
-        None,
-    )
 
 
 def body_key(body, design):
@@ -1022,6 +1152,7 @@ def add_body(component, body):
     the feature's edit finishes."""
     if component.parentDesign.designType == adsk.fusion.DesignTypes.DirectDesignType:
         return component.bRepBodies.add(body)
+    pause_sketch_batch()
     feature = component.features.baseFeatures.add()
     feature.startEdit()
     try:
@@ -1075,7 +1206,24 @@ TOOL_ORIENTATION = {
     "view_origin_mode": {"expression": "'point'"},
 }
 # What an operation in a tool orientation of its own says of it in the summary.
-ORIENTED = "tool orientation of its export setup's WCS, its heights as WCS z there"
+ORIENTED = "tool orientation of its tool frame, its heights as z there"
+
+
+def tool_orientations(setup_spec, geometry):
+    """The tool orientation of each pass of a milling setup in a frame of its own
+    (`plan.has_own_frame`) that Fusion is to make operations of, by its index: `orient`'s lines
+    along its frame, drawn into `geometry` once per frame, and the geometry."""
+    lines = {}
+    out = {}
+    for k, p in enumerate(setup_spec["passes"]):
+        if "failed" in p or not plan.has_own_frame(p, setup_spec["wcs"]):
+            continue
+        key = json.dumps(p["frame"], sort_keys=True)
+        if key not in lines:
+            name = f"{plan.direction_name(p['frame']['z_axis'])} tool orientation"
+            lines[key] = (*axis_lines(geometry, p["frame"], name), geometry)
+        out[k] = lines[key]
+    return out
 
 
 def try_set(obj, values, notes):
@@ -1118,7 +1266,9 @@ def prepare(spec, translate, tools, tool_name, geometry):
     """What `create_operations` makes of one pass or turning action, its geometry drawn into
     `geometry` before any operation exists (see `populate`): `(drawn, unmapped)`, each Fusion
     operation `translate()` makes of it with what it selects drawn, or why there is none."""
-    if "failed" in spec and not spec.get("is_planned"):
+    # A pass tp-rs failed or refused is not rebuilt, however far its plan got: what it refused
+    # for (a shaft into the part, stock it cannot clear) the rebuilt operation would do.
+    if "failed" in spec:
         return [], None
     if tools.get(spec["tool"]) is None:
         return [], f"no Fusion tool for {tool_name!r}"
@@ -1128,18 +1278,26 @@ def prepare(spec, translate, tools, tool_name, geometry):
         return [], str(e)
     drawn = []
     sketches = geometry.component.sketches
+    # Where a pass's operations select the one thing it is drawn once and each selects it: drawn
+    # per operation, a floor pass made as a flat per level drew its 13 contours 273 times, and
+    # four such passes were 12,000 of an import's 15,000 sketch curves (2706.1.14).
+    shared = {}
     for fop in fusion_ops:
         restated = operations.restate_heights(fop.optional, spec.get("references", {}))
         before = sketches.count
+        key = id(fop.selection)
         try:
-            selection = draw(fop.selection, geometry, fop.name, spec.get("arc_fit_tolerance"))
+            selection = shared[key] if key in shared else draw(
+                fop.selection, geometry, fop.name, spec.get("arc_fit_tolerance")
+            )
             points = height_points(restated, geometry, fop.name)
         except Exception as e:
-            # What it drew goes with it.
+            # What it drew goes with it; what an earlier operation drew, and others select, stays.
             for i in reversed(range(before, sketches.count)):
                 sketches.item(i).deleteMe()
             drawn.append(Drawn(fop, restated, None, {}, refusal(e)))
             continue
+        shared[key] = selection
         drawn.append(Drawn(fop, restated, selection, points))
     return drawn, None
 
@@ -1201,8 +1359,7 @@ def create_operations(setup, spec, prepared, tools, part, sheets, created, row, 
     than the export's, `sheets` stand on it (`Sheets.moved`)."""
     if "failed" in spec:
         note_failed(setup, spec, row)
-        if not spec.get("is_planned"):
-            return
+        return
     drawn, unmapped = prepared
     if unmapped is not None:
         row["unmapped"] = unmapped
@@ -1230,6 +1387,7 @@ def create_operations(setup, spec, prepared, tools, part, sheets, created, row, 
             if orientation is not None:
                 try_set(op_input, TOOL_ORIENTATION, notes)
             op = setup.operations.add(op_input)
+            marked = statement.mark(op)
             if orientation is not None:
                 orient(op, *orientation, notes)
             if fop.selection:
@@ -1242,7 +1400,7 @@ def create_operations(setup, spec, prepared, tools, part, sheets, created, row, 
                 op.deleteMe()
             not_made(setup, fop.name, refusal(e), row)
             continue
-        op_row = {"name": fop.name, "strategy": fop.strategy}
+        op_row = {"name": fop.name, "strategy": fop.strategy, **({} if marked else {"unmarked": True})}
         if heights:
             op_row["heights"] = heights
         if orientation is not None:
@@ -1346,8 +1504,9 @@ def note(setup, name, text, row):
     op_input.displayName = f"{name} (note)"
     set_parameter(op_input, "manualType", {"expression": "'comment'"})
     set_parameter(op_input, "comment", operations.text(text))
-    setup.operations.add(op_input)
-    row["operations"].append({"name": op_input.displayName, "strategy": "manual", "note": text})
+    marked = statement.mark(setup.operations.add(op_input))
+    row["operations"].append({"name": op_input.displayName, "strategy": "manual", "note": text,
+                              **({} if marked else {"unmarked": True})})
 
 
 def not_made(setup, name, reason, row):
@@ -1365,8 +1524,7 @@ def refusal(error):
 
 
 def note_failed(setup, spec, row):
-    """The warning a failed pass leaves in the setup: before its operations, where it was planned
-    far enough to make them, or in their place."""
+    """The warning a failed pass leaves in the setup, in place of its operations."""
     note(setup, spec["name"], plan.failure_note(spec), row)
 
 
@@ -1376,7 +1534,7 @@ def import_cld(cam, setup, spec, wcs, tools, row, created):
     if not spec.get("toolpath"):
         row.setdefault("cld", "no toolpath")
         return
-    refusal = cld.refusal(spec)
+    refusal = cld.refusal(spec, wcs)
     if refusal:
         row["cld"] = refusal
         return
@@ -1394,13 +1552,14 @@ def import_cld(cam, setup, spec, wcs, tools, row, created):
     op = setup.operations.item(count)
     # An imported operation is protected; it takes edits only while unprotected.
     op.isProtected = False
+    marked = statement.mark(op)
     tool = tools.get(spec["tool"])
     if tool is not None:
         op.tool = tool
     for param, expression in cld.feed_parameters(spec).items():
         op.parameters.itemByName(param).expression = expression
     op.isProtected = True
-    op_row = {"name": name, "strategy": op.strategy}
+    op_row = {"name": name, "strategy": op.strategy, "isProtected": True, **({} if marked else {"unmarked": True})}
     _, varied = cld.feeds(spec)
     if varied:
         op_row["feeds"] = f"fastest kept where they vary: {', '.join(varied)}"

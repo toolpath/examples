@@ -2,6 +2,7 @@ import {
   type DraftAction,
   type DraftSetup,
   frameDirectionsOf,
+  matchDirection,
   type PlanDirection,
   SETUP_PROCESSES,
 } from '@toolpath/plan'
@@ -13,13 +14,16 @@ import { stagedActions, type StagedFrame, tryActions } from '../quoting/plan/qui
 import { type ClickContext, hoverRegions } from '../quoting/plan/region-session'
 import {
   addFramesFooter,
-  frameWayOf,
+  frameDirections,
+  heldForTilt,
   hoverLit,
   liveStaged,
   NO_FACE_AXIS,
   openFromList,
-  NOT_ANALYZED,
   quickFrameStep,
+  reachListed,
+  stagedReachFrames,
+  TILT_PENDING,
 } from './frame-way'
 import { emptyDraft } from './local-draft'
 import { partInputsOf } from './part-inputs'
@@ -28,6 +32,7 @@ const up = { x: 0, y: 0, z: 1 }
 const side = { x: 1, y: 0, z: 0 }
 const tilt = { x: 0.5, y: 0, z: Math.sqrt(3) / 2 }
 const back = { x: 0, y: -1, z: 0 }
+const tilted = { x: 0, y: 0.5, z: 0.8660254037844386 }
 
 const setup = (id: string, direction: typeof up, extra: Partial<DraftSetup> = {}): DraftSetup => ({
   id,
@@ -47,15 +52,11 @@ const held = setup('Op 20', up, {
 })
 const pick = (region: number) => ({ axis: side, from: 'plane' as const, flipped: false, region })
 
-describe('frameWayOf', () => {
-  it('snaps a face a hair off one of the part’s directions to it, exactly as served', () => {
-    const result = frameWayOf({ x: 0.0005, y: 0, z: 1 }, [side, up])
-    expect(result).toEqual({ way: up })
-    expect('way' in result && result.way).toBe(up)
-  })
-
-  it('refuses a face facing none of the part’s directions, in Add setup’s words', () => {
-    expect(frameWayOf({ x: 0, y: 1, z: 0 }, [side, up])).toEqual({ refused: NOT_ANALYZED })
+describe('frameDirections', () => {
+  it('holds the tilt directions the part was read at its tilt for, as quoting’s quickFrame snaps to', () => {
+    const model = { candidateDirections: [side, up], tiltDirections: [tilted] }
+    expect(frameDirections(model)).toEqual([side, up, tilted])
+    expect(frameDirections({ candidateDirections: [side, up] })).toEqual([side, up])
   })
 })
 
@@ -88,6 +89,38 @@ describe('liveStaged', () => {
   it('lets go of a new frame facing a way the setup now has a frame for', () => {
     const staged: Array<StagedFrame> = [{ kind: 'face', direction: tilt, pick: pick(4) }]
     expect(liveStaged(staged, held, [held])).toEqual([])
+  })
+})
+
+describe('a frame listed while the tilt analysis runs', () => {
+  // A face 0.05° off the tilt direction `tilted`, listed before the tilt analysis lands: by its
+  // own axis, since the part's directions don't hold `tilted` yet.
+  const lean = (0.05 * Math.PI) / 180
+  const raw = { x: 0, y: Math.sin(Math.PI / 6 + lean), z: Math.cos(Math.PI / 6 + lean) }
+  const before = frameDirections({ candidateDirections: [side, up] })
+  const after = frameDirections({ candidateDirections: [side, up], tiltDirections: [tilted] })
+  const listed = matchDirection(before, raw).direction
+  const staged: Array<StagedFrame> = [
+    { kind: 'face', direction: listed, pick: pick(4) },
+    { kind: 'face', direction: matchDirection(before, tilted).direction, pick: pick(5) },
+  ]
+
+  it('faces the tilt direction once it lands, not a near copy analyzed apart', () => {
+    expect(listed).not.toEqual(tilted)
+    // Listed again, against the directions the tilt brought: both faces are its one frame.
+    expect(liveStaged(staged, held, [held], after)).toEqual([
+      { kind: 'face', direction: tilted, pick: pick(4) },
+    ])
+    // Until then, as listed.
+    expect(liveStaged(staged, held, [held], before)).toEqual(staged)
+  })
+
+  it('holds Confirm until the tilt lands, saying why', () => {
+    const footer = addFramesFooter(staged)
+    expect(heldForTilt(footer, true)).toEqual({ ...footer, live: false, tip: TILT_PENDING })
+    expect(heldForTilt(footer, false)).toEqual(footer)
+    // Nothing listed: its own reason stands.
+    expect(heldForTilt(addFramesFooter([]), true)).toEqual(addFramesFooter([]))
   })
 })
 
@@ -153,7 +186,7 @@ describe('quickFrameStep', () => {
       setup: a,
       region: 3,
       faceAxis: direction ? { kind: 'plane', direction } : null,
-      directions: inputs.model.candidateDirections,
+      directions: frameDirections(inputs.model),
       staged,
       setups: draft.setups,
       joinableAfter: (listed) => {
@@ -177,11 +210,15 @@ describe('quickFrameStep', () => {
     expect(click(null)).toEqual({ kind: 'refuse', words: NO_FACE_AXIS })
   })
 
-  it('refuses a face facing no direction analyzed, in Add setup’s words', () => {
-    expect(click({ x: 0, y: Math.SQRT1_2, z: Math.SQRT1_2 })).toEqual({
-      kind: 'refuse',
-      words: NOT_ANALYZED,
-    })
+  it('lists a frame facing no direction analyzed yet by the face’s own axis, within the tilt', () => {
+    const axis = { x: 0, y: Math.SQRT1_2, z: Math.SQRT1_2 }
+    const step = click(axis)
+    const [frame] = step.kind === 'stage' ? step.frames : []
+    expect(frame).toMatchObject({ kind: 'face', pick: { ...sidePick, axis } })
+    const way = frame?.kind === 'face' ? frame.direction : null
+    expect([way?.x, way?.y, way?.z].map((each) => each?.toFixed(9))).toEqual(
+      [0, Math.SQRT1_2, Math.SQRT1_2].map((each) => each.toFixed(9)),
+    )
   })
 
   it('shows what was clicked where the setup has that frame, and lists nothing', () => {
@@ -215,10 +252,40 @@ describe('quickFrameStep', () => {
     })
   })
 
+  describe('stagedReachFrames', () => {
+    // A face listed facing the side, `b` listed to move in, Frame 2 (`tilt`) listed to go, and a
+    // face facing `up`, which `a` has as Frame 1.
+    const listed: Array<StagedFrame> = [
+      { kind: 'face', direction: side, pick: sidePick },
+      { kind: 'setup', setupId: 'b' },
+      { kind: 'drop', direction: tilt },
+      { kind: 'face', direction: up, pick: sidePick },
+    ]
+
+    it('draws each new frame listed, named as it will be once added, else "New frame"', () => {
+      const after = play(draft, ...stagedActions(listed.slice(0, 2), 'a')).setups.find(
+        (each) => each.id === 'a',
+      )
+      expect(stagedReachFrames(a, listed, draft.setups, after)).toEqual([
+        { id: JSON.stringify(side), name: 'Frame 3', direction: side },
+        { id: 'b', name: 'Frame 4', direction: back },
+      ])
+      expect(
+        stagedReachFrames(a, listed, draft.setups, undefined).map((each) => each.name),
+      ).toEqual(['New frame', 'New frame'])
+    })
+
+    it('draws the setup shown from Move Setups to Frames as if listed, once', () => {
+      const faces = listed.slice(0, 1)
+      expect(reachListed(faces, null)).toBe(faces)
+      expect(reachListed(faces, 'b')).toEqual([...faces, { kind: 'setup', setupId: 'b' }])
+      expect(reachListed(listed, 'b')).toBe(listed)
+    })
+  })
+
   it('refuses a frame past the machine’s tilt, as Confirm would', () => {
     const step = click(down)
     expect(step.kind).toBe('refuse')
-    expect(step.kind === 'refuse' && step.words).not.toBe(NOT_ANALYZED)
     expect(step.kind === 'refuse' && step.words).toMatch(/tilt/i)
   })
 })
@@ -247,7 +314,7 @@ describe('addFramesFooter', () => {
 
 describe('hoverLit', () => {
   // A 3+2 setup held up, reaching 30° each way; a pocket read from up on faces 3 to 5, a hole read
-  // from 30° off on face 7. One reading each, as the add-in reads a face with no tilt analysis.
+  // from 30° off on face 7. One reading each, as a part read for no tilt gives.
   const reading = (key: string, regions: Array<number>, direction: PlanDirection) => ({
     key,
     regions,

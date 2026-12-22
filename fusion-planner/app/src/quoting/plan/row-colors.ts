@@ -228,6 +228,52 @@ interface ResultSetup {
   orientations: ReadonlyArray<{ direction: PlanDirection }>
 }
 
+/**
+ * The setups the rows' colours are read from in Review Plan, in tree order: the saved ones the
+ * Results tree lists (`listed`; none where the plan is not of them) — each 3+2 setup with the ways
+ * Toolpath tilted it to (`tilted`), coloured after every stated row — then each setup Toolpath added
+ * (`added`), held along its first direction.
+ */
+export const reviewRowSetups = (
+  saved: ReadonlyArray<DraftSetup>,
+  listed: ReadonlySet<string>,
+  resultSetups: ReadonlyArray<ResultSetup>,
+): Array<RowSetup> => {
+  const stated = saved.flatMap((setup): Array<RowSetup> => {
+    if (!listed.has(setup.id)) {
+      return []
+    }
+    const own = rowSetupFrom(setup)
+    const tilted = resultSetups
+      .filter((each) => each.fromSetup === setup.id)
+      .flatMap((each) => each.orientations.map((orientation) => orientation.direction))
+      .filter(
+        (direction, at, all) =>
+          !own.frames.some((frame) => sameDirection(frame, direction)) &&
+          all.findIndex((each) => sameDirection(each, direction)) === at,
+      )
+    return [setup.process === '3+2' ? { ...own, tilted } : own]
+  })
+  const added = resultSetups.flatMap((setup): Array<RowSetup> => {
+    const first = setup.orientations[0]
+    return setup.fromSetup === null && first
+      ? [
+          {
+            id: setup.id,
+            process: setup.process,
+            direction: first.direction,
+            added: true,
+            frames:
+              setup.process === '3+2'
+                ? setup.orientations.map((orientation) => orientation.direction)
+                : [],
+          },
+        ]
+      : []
+  })
+  return [...stated, ...added]
+}
+
 /** Every colour the page reads, by one rule: a row's, a direction's where no row states it. */
 export interface RowColorReader {
   /** The setup a row's colour is read in, by its id or — in Review Plan — Toolpath's setup's. */

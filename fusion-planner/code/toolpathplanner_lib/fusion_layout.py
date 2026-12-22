@@ -1,12 +1,16 @@
-"""How the palette's folders come into Fusion one to one, apart from Fusion: which of the export's
-setups a 3+1 or 3+2 folder holds as one Fusion setup, which operations of that setup go into each
-of its tilts' Fusion folders, and which name each made setup takes.
+"""How the palette's folders come into Fusion one to one, apart from Fusion: the name each of the
+plan's setups takes, and which of a 3+2 setup's operations go into each of its frames' Fusion
+folders.
 
-The palette sends a layout (`app/src/planner/holds.ts`): the folder each of the plan's first
-setups is stated by (`setupNames`), and each held folder (`holds`: the plan setups it holds, their
-directions, its own, its name, and a Fusion folder name per member, None for its own direction).
-Toolpath keeps stated setups first and in order, which this checks by direction before trusting a
-place: a folder whose setups aren't where the layout says is loaded as Toolpath's setups are.
+Toolpath plans a 3+2 setup as one setup (Engine API 1.53: its machine sent with `maxTiltDeg`), each
+pass's tool pointing from one of its frames: the export's tool frame for the pass
+(`plan.action_frame`), which the importer tool-orients the pass's operations in. The palette sends a
+layout (`app/src/planner/holds.ts` `fusionLayoutOf`): each of the plan's setups planned from one of
+the draft's, by its place in the export (`setup`), its direction, its name, and a 3+2 setup's
+frames but its own direction's (`folders`: each a name and a direction), named as Review lists
+them. A pass goes into the folder of the frame its tool points from; one from the setup's own
+direction, or a direction no frame faces, stays in the setup. A setup is laid out only where the
+export's setup at that place faces the way the layout says.
 """
 
 from __future__ import annotations
@@ -23,47 +27,55 @@ def _direction(setup: Json) -> Optional[list]:
     return wcs.get('z_axis')
 
 
+def _axis(value: Any) -> bool:
+    return isinstance(value, list) and len(value) == 3 and all(
+        isinstance(c, (int, float)) and not isinstance(c, bool) for c in value
+    )
+
+
 def _at(setups: list, index: Any, direction: Any) -> bool:
     """Whether the export's setup `index` is a milling setup facing `direction`."""
     if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(setups):
         return False
     setup = setups[index]
     z = _direction(setup)
-    return plan.is_milling(setup) and z is not None and direction is not None and plan.same_axis(z, direction)
+    return plan.is_milling(setup) and z is not None and _axis(direction) and plan.same_axis(z, direction)
 
 
-def holds_for(layout: Optional[Json], setups: list) -> tuple[list, list]:
-    """The layout's held folders the export bears out, each `{setups, direction, name, folders}`,
-    and a note for each it doesn't: one of its setups missing, turned, or facing elsewhere."""
-    holds, notes = [], []
-    for hold in (layout or {}).get('holds') or []:
-        members = hold.get('setups') or []
-        directions = hold.get('directions') or []
-        if len(members) < 2 or len(directions) != len(members) or not all(
-            _at(setups, i, d) for i, d in zip(members, directions)
-        ):
-            notes.append(f"{hold.get('name', 'A 3+2 folder')} is loaded as a setup per direction: "
-                         "Toolpath's plan doesn't have its setups where it stated them")
+def setups_for(layout: Optional[Json], setups: list) -> tuple[dict, list]:
+    """The layout's setups the export bears out, by their place in the export, each `{name,
+    folders}`; and a note for each 3+2 setup it doesn't, whose frames then load in no folders."""
+    laid, notes = {}, []
+    for each in (layout or {}).get('setups') or []:
+        name = each.get('name')
+        folders = [
+            {'name': f['name'], 'direction': list(f['direction'])}
+            for f in each.get('folders') or []
+            if isinstance(f, dict) and isinstance(f.get('name'), str) and f['name'] and _axis(f.get('direction'))
+        ]
+        if not isinstance(name, str) or not name or not _at(setups, each.get('setup'), each.get('direction')):
+            if folders:
+                notes.append(f"{name or 'A 3+2 setup'} is loaded with its frames' operations in no folders: "
+                             "Toolpath's plan doesn't have it where it was stated")
             continue
-        holds.append({
-            'setups': list(members),
-            'direction': list(hold['direction']),
-            'name': hold['name'],
-            'folders': list(hold.get('folders') or [None] * len(members)),
-        })
-    return holds, notes
+        laid[each['setup']] = {'name': name, 'folders': folders}
+    return laid, notes
 
 
-def setup_names(layout: Optional[Json], setups: list) -> dict:
-    """The name each of the export's setups takes from the folder it was stated by, by index: only
-    where it faces that folder's way (`directions` of the layout's holds aside, a stated setup's
-    direction is checked against the plan by the setup's own)."""
-    names = (layout or {}).get('setupNames') or []
-    directions = (layout or {}).get('setupDirections') or []
-    return {
-        i: name for i, (name, d) in enumerate(zip(names, directions))
-        if isinstance(name, str) and name and _at(setups, i, d)
-    }
+def folder_of(direction: list, folders: list) -> Optional[str]:
+    """The folder a pass whose tool points from `direction` goes in: the frame's facing that way,
+    or None for one no folder faces (the setup's own direction)."""
+    return next((f['name'] for f in folders if plan.same_axis(f['direction'], direction)), None)
+
+
+def pass_folders(job: Json, index: int, folders: list) -> list:
+    """The folder each pass of the export's setup `index` goes in, in the order the importer makes
+    them: by the direction its tool points from (`plan.action_frame`)."""
+    return [
+        folder_of(plan.action_frame(job, action)['z_axis'], folders)
+        for action in job['actions']
+        if action['setup'] == index
+    ]
 
 
 def is_heading(row: Json) -> bool:
@@ -71,17 +83,17 @@ def is_heading(row: Json) -> bool:
     return row.get('kind') is None
 
 
-def member_slices(rows: list) -> list[tuple[int, int]]:
-    """Where each held member's operations stand among its Fusion setup's, `(start, end)`, from its
-    summary rows in order: the notes heading the members come first, every member's, then each
-    member's passes' operations in turn, one per operation row (a note in the place of one Fusion
-    would not make included)."""
-    start = sum(len(row['operations']) for member in rows for row in member if is_heading(row))
-    out = []
-    for member in rows:
-        count = sum(len(row['operations']) for row in member if not is_heading(row))
-        out.append((start, start + count))
-        start += count
+def operation_folders(members: list) -> list:
+    """The folder each operation an import made in one Fusion setup goes in, in the order it made
+    them, from the export setups it filled there (`members`, each its summary rows and its passes'
+    folders, in the export's order): the notes heading them come first, every member's, in no
+    folder; then each member's passes' operations in turn, one per operation row (a note in the
+    place of one Fusion would not make included), each in its pass's folder."""
+    out = [None for rows, _ in members for row in rows if is_heading(row) for _ in row['operations']]
+    for rows, folders in members:
+        passes = [row for row in rows if not is_heading(row)]
+        for row, folder in zip(passes, folders):
+            out += [folder] * len(row['operations'])
     return out
 
 

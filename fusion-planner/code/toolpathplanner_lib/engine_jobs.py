@@ -20,6 +20,7 @@ from typing import Any, Callable, Optional
 
 from .engine.api import ApiError, JobFailed
 from .part_cache import PartCache
+from .tp_import import plan
 
 Json = Any
 Progress = Callable[[str, Optional[float]], None]
@@ -68,7 +69,7 @@ STALE_WORDS = ('Toolpath was updated since this part was analyzed. '
 
 
 def report_ready(cache: PartCache) -> bool:
-    if not (cache.has(PartCache.REPORT) and cache.has(PartCache.MESH) and cache.has(PartCache.ENGINE)):
+    if not (cache.has(PartCache.REPORT) and cache.has(cache.mesh()) and cache.has(PartCache.ENGINE)):
         return False
     return not (cache.read_json(PartCache.ENGINE) or {}).get(STALE)
 
@@ -112,7 +113,8 @@ def _read_analysis(client: Any, cache: PartCache, part_id: str, job_id: Optional
     url = report.get('meshGlbUrl')
     if not url:
         raise RuntimeError('Toolpath gave no mesh for this part')
-    meshes = [lambda: download(url, cache.path(PartCache.MESH))]
+    mesh = PartCache.mesh_named(report.get('preparationId'))
+    meshes = [lambda: download(url, cache.path(mesh))]
     if report.get('meshStlUrl'):
         # The vibe-kit's region helpers (overlay, face lookup) read the STL.
         meshes.append(lambda: download(report['meshStlUrl'], cache.path('mesh.stl')))
@@ -125,6 +127,10 @@ def _read_analysis(client: Any, cache: PartCache, part_id: str, job_id: Optional
     engine.update({'partId': part_id, 'jobId': job_id, 'preparationId': report.get('preparationId')})
     engine.pop(STALE, None)
     cache.write_json(engine, PartCache.ENGINE)
+    # Another preparation's mesh, its regions numbered otherwise, is read no more.
+    for name in os.listdir(cache.dir):
+        if name != mesh and (name == PartCache.MESH or (name.startswith('mesh-') and name.endswith('.glb'))):
+            os.remove(cache.path(name))
     return report
 
 
@@ -192,22 +198,100 @@ def prepare_part(client: Any, cache: PartCache, download: Download, progress: Pr
     return {'partId': part_id, 'preparationId': report.get('preparationId'), 'cached': False}
 
 
-def add_directions(
-    client: Any, cache: PartCache, directions: list, download: Download, progress: Progress = _no_progress,
-) -> Json:
-    """Analyze the part from more directions (unit `{x,y,z}`). Billed, and kept on the part for
-    good. The preparation, and so region numbers, may change: the palette must re-read."""
+# A part's further analyses (`add_directions`, `add_tilt`), one at a time, by part key: each is kept
+# on the Engine's part, and the analysis after reads it too, so the report written last holds both.
+# Two at once could each miss the other's, and the one ending last would leave its report without
+# it.
+_analyses_lock = threading.Lock()
+_analyses: dict[str, threading.Lock] = {}
+
+
+def _one_analysis(cache: PartCache) -> threading.Lock:
+    """The lock a part's further analyses take turns on."""
+    with _analyses_lock:
+        return _analyses.setdefault(cache.key, threading.Lock())
+
+
+def _engine_part(cache: PartCache) -> str:
+    """The part's id at the Engine, once it has been sent there."""
     engine = cache.read_json(PartCache.ENGINE)
     if not engine or not engine.get('partId'):
         raise RuntimeError('This part has not been sent to Toolpath yet')
-    progress('Analyzing the new direction', None)
-    queued = client.analyze(
-        engine['partId'], feature_details=True, idempotency_key=str(uuid.uuid4()), directions=directions,
-    )
-    job = client.wait_for_job(queued['jobId'], _waiter(progress, 'Analyzing the new direction'))
-    report = _read_analysis(client, cache, engine['partId'], job.get('id') or queued['jobId'], download)
+    return engine['partId']
+
+
+def _analyze_again(
+    client: Any, cache: PartCache, part_id: str, stage: str, download: Download, progress: Progress, **asked: Any,
+) -> Json:
+    """Analyze the sent part again with what is `asked` of it (`directions`, `max_tilt_deg`), shown
+    as `stage`, then read its report and datasheets. Answers the report."""
+    progress(stage, None)
+    queued = client.analyze(part_id, feature_details=True, idempotency_key=str(uuid.uuid4()), **asked)
+    job = client.wait_for_job(queued['jobId'], _waiter(progress, stage))
+    report = _read_analysis(client, cache, part_id, job.get('id') or queued['jobId'], download)
     with_sheets(client, cache, progress)
-    return {'partId': engine['partId'], 'preparationId': report.get('preparationId')}
+    return report
+
+
+def add_directions(
+    client: Any, cache: PartCache, directions: list, download: Download, progress: Progress = _no_progress,
+) -> Json:
+    """Analyze the part from more directions (unit `{x,y,z}`): a setup or frame's that Toolpath has
+    not analyzed. Billed, and kept on the part for good. The preparation, and so region numbers,
+    may change: the palette must re-read. Run after any other analysis of the part's in progress;
+    one the cached report lists analyzed already (an earlier ask's) is not asked for again, and
+    with none left nothing is analyzed."""
+    with _one_analysis(cache):
+        part_id = _engine_part(cache)
+        report = cache.read_json(PartCache.REPORT) or {}
+        listed = [_axis_of(each) for each in report.get('candidateDirections') or []]
+        new = [d for d in directions if not any(plan.same_axis(_axis_of(d), each) for each in listed)]
+        if new:
+            report = _analyze_again(client, cache, part_id, DIRECTING, download, progress, directions=new)
+        return {'partId': part_id, 'preparationId': report.get('preparationId')}
+
+
+def _axis_of(direction: Json) -> list:
+    """A direction `{x, y, z}` as the importer's axes are, `[x, y, z]`."""
+    return [direction['x'], direction['y'], direction['z']]
+
+
+# The directions analysis's stage, as the palette shows it.
+DIRECTING = 'Analyzing the new direction'
+
+
+def tilt_covers(report: Json, max_tilt_deg: float) -> bool:
+    """Whether a report was read for a machine tilting `max_tilt_deg` or more (its `maxTiltDeg`):
+    one read for a larger tilt lists every tilt direction a smaller one needs (quoting's
+    `tiltCovers`)."""
+    tilt = (report or {}).get('maxTiltDeg')
+    return isinstance(tilt, (int, float)) and tilt > 0 and tilt >= max_tilt_deg
+
+
+def add_tilt(
+    client: Any, cache: PartCache, max_tilt_deg: float, download: Download, progress: Progress = _no_progress,
+) -> Json:
+    """Analyze the part for a machine tilting `max_tilt_deg`: its report then lists the directions
+    such a machine tilts to from the part's own (`tiltDirections`) and their features, which a 3+2
+    setup's frames can face and state. Billed, as any analysis, and kept on the part: every later
+    analysis reads them too. A report read for that tilt or more already answers with no analysis
+    (`covered`). Tilt directions are not added directions, and the regions are numbered as before
+    (the `preparationId` is the same), so the palette's draft stands; it reads the report again.
+
+    Returns `{partId, preparationId, maxTiltDeg, covered}`, `maxTiltDeg` the tilt the report is now
+    read for. Run after any other analysis of the part's in progress."""
+    with _one_analysis(cache):
+        part_id = _engine_part(cache)
+        report = cache.read_json(PartCache.REPORT) or {}
+        covered = tilt_covers(report, max_tilt_deg)
+        if not covered:
+            report = _analyze_again(client, cache, part_id, TILTING, download, progress, max_tilt_deg=max_tilt_deg)
+        return {'partId': part_id, 'preparationId': report.get('preparationId'),
+                'maxTiltDeg': report.get('maxTiltDeg'), 'covered': covered}
+
+
+# The tilt analysis's stage, as the palette shows it.
+TILTING = 'Analyzing the part at its tilt'
 
 
 # Confirm plan's stages: its plan, then its toolpaths. The Engine serves the plan as soon as it is
