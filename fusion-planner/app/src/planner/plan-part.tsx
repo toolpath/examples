@@ -147,7 +147,7 @@ import {
 import { ViewModeToggle } from '../quoting/plan/view-mode-toggle'
 import { UNANALYZED_ARROW_COLOR } from '../quoting/viewer/plan-arrows'
 import { DEFAULT_MACHINE } from './engine-defaults'
-import { frameWayOf, NOT_ANALYZED } from './frame-way'
+import { frameWayOf, liveStaged, NOT_ANALYZED } from './frame-way'
 import type { PartInputs } from './part-inputs'
 import { addFolderBlocked } from './settings'
 import { LEFT_COLUMN } from './left-column'
@@ -685,9 +685,14 @@ export const PlanPart: FC<PlanPartProps> = ({
     openAt.setup.process === '3+2'
       ? openAt.setup
       : null
-  /** The frames staged on the open 3+2 setup's card; none elsewhere. */
+  /**
+   * The frames staged on the open 3+2 setup's card that still stand on the draft (`liveStaged`): one
+   * the draft lost under the list (an undo, a row removed) is let go. None elsewhere.
+   */
   const framesStaged =
-    quickFramesSetup && stagedFrames.setupId === quickFramesSetup.id ? stagedFrames.frames : []
+    quickFramesSetup && stagedFrames.setupId === quickFramesSetup.id
+      ? liveStaged(stagedFrames.frames, quickFramesSetup, draft.setups)
+      : []
   /** A staged frame's key on Add frames' list: its direction, or the setup it moves in. */
   const stagedKey = (frame: StagedFrame): string =>
     frame.kind === 'setup' ? frame.setupId : JSON.stringify(frame.direction)
