@@ -165,10 +165,10 @@ class NativeFrames(unittest.TestCase):
         self.body = box(self.design.rootComponent, *BLOCK_CM)
         self.job = export_of(self, self.body)
 
-    def lay_out(self, summary, kept=(), before=None):
+    def lay_out(self, summary, stated=(), before=None):
         laid, notes = fusion_layout.setups_for(LAYOUT, self.job.job["setups"])
         self.assertEqual(notes, [])
-        return fusion_part._lay_out(self.design, self.job.job, summary, laid, list(kept), before or {})
+        return fusion_part._lay_out(self.design, self.job.job, summary, laid, list(stated), before or {})
 
     def test_a_3_plus_2_setup_is_one_setup_named_for_the_plans_its_frame_a_folder(self):
         summary = fusion.populate(self.body, self.job, generate=False, delete_made=True)
@@ -201,7 +201,7 @@ class NativeFrames(unittest.TestCase):
         statement = fusion.setup_statement(mine, self.body)
         stated = [{"planned": statement["direction"], "name": mine.name, "wcs": statement["wcs"], "setup": mine}]
         summary = fusion.populate(self.body, job, generate=False, stated=stated)
-        made = self.lay_out(summary, kept=[mine], before=before)
+        made = self.lay_out(summary, stated=stated, before=before)
         fusion_part._mark_generated([mine], before, plan_id)
         return made
 
@@ -211,7 +211,7 @@ class NativeFrames(unittest.TestCase):
         statement = fusion.setup_statement(mine, self.body)
         stated = [{"planned": statement["direction"], "name": mine.name, "wcs": statement["wcs"], "setup": mine}]
         summary = fusion.populate(self.body, self.job, generate=False, stated=stated)
-        made = self.lay_out(summary, kept=[mine], before={mine.operationId: set()})
+        made = self.lay_out(summary, stated=stated, before={mine.operationId: set()})
         self.assertEqual(setups.count, 1)
         self.assertEqual(mine.name, "Op1")
         self.assertEqual(browser(mine), ["manual", "face", ("Frame 2", ["face"]), "face"])

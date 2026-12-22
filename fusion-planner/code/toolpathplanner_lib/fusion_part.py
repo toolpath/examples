@@ -280,6 +280,15 @@ def _drop_previews(design: Any) -> int:
     return gone
 
 
+def _users_setup(stated: list, spec: Json, name: Optional[str]) -> Optional[Any]:
+    """The user's setup the importer filled with the export's setup `spec`: the one stated for its
+    direction (`fusion.stated_for`, as the importer places it), where its summary row names it
+    (`name`), not one it went elsewhere than. By the setup itself, as two of the user's can share a
+    name."""
+    setup = (fusion.stated_for(stated, spec['direction']) or {}).get('setup')
+    return setup if setup is not None and setup.name == name else None
+
+
 def _made_setup(design: Any, name: str) -> Optional[Any]:
     """The setup an import made of `name` (the importer names each in its summary)."""
     cam = fusion.cam_of(design)
@@ -316,22 +325,22 @@ def _into_folders(setup: Any, ops: list, folders: list) -> None:
         item.moveAfter(before)
 
 
-def _lay_out(design: Any, job: Json, summary: list, laid: dict, kept: list, before: dict) -> list:
+def _lay_out(design: Any, job: Json, summary: list, laid: dict, stated: list, before: dict) -> list:
     """Make the import's setups the palette's folders one to one: each setup it made named for the
     plan's setup (`laid`, by place in the export), and each 3+2 setup's operations in a Fusion
     folder per frame, those of its own direction in the setup (`fusion_layout`), in a setup it made
-    or one of the user's `kept` (whose operations from before the load, `before` by setup id, stay
-    as they were). A summary row names the setup it went into as it is named now. Answers the
-    setups the import made, and the operations it made in the user's, to generate."""
+    or one of the user's (`stated`, as the importer was given them; their operations from before the
+    load, `before` by setup id, stay as they were). A summary row names the setup it went into as it
+    is named now. Answers the setups the import made, and the operations it made in the user's, to
+    generate."""
     milling = [i for i, s in enumerate(job['setups']) if plan.is_milling(s)]
     # The summary: lathe setups' rows first, then one per milling setup in the export's order.
     rows = dict(zip(milling, summary[len(summary) - len(milling):]))
-    mine = {setup.name: setup for setup in reversed(kept)}
     # Each Fusion setup the import filled, in the export's order, and its export setups there.
     filled: dict = {}
     for index, row in rows.items():
         name = row.get('fusion_setup')
-        setup = mine.get(name) or (_made_setup(design, name) if name else None)
+        setup = _users_setup(stated, job['setups'][index], name) or (_made_setup(design, name) if name else None)
         if setup is None:
             continue
         entry = filled.setdefault(setup.operationId, {'setup': setup, 'members': []})
@@ -429,7 +438,7 @@ def load_cam(
     )
     _drop_previews(design)
     stage('Folders and names')
-    made = _lay_out(design, job.job, summary, laid, kept, before)
+    made = _lay_out(design, job.job, summary, laid, stated, before)
     if made:
         stage('Starting generation')
         fusion.cam_of(design).generateToolpath(fusion.collection(made))

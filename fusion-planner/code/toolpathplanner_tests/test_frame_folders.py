@@ -5,6 +5,7 @@ the user's operations is the new load's too (`fusion_part._clear_generated`, `_i
 
 from __future__ import annotations
 
+import itertools
 import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -44,6 +45,7 @@ class Op:
         self.setup, self.name, self.place = setup, name, setup
         self.attributes = Attributes()
         self.operationId = name
+        self.strategy = 'face'
         self.strategy = 'face'
 
     def moveInto(self, folder):
@@ -89,10 +91,13 @@ class Folders(MockCollection):
         return folder
 
 
+_setup_ids = itertools.count(7)
+
+
 class Setup:
     def __init__(self, name):
         self.name = name
-        self.operationId = 7
+        self.operationId = next(_setup_ids)
         self.ops: list = []
         self.folders = Folders(self)
 
@@ -165,3 +170,21 @@ def test_a_load_folder_holding_the_users_operation_stays_and_is_used_again(fusio
     load(fusion_part, setup, 'p2')
     assert setup.named('Frame 2') == [frame]
     assert [op.name for op in frame.children] == ['my chamfer', 'p2 side']
+
+
+def test_two_of_your_setups_named_alike_each_lay_out_their_own_operations(fusion_part):
+    # The importer fills each export setup's own stated setup (`fusion.stated_for`); its summary
+    # row names it, and both are named "Op1".
+    top, side = Setup('Op1'), Setup('Op1')
+    up, east = [0, 0, 1], [1, 0, 0]
+    stated = [{'planned': up, 'name': 'Op1', 'wcs': None, 'setup': top},
+              {'planned': east, 'name': 'Op1', 'wcs': None, 'setup': side}]
+    job = {'setups': [{'process': 'Milling', 'direction': up}, {'process': 'Milling', 'direction': east}],
+           'actions': []}
+    before = {top.operationId: set(), side.operationId: set()}
+    top.made('top face')
+    side.made('side face')
+    summary = [{'setup': 'Setup 1', 'passes': [], 'fusion_setup': 'Op1'},
+               {'setup': 'Setup 2', 'passes': [], 'fusion_setup': 'Op1'}]
+    made = fusion_part._lay_out(design(), job, summary, {}, stated, before)
+    assert [op.name for op in made] == ['top face', 'side face']
