@@ -1,7 +1,17 @@
-import { type DraftSetup, framesOf, sameDirection } from '@toolpath/plan'
+import {
+  type DraftAction,
+  type DraftSetup,
+  framesOf,
+  sameDirection,
+  SETUP_PROCESSES,
+} from '@toolpath/plan'
 import { describe, expect, it } from 'vitest'
 
+import type { PlanDraft } from '../quoting/plan/plan-draft'
+import { stagedActions, stageFace, stageSetup, tryActions } from '../quoting/plan/quick-frames'
 import { folderNameOf, fusionLayoutOf, statedSetupsOf } from './holds'
+import { emptyDraft } from './local-draft'
+import { partInputsOf } from './part-inputs'
 
 const UP = { x: 0, y: 0, z: 1 }
 const DOWN = { x: 0, y: 0, z: -1 }
@@ -104,6 +114,117 @@ describe('fusionLayoutOf', () => {
     const layout = fusionLayoutOf([op])
     expect(layout.setupDirections).toEqual([[0, 0, 1]])
     expect(layout.holds).toEqual([])
+  })
+})
+
+describe('frames from Add frames, loaded into Fusion', () => {
+  // A part read from straight up and from two ways 30° off it, one a feature each.
+  const BACK = { x: 0, y: 0.5, z: Math.sqrt(3) / 2 }
+  const region = (idx: number) => ({
+    idx,
+    splitOrigin: idx,
+    shapeKind: 'Plane',
+    area: 10,
+    triangleStart: idx * 2,
+    triangleEnd: idx * 2 + 2,
+  })
+  const report = {
+    partId: 'part1',
+    meshPointCount: 8,
+    meshTriangleCount: 6,
+    kernelVersion: '0.39.0',
+    preparationId: 'prep1',
+    regions: [region(0), region(1), region(2)],
+    features: [
+      { featureTag: 'hole1', regionIdxs: [0], featureType: 'hole', machiningDirection: UP },
+      { featureTag: 'hole2', regionIdxs: [1], featureType: 'hole', machiningDirection: TILT },
+      { featureTag: 'slot3', regionIdxs: [2], featureType: 'slot', machiningDirection: BACK },
+    ],
+    candidateDirections: [UP, TILT, BACK],
+    discoveredDirections: [UP, TILT, BACK],
+  }
+  const inputs = partInputsOf(report, null, null)!
+  const play = (draft: PlanDraft, ...actions: Array<DraftAction>): PlanDraft => {
+    const done = tryActions(draft, actions, inputs.rules)
+    if ('refused' in done) throw new Error(JSON.stringify(done.refused))
+    return done.draft
+  }
+  const adopt = (setupId: string, direction: typeof UP, tag: string): DraftAction => ({
+    kind: 'adopt',
+    setupId,
+    direction,
+    pin: [tag],
+    takeOut: [],
+    share: false,
+  })
+  /**
+   * 3+2 setup `a` ("Setup 1") held up, cutting `hole1`; 3 axis setup `b` held `BACK`, cutting
+   * `slot3`. On `a`'s card, a face facing `TILT` clicked and `b` moved in, then Confirm: the staged
+   * actions.
+   */
+  const confirmed = () => {
+    const before = play(
+      emptyDraft(),
+      { kind: 'addSetup', direction: UP, id: 'a' },
+      { kind: 'setProcess', setupId: 'a', process: '3+2', processes: SETUP_PROCESSES },
+      adopt('a', UP, 'hole1'),
+      { kind: 'addSetup', direction: BACK, id: 'b' },
+      adopt('b', BACK, 'slot3'),
+    )
+    const pick = { axis: TILT, from: 'plane' as const, flipped: false, region: 1 }
+    const staged = stageSetup(stageFace([], { direction: TILT, pick }), 'b')
+    return play(before, ...stagedActions(staged, 'a'))
+  }
+
+  it('adds the face’s frame and the moved setup’s as frames of the one 3+2 setup', () => {
+    const after = confirmed()
+    expect(after.setups.map((setup) => setup.id)).toEqual(['a'])
+    expect(framesOf(after.setups[0]!).map((frame) => [frame.name, frame.direction])).toEqual([
+      ['Frame 1', UP],
+      ['Frame 2', TILT],
+      ['Frame 3', BACK],
+    ])
+  })
+
+  it('loads the 3+2 setup as one Fusion setup, a folder per frame named for it, once each frame has features', () => {
+    const after = play(confirmed(), adopt('a', TILT, 'hole2'))
+    expect(fusionLayoutOf(after.setups)).toEqual({
+      setupNames: ['Setup 1', 'Frame 2', 'Frame 3'],
+      setupDirections: [
+        [0, 0, 1],
+        [TILT.x, TILT.y, TILT.z],
+        [BACK.x, BACK.y, BACK.z],
+      ],
+      holds: [
+        {
+          setups: [0, 1, 2],
+          directions: [
+            [0, 0, 1],
+            [TILT.x, TILT.y, TILT.z],
+            [BACK.x, BACK.y, BACK.z],
+          ],
+          direction: [0, 0, 1],
+          name: 'Setup 1',
+          folders: [null, 'Frame 2', 'Frame 3'],
+        },
+      ],
+    })
+  })
+
+  it('leaves out a frame added empty until a feature is added in it, as any empty frame', () => {
+    const layout = fusionLayoutOf(confirmed().setups)
+    expect(layout.holds).toEqual([
+      {
+        setups: [0, 1],
+        directions: [
+          [0, 0, 1],
+          [BACK.x, BACK.y, BACK.z],
+        ],
+        direction: [0, 0, 1],
+        name: 'Setup 1',
+        folders: [null, 'Frame 3'],
+      },
+    ])
   })
 })
 
