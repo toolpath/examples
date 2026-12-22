@@ -64,6 +64,11 @@ export interface LocalDraft {
   unsaved: boolean
   canUndo: boolean
   canRedo: boolean
+  /**
+   * The `coalesce` key of the run of edits Undo now takes back whole; null for none. Any other
+   * edit, an Undo or a Redo ends the run.
+   */
+  editRun: string | null
   editPlan: (
     action: DraftAction | ((draft: PlanDraft) => DraftAction),
     options?: EditOptions,
@@ -283,6 +288,7 @@ export const useLocalDraft = (
       unsaved,
       canUndo: held.session.past.length > 0,
       canRedo: held.session.future.length > 0,
+      editRun: held.session.coalescing?.key ?? null,
       editPlan,
       editInputs,
       editHoleSplits,

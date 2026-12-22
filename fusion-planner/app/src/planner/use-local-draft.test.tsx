@@ -62,4 +62,29 @@ describe('useLocalDraft', () => {
       process: '3axis',
     })
   })
+
+  it('names the run of edits Undo takes back whole, until another edit, an Undo or a Redo ends it', () => {
+    const { result } = renderHook(() => useLocalDraft('part1', null, rules))
+    act(() => {
+      result.current.editPlan({ kind: 'addSetup', direction: UP, id: 's1' })
+    })
+    expect(result.current.editRun).toBeNull()
+    const before = result.current.draft.setups[0]?.viseGrip
+    const settings = { kind: 'setViseGrip', setupId: 's1' } as const
+    act(() => {
+      result.current.editPlan({ ...settings, viseGrip: { min: 4, max: 40 } }, { coalesce: 'card' })
+      result.current.editPlan({ ...settings, viseGrip: { min: 6, max: 60 } }, { coalesce: 'card' })
+    })
+    expect(result.current.draft.setups[0]?.viseGrip).toEqual({ min: 6, max: 60 })
+    expect(result.current.editRun).toBe('card')
+    // One step: Undo takes both back, and ends the run.
+    act(() => result.current.undo())
+    expect(result.current.editRun).toBeNull()
+    expect(result.current.draft.setups[0]?.viseGrip).toEqual(before)
+    act(() => {
+      result.current.editPlan({ ...settings, viseGrip: { min: 4, max: 40 } }, { coalesce: 'card' })
+      result.current.editPlan({ kind: 'addSetup', direction: DOWN, id: 's2' })
+    })
+    expect(result.current.editRun).toBeNull()
+  })
 })
