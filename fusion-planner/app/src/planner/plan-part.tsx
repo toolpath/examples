@@ -2054,13 +2054,14 @@ export const PlanPart: FC<PlanPartProps> = ({
         return false
       }
     }
-    // Each new frame's direction analyzed where Toolpath hasn't yet: its features follow.
-    for (const frame of framesStaged) {
-      const way = frame.kind === 'drop' ? null : stagedDirection(frame, draft.setups)
-      if (way) {
-        directionAsks.analyze(way)
-      }
-    }
+    // The new frames' directions analyzed where Toolpath hasn't yet, in one job: their features
+    // follow.
+    directionAsks.analyze(
+      framesStaged.flatMap((frame) => {
+        const way = frame.kind === 'drop' ? null : stagedDirection(frame, draft.setups)
+        return way ? [way] : []
+      }),
+    )
     clearAddFrames()
     return true
   }
@@ -2308,7 +2309,7 @@ export const PlanPart: FC<PlanPartProps> = ({
     /** Its own direction's analysis; a 3+2 setup's own is not said (`folderStandingOf`). */
     const standing = folderStandingOf(setup, frame)
     const way = frame ? frame.direction : setup.direction
-    const onAnalyze = () => directionAsks.analyze(way)
+    const onAnalyze = () => directionAsks.analyze([way])
     const settings = frame ? (
       <>
         <FrameSettings frame={frame} color={color} />
@@ -2476,7 +2477,7 @@ export const PlanPart: FC<PlanPartProps> = ({
     }
     setOpenId(frameAim ? frameIdOf(frameAim.id, aimMatch.direction) : id)
     // Its direction analyzed where Toolpath hasn't yet: its features follow.
-    directionAsks.analyze(aimMatch.direction)
+    directionAsks.analyze([aimMatch.direction])
   }
   const stopAiming = () => {
     session.discard()

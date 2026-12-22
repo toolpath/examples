@@ -118,8 +118,8 @@ describe('useDirectionAsks', () => {
 
   it('asks nothing for a direction analyzed, or a tilt direction, whose features are in', () => {
     const { result } = hook()
-    act(() => result.current.analyze(UP))
-    act(() => result.current.analyze(TILT))
+    act(() => result.current.analyze([UP]))
+    act(() => result.current.analyze([TILT]))
     expect(addDirections).not.toHaveBeenCalled()
     expect(result.current.standingOf(UP)).toBe('analyzed')
     expect(result.current.standingOf(TILT)).toBe('analyzed')
@@ -128,8 +128,8 @@ describe('useDirectionAsks', () => {
   it('asks once, is analyzing until the report read again lists the direction', async () => {
     const { result, rerender, onAnalyzed } = hook()
     expect(result.current.standingOf(FACE)).toBe('unanalyzed')
-    act(() => result.current.analyze(FACE))
-    act(() => result.current.analyze(FACE))
+    act(() => result.current.analyze([FACE]))
+    act(() => result.current.analyze([FACE]))
     expect(addDirections).toHaveBeenCalledTimes(1)
     expect(addDirections).toHaveBeenCalledWith('k', [FACE])
     expect(result.current.standingOf(FACE)).toBe('analyzing')
@@ -144,23 +144,31 @@ describe('useDirectionAsks', () => {
       tilting: false,
     })
     expect(result.current.standingOf(FACE)).toBe('analyzed')
-    act(() => result.current.analyze(FACE))
+    act(() => result.current.analyze([FACE]))
     expect(addDirections).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks for every new direction of one edit in one job, as Add frames confirms two', () => {
+    const { result } = hook()
+    act(() => result.current.analyze([FACE, ODD, UP]))
+    expect(addDirections).toHaveBeenCalledTimes(1)
+    expect(addDirections).toHaveBeenCalledWith('k', [FACE, ODD])
+    expect(result.current.standingOf(ODD)).toBe('analyzing')
   })
 
   it('asks for a direction Toolpath never detected, a face’s own axis', () => {
     const { result } = hook()
     expect(result.current.standingOf(ODD)).toBe('unanalyzed')
-    act(() => result.current.analyze(ODD))
+    act(() => result.current.analyze([ODD]))
     expect(addDirections).toHaveBeenCalledWith('k', [ODD])
     expect(result.current.standingOf(ODD)).toBe('analyzing')
   })
 
   it('sends what is asked while a job is out together once it ends', async () => {
     const { result } = hook()
-    act(() => result.current.analyze(FACE))
-    act(() => result.current.analyze(ODD))
-    act(() => result.current.analyze({ ...ODD, x: 1e-9 }))
+    act(() => result.current.analyze([FACE]))
+    act(() => result.current.analyze([ODD]))
+    act(() => result.current.analyze([{ ...ODD, x: 1e-9 }]))
     expect(addDirections).toHaveBeenCalledTimes(1)
     expect(result.current.standingOf(ODD)).toBe('analyzing')
     await send(event({ state: 'done', result: { files } }))
@@ -170,12 +178,12 @@ describe('useDirectionAsks', () => {
 
   it('fails, saying why, and asks again only by Retry', async () => {
     const { result, refuse } = hook()
-    act(() => result.current.analyze(FACE))
+    act(() => result.current.analyze([FACE]))
     await send(event({ state: 'failed', error: 'Toolpath is busy' }))
     expect(refuse).toHaveBeenCalledWith('Toolpath is busy')
     expect(result.current.standingOf(FACE)).toBe('failed')
     expect(result.current.refusalOf(FACE)).toBe('Toolpath is busy')
-    act(() => result.current.analyze(FACE))
+    act(() => result.current.analyze([FACE]))
     expect(addDirections).toHaveBeenCalledTimes(1)
     act(() => result.current.retry(FACE))
     expect(addDirections).toHaveBeenCalledTimes(2)
@@ -185,7 +193,7 @@ describe('useDirectionAsks', () => {
 
   it('fails where the report read again still doesn’t list the direction', async () => {
     const { result, rerender } = hook()
-    act(() => result.current.analyze(FACE))
+    act(() => result.current.analyze([FACE]))
     await send(event({ state: 'done', result: { files } }))
     rerender({
       report: AFTER,
@@ -199,8 +207,8 @@ describe('useDirectionAsks', () => {
   it('waits while the tilt analysis runs, and asks only what the tilt didn’t bring', () => {
     // FACE and ODD asked while the tilt is out; the tilt brings ODD as one of its directions.
     const { result, rerender } = hook(undefined, true)
-    act(() => result.current.analyze(FACE))
-    act(() => result.current.analyze(ODD))
+    act(() => result.current.analyze([FACE]))
+    act(() => result.current.analyze([ODD]))
     expect(addDirections).not.toHaveBeenCalled()
     expect(result.current.standingOf(FACE)).toBe('analyzing')
     rerender({
@@ -218,7 +226,7 @@ describe('useDirectionAsks', () => {
     const { result, refuse } = hook()
     // 0.05° off FACE, which Toolpath detected.
     const near = { x: -0.032195722584912004, y: -0.9950982831201892, z: 0.0944 }
-    act(() => result.current.analyze(near))
+    act(() => result.current.analyze([near]))
     expect(addDirections).not.toHaveBeenCalled()
     expect(refuse).toHaveBeenCalledWith(NEAR_KNOWN)
     expect(result.current.standingOf(near)).toBe('failed')
@@ -228,7 +236,7 @@ describe('useDirectionAsks', () => {
   it('hears only the job it started: another of the part’s, ending first, is not its own', async () => {
     addDirections.mockReturnValueOnce(Promise.resolve({ job: 'd2' }))
     const { result, onAnalyzed } = hook()
-    act(() => result.current.analyze(FACE))
+    act(() => result.current.analyze([FACE]))
     // A job from before, as one left running when the palette was opened again.
     await send(event({ job: 'd1', state: 'done', result: { files } }))
     expect(onAnalyzed).not.toHaveBeenCalled()
@@ -240,7 +248,7 @@ describe('useDirectionAsks', () => {
   it('hears only its own part’s directions job, and only while it is out', async () => {
     const { result, onAnalyzed } = hook()
     await send(event({ state: 'done', result: { files } }))
-    act(() => result.current.analyze(FACE))
+    act(() => result.current.analyze([FACE]))
     await send(event({ key: 'other', state: 'done', result: { files } }))
     await send(event({ kind: 'tilt', state: 'done', result: { files } }))
     expect(onAnalyzed).not.toHaveBeenCalled()

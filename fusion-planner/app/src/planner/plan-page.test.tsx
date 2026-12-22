@@ -133,7 +133,7 @@ describe('PlanPage', () => {
       </UnitsProvider>,
     )
     expect(screen.getByText('Plan Part')).toBeTruthy()
-    act(() => planPart!.analyses.directions.analyze(SIDE))
+    act(() => planPart!.analyses.directions.analyze([SIDE]))
     expect(addDirections).toHaveBeenCalledWith('k', [SIDE])
     act(() => screen.getByRole('tab', { name: /Settings/ }).click())
     expect(screen.queryByText('Plan Part')).toBeNull()

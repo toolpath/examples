@@ -76,10 +76,11 @@ export const NEAR_KNOWN = 'Toolpath already has that direction: use its own, exa
 
 export interface DirectionAsks {
   /**
-   * Have Toolpath analyze a direction a setup or frame now faces, where it is neither analyzed nor
-   * asked for already: its features follow. A failed one waits for `retry`.
+   * Have Toolpath analyze the directions one edit's setups or frames now face, each where it is
+   * neither analyzed nor asked for already, together in one job: their features follow. A failed
+   * one waits for `retry`.
    */
-  analyze: (direction: PlanDirection) => void
+  analyze: (directions: ReadonlyArray<PlanDirection>) => void
   /** Ask again for a direction that failed. */
   retry: (direction: PlanDirection) => void
   /** Where a direction stands (`askStanding`). */
@@ -197,32 +198,36 @@ export const useDirectionAsks = ({
 
   const standingOf = (direction: PlanDirection) =>
     askStanding(analysisOf(direction), asked[directionKey(direction)], report)
-  const ask = (direction: PlanDirection) => {
-    if (refusedNear(direction)) {
+  /** Ask for `ways`, one edit's, in one job: at once, or once the job out and the tilt are in. */
+  const ask = (ways: ReadonlyArray<PlanDirection>) => {
+    const asking = ways.filter((way) => !refusedNear(way))
+    if (asking.length === 0) {
       return
     }
     if (job.out() === null && !tilting) {
-      send([direction])
+      send(asking)
       return
     }
-    queued.current = [...queued.current, direction]
-    mark([direction], { state: 'queued' })
+    queued.current = [...queued.current, ...asking]
+    mark(asking, { state: 'queued' })
   }
   return {
-    analyze: (direction) => {
-      const standing = askStanding(
-        analysisOf(direction),
-        askedNow.current[directionKey(direction)],
-        job.now.current,
+    analyze: (directions) => {
+      const ways = directions.filter(
+        (direction, at) =>
+          directions.findIndex((other) => directionKey(other) === directionKey(direction)) === at &&
+          askStanding(
+            analysisOf(direction),
+            askedNow.current[directionKey(direction)],
+            job.now.current,
+          ) === 'unanalyzed',
       )
-      if (standing === 'unanalyzed') {
-        ask(direction)
-      }
+      ask(ways)
     },
     retry: (direction) => {
       const was = askedNow.current[directionKey(direction)]
       if (was?.state === 'failed' || was?.state === 'done') {
-        ask(direction)
+        ask([direction])
       }
     },
     standingOf,
