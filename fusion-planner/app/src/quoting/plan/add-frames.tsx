@@ -4,7 +4,6 @@ import {
   MinusCircleIcon,
   PencilSimpleIcon,
   PlusCircleIcon,
-  PlusIcon,
   XIcon,
 } from '@phosphor-icons/react'
 import { Button, cn, IconButton, Tooltip } from '@toolpath/ui'
@@ -36,8 +35,6 @@ export interface AddFramesView {
     name: string
     /** What it was staged from: "Region 31", "19 features from Setup 1". */
     from: string
-    /** A setup moved in, its features with it: Edit (pencil), as a frame it has; else Add features. */
-    moved: boolean
     /** Its line's colour on the part. */
     color: string | undefined
     /** Its line standing out on the part. */
@@ -61,7 +58,7 @@ export interface AddFramesView {
   onLight: (regions: Array<number>) => void
   /** A staged frame off the list. */
   onRemove: (key: string) => void
-  /** Add features / Edit: the list confirmed, then that frame opened. */
+  /** A frame it has: Edit. Not a listed one's: the list is added by Confirm alone. */
   onOpen: (key: string) => void
   /** A frame it has listed to go, or kept. */
   onDrop: (key: string) => void
@@ -202,7 +199,7 @@ export const AddFrames: FC<AddFramesProps> = ({ view }) => (
         <ul aria-label="Frames to add" className="flex flex-col gap-1">
           {view.rows.map((row) => (
             <li key={row.key} data-op="add">
-              {/* One row a frame: its name, what it came from, Add features and ✕. */}
+              {/* One row a frame: its name, what it came from, and ✕. */}
               <div className="flex items-center gap-2">
                 <PlusCircleIcon
                   weight="fill"
@@ -227,16 +224,6 @@ export const AddFrames: FC<AddFramesProps> = ({ view }) => (
                   <span className="font-semibold">{row.name}</span>
                   <span className="text-gray-400 dark:text-zinc-400"> · {row.from}</span>
                 </button>
-                <Tooltip tip={row.moved ? `Edit ${row.name}` : `Add features to ${row.name}`}>
-                  <IconButton
-                    aria-label={row.moved ? `Edit ${row.name}` : `Add features to ${row.name}`}
-                    variant="muted"
-                    size="sm"
-                    onClick={() => view.onOpen(row.key)}
-                  >
-                    {row.moved ? <PencilSimpleIcon aria-hidden /> : <PlusIcon aria-hidden />}
-                  </IconButton>
-                </Tooltip>
                 <Tooltip tip={`Take ${row.name} off the list`}>
                   <IconButton
                     aria-label={`Take ${row.name} off the list`}

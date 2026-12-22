@@ -2193,7 +2193,6 @@ export const PlanPart: FC<PlanPartProps> = ({
                 : 'a setup',
           color: colorFor(direction),
           shown: frameShownWay !== null && sameDirection(frameShownWay, direction),
-          moved: frame.kind === 'setup',
         },
       ]
     })
@@ -2202,14 +2201,9 @@ export const PlanPart: FC<PlanPartProps> = ({
       framePrompt && framePrompt.setupId === setup.id
         ? draft.setups.find((each) => each.id === framePrompt.other)
         : undefined
-    /** Each staged frame's direction: a face's or a moved setup's, or the existing frame's. */
-    const directionOfKey = (key: string): PlanDirection | null => {
-      const frame = framesStaged.find((each) => stagedKey(each) === key)
-      if (frame) {
-        return stagedDirection(frame, draft.setups)
-      }
-      return frameDirectionsOf(setup).find((each) => JSON.stringify(each) === key) ?? null
-    }
+    /** The direction of the frame it has whose row is `key` (Edit, Remove). */
+    const directionOfKey = (key: string): PlanDirection | null =>
+      frameDirectionsOf(setup).find((each) => JSON.stringify(each) === key) ?? null
     return {
       existing,
       rows,
@@ -2256,8 +2250,8 @@ export const PlanPart: FC<PlanPartProps> = ({
         }),
       onOpen: (key) => {
         const direction = directionOfKey(key)
-        // Nothing listed: the frame opens. Else the card holds, its footer nudging: the list is
-        // added by Confirm alone (`openFromList`).
+        // A frame it has: with nothing listed, it opens. Else the card holds, its footer nudging:
+        // the list is added by Confirm alone (`openFromList`), and a listed frame has no Edit.
         if (openFromList(framesStaged) === 'hold') {
           holdFrames()
           return
