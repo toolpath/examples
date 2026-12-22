@@ -40,6 +40,7 @@
     "plan/use-plan-draft.ts": "only the contract; the draft is the add-in's own, src/planner/use-local-draft.ts",
     "plan/part-plan.tsx": "the page is the add-in's own, src/planner/plan-part.tsx, recomposed for one part; Add frames (quickFrame, showClicked, holdFrames), the tilt ask's ensureTilt calls and the 3+2 reach (reachAimed, reachStaged, tiltReach, reachHovered, reachDrawn) ported, the reach coloured by direction",
     "plan/use-tilt-ask.ts": "the add-in's own, src/planner/use-tilt-ask.ts: one machine and tilt, the add-in's tilt job (add_tilt) in place of quoting's server",
+    "plan/plan-paint.ts": "only directionPaletteColor, for row-colors.ts; the plan paint (DFM, Not machined) is quoting's alone",
     "estimate/adapter.ts": "only the types View program reads",
     "estimate/types.ts": "only the line types"
   },

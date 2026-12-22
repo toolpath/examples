@@ -1,8 +1,10 @@
 import { type DraftAction, type DraftSetup, framesOf, SETUP_PROCESSES } from '@toolpath/plan'
+import { DIRECTION_COLORS } from '@toolpath/viewer'
 import { describe, expect, it } from 'vitest'
 
 import type { PlanDraft } from '../quoting/plan/plan-draft'
 import { stagedActions, stageFace, stageSetup, tryActions } from '../quoting/plan/quick-frames'
+import { rowColorReader, rowSetupFrom } from '../quoting/plan/row-colors'
 import { fusionLayoutOf, planFoldersOf, type PlannedSetupIn } from './holds'
 import { emptyDraft } from './local-draft'
 import { partInputsOf } from './part-inputs'
@@ -332,6 +334,29 @@ describe('frames from Add frames, loaded into Fusion', () => {
       ['Frame 1', UP],
       ['Frame 2', TILT],
       ['Frame 3', BACK],
+    ])
+  })
+
+  it('colours each frame its own, Frame 1 the setup’s, and Review reads the same rows', () => {
+    const after = play(confirmed(), adopt('a', TILT, 'hole2'))
+    const colors = rowColorReader({
+      rowSetups: after.setups.map(rowSetupFrom),
+      resultSetups: [],
+      picks: { rows: [], directions: [] },
+      palette: DIRECTION_COLORS,
+      directionIndex: inputs.planPart.directionIndex,
+      directionCount: inputs.model.candidateDirections.length,
+    })
+    const [own, frame2, frame3] = [UP, TILT, BACK].map((way) => colors.rowColor('a', way))
+    expect(own).toBe(colors.rowColor('a'))
+    expect(new Set([own, frame2, frame3]).size).toBe(3)
+    // Review's folder names the setup it is of, so its frames read the same colours.
+    const [review] = planFoldersOf(after.setups, [planned(0, 0, UP, [UP, TILT, BACK])])
+    expect(review!.from?.id).toBe('a')
+    expect(review!.frames!.map((frame) => colors.rowColor('a', frame.direction))).toEqual([
+      own,
+      frame2,
+      frame3,
     ])
   })
 

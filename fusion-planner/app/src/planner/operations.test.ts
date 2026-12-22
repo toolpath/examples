@@ -1,5 +1,9 @@
+import { type DraftSetup, sameDirection } from '@toolpath/plan'
+import { DIRECTION_COLORS } from '@toolpath/viewer'
 import { describe, expect, it } from 'vitest'
 
+import { rowColorReader } from '../quoting/plan/row-colors'
+import { UNANALYZED_ARROW_COLOR } from '../quoting/viewer/plan-arrows'
 import {
   directionLabel,
   humanizePass,
@@ -7,6 +11,7 @@ import {
   numberTools,
   operationsOf,
   type PlanForOperations,
+  reviewRowSetups,
   ticksOf,
   toolpathActionsByKey,
 } from './operations'
@@ -57,6 +62,8 @@ describe('operationsOf', () => {
         key: 'setup:0',
         setup: 0,
         name: 'Folder 1',
+        // The draft's setup it is of: Review reads its colour from it.
+        of: 'f1',
         direction: { x: 0, y: 0, z: 1 },
         badge: '+Z',
         hold: null,
@@ -89,6 +96,7 @@ describe('operationsOf', () => {
         setup: 1,
         // No folder faces it: named by its place.
         name: 'Setup 2',
+        of: null,
         direction: { x: 0, y: -1, z: 0 },
         badge: '−Y',
         hold: null,
@@ -306,5 +314,54 @@ describe('toolpathActionsByKey', () => {
 
   it('has nothing for no toolpaths', () => {
     expect(toolpathActionsByKey(null).size).toBe(0)
+  })
+})
+
+describe('reviewRowSetups', () => {
+  // A part read from up and the side; a 3+2 setup held up with a frame on a tilt direction (no
+  // direction of the part's), planned with one more way Toolpath tilted it to.
+  const UP = { x: 0, y: 0, z: 1 }
+  const SIDE = { x: 1, y: 0, z: 0 }
+  const TILTED = { x: 0, y: 0.5, z: 0.8660254037844386 }
+  const AWAY = { x: 0, y: -0.5, z: 0.8660254037844386 }
+  const candidates = [UP, SIDE]
+  const directionIndex = (way: typeof UP) => candidates.findIndex((one) => sameDirection(one, way))
+  const held: DraftSetup = {
+    id: 'a',
+    name: 'Setup 1',
+    direction: UP,
+    machineProfileId: 'default',
+    toolCrib: [],
+    workholding: 'syntheticVise',
+    process: '3+2',
+    features: [{ tag: 'hole1' }, { tag: 'hole2', direction: TILTED }],
+  }
+  const hold = { key: 'hold:0', name: 'Setup 1', direction: UP }
+  const folders = [
+    { of: 'a', hold, direction: UP },
+    { of: 'a', hold, direction: TILTED },
+    { of: 'a', hold, direction: AWAY },
+    { of: null, hold: null, direction: SIDE },
+  ]
+
+  it('adds the ways Toolpath tilted a 3+2 setup to that it has no frame for, once each', () => {
+    const [row] = reviewRowSetups([held], [...folders, { of: 'a', hold, direction: AWAY }])
+    expect(row).toMatchObject({ id: 'a', frames: [UP, TILTED], tilted: [AWAY] })
+  })
+
+  it('colours a frame on a tilt direction, and a way tilted to, each its own, never grey', () => {
+    const colors = rowColorReader({
+      rowSetups: reviewRowSetups([held], folders),
+      resultSetups: [],
+      picks: { rows: [], directions: [] },
+      palette: DIRECTION_COLORS,
+      directionIndex,
+      directionCount: candidates.length,
+    })
+    const [own, tilted, away] = [UP, TILTED, AWAY].map((way) =>
+      colors.colorOf({ direction: way, directionIndex: directionIndex(way), setupId: 'a' }),
+    )
+    expect(new Set([own, tilted, away]).size).toBe(3)
+    expect([own, tilted, away]).not.toContain(UNANALYZED_ARROW_COLOR)
   })
 })

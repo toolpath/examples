@@ -8,7 +8,12 @@ import {
   whyOf,
 } from '@toolpath/plan'
 import { Alert } from '@toolpath/ui'
-import { directionColor, type PartPick, type RegionHighlight } from '@toolpath/viewer'
+import {
+  DIRECTION_COLORS,
+  directionColor,
+  type PartPick,
+  type RegionHighlight,
+} from '@toolpath/viewer'
 import { allViews, shownFaces } from '@toolpath/plan/parts'
 import { type FC, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
@@ -24,6 +29,7 @@ import type { RegionFrameRequest } from '../quoting/estimate/part-viewer'
 import { isDirection } from '../quoting/estimate/setup-direction'
 import type { ResolvedLine } from '../quoting/estimate/types'
 import { dfmPaint, notMachinedPaint } from '../quoting/plan/dfm-plan'
+import { rowColorReader } from '../quoting/plan/row-colors'
 import { directionName } from '../quoting/plan/direction-name'
 import { DONE_COLOR, faceHatches, facePaints } from '../quoting/plan/face-colors'
 import { frameRequestFor } from '../quoting/plan/feature-view'
@@ -38,7 +44,7 @@ import {
   type ViewMode,
 } from '../quoting/plan/view-mode'
 import { UNANALYZED_ARROW_COLOR } from '../quoting/viewer/plan-arrows'
-import type { SetupOperations } from './operations'
+import { reviewRowSetups, type SetupOperations } from './operations'
 import type { PartInputs } from './part-inputs'
 import {
   cycleSeconds,
@@ -474,10 +480,38 @@ export const ReviewPlan: FC<ReviewPlanProps> = ({
     const index = direction ? inputs.planPart.directionIndex(direction) : -1
     return index >= 0 ? directionColor(index) : UNANALYZED_ARROW_COLOR
   }
+  /**
+   * Each setup's and frame's colour, as Plan draws its row (`rowColorReader` of the setups planned):
+   * a frame its own, a 3+2 setup's line its own, a way Toolpath tilted it to with no frame for it
+   * one of its own after them (`reviewRowSetups`); a setup Toolpath added its direction's loose one.
+   */
+  const rowColors = useMemo(
+    () =>
+      rowColorReader({
+        rowSetups: reviewRowSetups(draft.savedDraft.setups, operations),
+        resultSetups: [],
+        picks: { rows: [], directions: [] },
+        palette: DIRECTION_COLORS,
+        directionIndex: inputs.planPart.directionIndex,
+        directionCount: model.candidateDirections.length,
+      }),
+    [draft.savedDraft.setups, operations, inputs, model],
+  )
   const folderColor = (line: ResolvedLine): string => {
     const direction = isDirection(line.metadata?.direction) ? line.metadata.direction : null
-    const index = direction ? inputs.planPart.directionIndex(direction) : -1
-    return hex(index >= 0 ? directionColor(index) : UNANALYZED_ARROW_COLOR)
+    // A folder's line is keyed as its operations are; a 3+2 setup's by its first frame's.
+    const setupId =
+      operations.find((setup) => setup.key === line.sourceKey || setup.hold?.key === line.sourceKey)
+        ?.of ?? undefined
+    return hex(
+      direction
+        ? rowColors.colorOf({
+            direction,
+            directionIndex: inputs.planPart.directionIndex(direction),
+            setupId,
+          })
+        : UNANALYZED_ARROW_COLOR,
+    )
   }
 
   if (!enginePlan) {

@@ -1,6 +1,7 @@
-import type { PlanDirection } from '@toolpath/plan'
+import { type DraftSetup, type PlanDirection, sameDirection } from '@toolpath/plan'
 import { formatLength, type Units } from '@toolpath/quoting/units'
 
+import { type RowSetup, rowSetupFrom } from '../quoting/plan/row-colors'
 import type { PlanFolder } from './holds'
 
 /*
@@ -83,6 +84,11 @@ export interface SetupOperations {
   setup: number
   /** Its folder's name: its setup's, a frame's ("Frame 2"), or "Setup N" for one Toolpath added. */
   name: string
+  /**
+   * The draft's setup it is of (`PlanFolder.from`), its colour read from it (`rowColorReader`);
+   * null for a setup Toolpath added.
+   */
+  of: string | null
   direction: PlanDirection | null
   /**
    * `+Z`, `−X` where it faces an axis, else "Tilted" (View program's `directionLabel`); none for a
@@ -225,12 +231,14 @@ export const operationsOf = (
     const folder = folders[at]
     const operations = setup.actions.map(operationOf(setup))
     const direction = setup.direction ?? null
+    const of = folder?.from?.id ?? null
     if (!folder?.frames) {
       return [
         {
           key: `setup:${setup.idx}`,
           setup: setup.idx,
           name: folder?.name ?? `Setup ${setup.idx + 1}`,
+          of,
           direction,
           badge: directionLabel(direction),
           hold: null,
@@ -247,6 +255,7 @@ export const operationsOf = (
       key: `setup:${setup.idx}:${k}`,
       setup: setup.idx,
       name: frame.name,
+      of,
       direction: frame.direction,
       badge: null,
       hold,
@@ -280,3 +289,31 @@ export const leaveOutOf = (
       .filter((operation) => unticked.has(operation.key))
       .map((operation): [number, number] => [setup.setup, operation.place]),
   )
+
+/**
+ * The draft's setups as Review colours its folders (`rowColorReader`): each as Plan Part colours
+ * its rows (`rowSetupFrom`), and a 3+2 setup with the ways Toolpath tilted it to that it has no
+ * frame for (`tilted`), each then a frame's colour of its own after every row Plan Part states, as
+ * quoting's Review colours them.
+ */
+export const reviewRowSetups = (
+  setups: ReadonlyArray<DraftSetup>,
+  folders: ReadonlyArray<Pick<SetupOperations, 'of' | 'hold' | 'direction'>>,
+): Array<RowSetup> =>
+  setups.map((setup) => {
+    const row = rowSetupFrom(setup)
+    const tilted: Array<PlanDirection> = []
+    for (const folder of folders) {
+      const way = folder.direction
+      if (
+        folder.of === setup.id &&
+        folder.hold &&
+        way &&
+        !sameDirection(way, setup.direction) &&
+        ![...row.frames, ...tilted].some((each) => sameDirection(each, way))
+      ) {
+        tilted.push(way)
+      }
+    }
+    return tilted.length > 0 ? { ...row, tilted } : row
+  })

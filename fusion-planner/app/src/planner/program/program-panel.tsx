@@ -54,7 +54,7 @@ import { ToolIcon } from '../tool-icon'
     part's row on top, its trays (Not machined, Ignore) and folders under it, each folder with its
     coloured folder glyph, a row's tick at its end where Plan's radio is. A 3+2 setup's folder
     holds its frames' folders ("Frame 1" its own direction), as quoting's Results tree holds a
-    setup's frames: each in the setup's colour, with no direction badge of its own. The foot is the
+    setup's frames: each in its own colour, with no direction badge of its own. The foot is the
     cycle time and the step's status, as Plan's; the step's actions are the page's, under the right
     column.
   - Quoting's estimate row keys (`row-keys.ts`) work on the list's rows too: Space ticks or clears
@@ -444,8 +444,8 @@ export const ProgramPanel: FC<ProgramPanelProps> = ({
   )
 
   /**
-   * A folder's row and, open, its operations; a 3+2 setup's, its frames' folders, each in the
-   * setup's colour with no direction of its own, as quoting's Results tree shows a frame.
+   * A folder's row and, open, its operations; a 3+2 setup's, its frames' folders, each in its own
+   * colour with no direction of its own, as quoting's Results tree shows a frame.
    */
   const folderRow = (folder: Folder, of: Folder | null): ReactNode => {
     const direction = isDirection(folder.line.metadata?.direction)
@@ -474,7 +474,7 @@ export const ProgramPanel: FC<ProgramPanelProps> = ({
           <Glyph
             weight="fill"
             className="size-4 shrink-0"
-            style={{ color: folderColor((of ?? folder).line) }}
+            style={{ color: folderColor(folder.line) }}
             aria-hidden
           />
           <button
