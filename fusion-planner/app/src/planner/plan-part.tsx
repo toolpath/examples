@@ -46,7 +46,7 @@ import { useUnits } from '../quoting/common/units-context'
 import type { HoleSplit } from '../quoting/common/hole-splits'
 import type { AddFramesView } from '../quoting/plan/add-frames'
 import { directionName } from '../quoting/plan/direction-name'
-import { faceHatches, facePaints, holePaints, unreachablePaints } from '../quoting/plan/face-colors'
+import { faceHatches, facePaints, unreachablePaints } from '../quoting/plan/face-colors'
 import type { FaceGraph } from '../quoting/plan/face-path'
 import { featureHomes } from '../quoting/plan/dfm-plan'
 import { AnalyzeRow } from '../quoting/plan/analyze-row'
@@ -171,6 +171,7 @@ import {
   openFromList,
   quickFrameStep,
 } from './frame-way'
+import { holesInDirections } from './holes-paint'
 import type { PartInputs } from './part-inputs'
 import { addFolderBlocked } from './settings'
 import { LEFT_COLUMN } from './left-column'
@@ -1293,21 +1294,22 @@ export const PlanPart: FC<PlanPartProps> = ({
     joinShown,
     colorOf,
   ])
-  // The Holes box open under Directions: only its holes coloured, each in its direction's colour, the
-  // rest of the part bare.
-  const holesInDirections =
+  const holesPainted =
     holesOpen && paintMode === 'directions'
-      ? holePaints(
-          holesRows.map((row) => {
-            const direction = featureOf(row.group.holes[0]!.tag)?.direction
-            return {
-              regions: row.regions,
-              color: direction ? colorIn(undefined)(direction) : UNANALYZED_ARROW_COLOR,
-            }
-          }),
+      ? holesInDirections(
+          holesRows.map((row) => ({ tag: row.group.holes[0]!.tag, regions: row.regions })),
+          {
+            directionOf: (tag) => featureOf(tag)?.direction,
+            homeColorOf: (tag) => {
+              const home = homeOf(tag)
+              const view = home ? folders.find((each) => each.id === home.id) : undefined
+              return view ? rowColorOf(view) : null
+            },
+            directionColorOf: colorIn(undefined),
+          },
         )
       : null
-  const regionHighlights = useSameList(holesInDirections ?? regionHighlightsNow)
+  const regionHighlights = useSameList(holesPainted ?? regionHighlightsNow)
 
   /** The group of identical holes the selected feature is one of, where it is a hole. */
   const selectedGroup = selectedTag ? holeIndex.groupOf(selectedTag) : null
