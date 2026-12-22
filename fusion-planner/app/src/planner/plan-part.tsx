@@ -1592,12 +1592,6 @@ export const PlanPart: FC<PlanPartProps> = ({
    * still the draft's last step (`card-edits.ts`).
    */
   const cardEdited = openAt !== undefined && !openAt.frame && local.editRun === cardRun
-  /** The open setup card's changes taken back, where they are still one step to take. */
-  const discardCardEdits = () => {
-    if (cardEdited) {
-      local.undo()
-    }
-  }
   /*
     Dragging rows and setups, as quoting's Plan Part does (`part-plan.tsx`, tryDrop / dropAction /
     landingFor / onDrop): a setup dropped before or after another moves there (`move`), one dropped
@@ -2284,16 +2278,17 @@ export const PlanPart: FC<PlanPartProps> = ({
         }
       },
       onJoin: (id) => setStagedFrames({ setupId: setup.id, frames: stageSetup(framesStaged, id) }),
-      // Lit, too, by the setup's own changes, with nothing listed (`withCardEdits`).
-      footer: withCardEdits(
-        heldForTilt(addFramesFooter(framesStaged), tiltPending),
+      // Lit, too, by the setup's own changes, with nothing listed; its Discard then takes them back
+      // (`withCardEdits`).
+      ...withCardEdits(
+        {
+          footer: heldForTilt(addFramesFooter(framesStaged), tiltPending),
+          onDiscard: clearAddFrames,
+        },
         cardEdited,
         framesStaged.length > 0,
+        local.undo,
       ),
-      onDiscard: () => {
-        clearAddFrames()
-        discardCardEdits()
-      },
       // Done, the card closes, as a folder's Confirm closes it; refused, it stays open. With
       // nothing listed, the setup's changes are kept as made.
       onConfirm: () => {
@@ -2454,16 +2449,21 @@ export const PlanPart: FC<PlanPartProps> = ({
                 staging,
                 nudging: session.nudging,
                 onLight: session.setLit,
-                // Lit, too, by the setup's own changes, with nothing staged (`withCardEdits`).
-                footer: withCardEdits(
-                  footerOf({ kind: 'folder', mode: session.mode }, session.staged, ignoredNow),
+                // Lit, too, by the setup's own changes, with nothing staged; its Discard then takes
+                // them back (`withCardEdits`).
+                ...withCardEdits(
+                  {
+                    footer: footerOf(
+                      { kind: 'folder', mode: session.mode },
+                      session.staged,
+                      ignoredNow,
+                    ),
+                    onDiscard: session.discard,
+                  },
                   cardEdited,
                   isStaged(session.staged),
+                  local.undo,
                 ),
-                onDiscard: () => {
-                  session.discard()
-                  discardCardEdits()
-                },
                 onConfirm: confirmAndClose,
               }
             : null
