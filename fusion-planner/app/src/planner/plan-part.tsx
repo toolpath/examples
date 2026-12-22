@@ -8,7 +8,6 @@ import {
   featureTypeLabel,
   frameDirectionsOf,
   frameIdOf,
-  framesOf,
   type HoleGroup,
   isTagFeature,
   MAX_SETUPS,
@@ -30,13 +29,19 @@ import {
 } from '@toolpath/plan'
 import { allViews, assignedIn, locate, shownFaces } from '@toolpath/plan/parts'
 import { Button, Tooltip } from '@toolpath/ui'
-import { directionColor, type PartPick, type RegionHighlight } from '@toolpath/viewer'
+import {
+  directionColor,
+  type FaceAxis,
+  type PartPick,
+  type RegionHighlight,
+} from '@toolpath/viewer'
 import { type FC, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { countedName, holeShapeOf } from '../quoting/common/hole-names'
 import { ResizablePanel } from '../quoting/common/resizable-panel'
 import { useUnits } from '../quoting/common/units-context'
 import type { HoleSplit } from '../quoting/common/hole-splits'
+import type { AddFramesView } from '../quoting/plan/add-frames'
 import { directionName } from '../quoting/plan/direction-name'
 import { faceHatches, facePaints, holePaints, unreachablePaints } from '../quoting/plan/face-colors'
 import type { FaceGraph } from '../quoting/plan/face-path'
@@ -63,6 +68,18 @@ import {
 } from '../quoting/plan/holes-box-view'
 import { MayAddSetupsSwitch } from '../quoting/plan/may-add-setups-switch'
 import {
+  dropping,
+  frameNameIn,
+  setupBrings,
+  stagedActions,
+  stagedDirection,
+  stageDrop,
+  stageFace,
+  stageSetup,
+  tryActions,
+  type StagedFrame,
+} from '../quoting/plan/quick-frames'
+import {
   cssColor,
   LEVEL_ICONS,
   type PartGroupRow,
@@ -72,10 +89,11 @@ import {
   PlanTree,
   type RowKey,
 } from '../quoting/plan/plan-tree'
-import { joinText, regionLabel } from '../quoting/plan/plan-words'
+import { joinText, refusalText, regionLabel } from '../quoting/plan/plan-words'
 import {
   aimFooter,
   allOpen,
+  type AxisPick,
   backLabel,
   boxOf,
   choiceRow,
@@ -129,6 +147,7 @@ import {
 import { ViewModeToggle } from '../quoting/plan/view-mode-toggle'
 import { UNANALYZED_ARROW_COLOR } from '../quoting/viewer/plan-arrows'
 import { DEFAULT_MACHINE } from './engine-defaults'
+import { frameWayOf, NOT_ANALYZED } from './frame-way'
 import type { PartInputs } from './part-inputs'
 import { addFolderBlocked } from './settings'
 import { LEFT_COLUMN } from './left-column'
@@ -146,13 +165,16 @@ import type { LocalDraft } from './use-local-draft'
   of identical holes, with its setup and thread).
 
   Every setup is on the add-in's one machine and Settings' crib; a setup's card sets its
-  workholding and Process Type. A 3+2 setup's frames are added by picking their Tool Z on the part
-  (Add frame), by Adopt from a direction it reaches, or by dropping a setup on it — not by
-  quoting's Add frames box, nor its tilt directions' features: it cuts from the part's analyzed
-  directions only.
+  workholding and Process Type. A 3+2 setup's card is quoting's Add frames in place of Selection
+  Mode: a click on a face lists a frame facing it (`quickFrame`), or a 3 axis setup it reaches to
+  move in, all added on Confirm as one undo step; features are added inside a frame, from its card.
+  Frames are added too by picking their Tool Z on the part (Add frame, under the tree) or by
+  dropping a setup on the 3+2 setup. Not its tilt directions: quoting asks Toolpath to read the
+  part at the setup's tilt, which the add-in can't, so a frame faces one of the part's directions.
 
   Not yet here: directions not analyzed yet (a new setup must face a direction Toolpath has
-  analyzed), colours chosen per setup, drawing a hole group alone, DFM.
+  analyzed), tilt analysis, a 3+2 setup's reach drawn on the part, colours chosen per setup,
+  drawing a hole group alone, DFM.
 */
 
 /** A direction's colour, as the viewer numbers directions; grey for one not analyzed. */
@@ -172,10 +194,6 @@ const rowColorOf: RowColorOf = (view) => {
   const way = view.orientations[0]
   return way ? colorOf(way) : null
 }
-
-/** A 3+2 setup's frame facing a direction, by name ("Frame 2"), or null: where its features are. */
-const frameNameIn = (setup: DraftSetup, direction: PlanDirection): string | null =>
-  framesOf(setup).find((frame) => sameDirection(frame.direction, direction))?.name ?? null
 
 /** How long a refusal stays by the pointer. */
 const FLASH_MS = 2600
@@ -256,6 +274,38 @@ export const PlanPart: FC<PlanPartProps> = ({
   const [aiming, setAiming] = useState(false)
   /** A Z axis picked for a new frame of this 3+2 setup (Add frame); null for a new setup's. */
   const [aimFrameOf, setAimFrameOf] = useState<string | null>(null)
+  /** Add frames on a 3+2 setup's card: the frames staged there, by its id (`quickFrame`). */
+  const [stagedFrames, setStagedFrames] = useState<{
+    setupId: string
+    frames: ReadonlyArray<StagedFrame>
+  }>(() => ({ setupId: '', frames: [] }))
+  /**
+   * A setup on Move Setups to Frames shown on the part: its features painted in its colour beside
+   * the open 3+2 setup's, by the 3+2 setup's id, to show what is in that setup.
+   */
+  const [shownJoin, setShownJoin] = useState<{ setupId: string; id: string } | null>(null)
+  /** A frame on Add frames clicked, had or listed: its arrow drawn alone, by its row's key. */
+  const [shownFrame, setShownFrame] = useState<{ setupId: string; key: string } | null>(null)
+  /**
+   * A face clicked on a 3+2 setup's card that another setup already faces: whether to move that
+   * setup in, or add a new frame, asked in the card.
+   */
+  const [framePrompt, setFramePrompt] = useState<{
+    setupId: string
+    other: string
+    direction: PlanDirection
+    pick: AxisPick
+  } | null>(null)
+  /** Add frames' work put down: its list, its prompt, and what it shows on the part. */
+  const clearAddFrames = () => {
+    setStagedFrames({ setupId: '', frames: [] })
+    setFramePrompt(null)
+    setShownJoin(null)
+    setShownFrame(null)
+  }
+  /** Add frames' list nudging: something tried to leave with frames staged. */
+  const [framesNudging, setFramesNudging] = useState(false)
+  const framesNudgeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [hovered, setHovered] = useState<PartPick | null>(null)
   const [shiftHeld, setShiftHeld] = useState(false)
   const [altHeld, setAltHeld] = useState(false)
@@ -450,6 +500,10 @@ export const PlanPart: FC<PlanPartProps> = ({
   )
 
   const setOpenId = (id: string) => {
+    // Add frames' work is its card's: another card opened, or none, puts it down.
+    if (id !== openId) {
+      clearAddFrames()
+    }
     setAiming(false)
     setAimFrameOf(null)
     setOpenIdState(id)
@@ -617,8 +671,62 @@ export const PlanPart: FC<PlanPartProps> = ({
       })
     },
   })
+  /**
+   * The 3+2 setup whose card is open, where a click on the part adds frames (in place of Selection
+   * Mode); null elsewhere, or while a Z axis is picked or an edit is open (a feature's or a hole
+   * group's), which takes the clicks, as Create/Edit does.
+   */
+  const quickFramesSetup =
+    !aiming &&
+    !session.editing &&
+    !session.group &&
+    openAt &&
+    !openAt.frame &&
+    openAt.setup.process === '3+2'
+      ? openAt.setup
+      : null
+  /** The frames staged on the open 3+2 setup's card; none elsewhere. */
+  const framesStaged =
+    quickFramesSetup && stagedFrames.setupId === quickFramesSetup.id ? stagedFrames.frames : []
+  /** A staged frame's key on Add frames' list: its direction, or the setup it moves in. */
+  const stagedKey = (frame: StagedFrame): string =>
+    frame.kind === 'setup' ? frame.setupId : JSON.stringify(frame.direction)
+  /** The way of the frame shown from Add frames on the open 3+2 setup's card; null for none. */
+  const frameShownWay = (() => {
+    if (!quickFramesSetup || shownFrame?.setupId !== quickFramesSetup.id) {
+      return null
+    }
+    const staged = framesStaged.find((frame) => stagedKey(frame) === shownFrame.key)
+    if (staged) {
+      return staged.kind === 'drop' ? null : stagedDirection(staged, draft.setups)
+    }
+    return (
+      frameDirectionsOf(quickFramesSetup).find(
+        (direction) => JSON.stringify(direction) === shownFrame.key,
+      ) ?? null
+    )
+  })()
+  /** The setup shown from Move Setups to Frames on the open 3+2 setup's card; null for none. */
+  const joinShown =
+    quickFramesSetup &&
+    shownJoin?.setupId === quickFramesSetup.id &&
+    draft.setups.some((each) => each.id === shownJoin.id)
+      ? shownJoin.id
+      : null
+  /** The leave rule for Add frames' list: frames staged hold the leaving, the list nudging. */
+  const holdFrames = (): boolean => {
+    if (framesStaged.length === 0) {
+      return false
+    }
+    setFramesNudging(true)
+    if (framesNudgeTimer.current) {
+      clearTimeout(framesNudgeTimer.current)
+    }
+    framesNudgeTimer.current = setTimeout(() => setFramesNudging(false), 2500)
+    return true
+  }
   /** The leave rule: true where staged work holds what the caller is about to do. */
-  const held = () => session.hold()
+  const held = () => session.hold() || holdFrames()
   const toInspect = () => {
     if (held()) {
       return
@@ -816,6 +924,13 @@ export const PlanPart: FC<PlanPartProps> = ({
         ),
       ) ?? null)
     : null
+  /**
+   * The features a click's face is in, the viewer's pick for the click first, as the plan spells
+   * them: what a click on a 3+2 setup's card selects where a frame faces that way (`showClicked`).
+   */
+  const readingsAt = (pick: PartPick): Array<string> => [
+    ...new Set([...pick.ranked, ...pick.owners].map((tag) => featureOf(tag)?.tag ?? tag)),
+  ]
   const onPick = (pick: PartPick) => {
     if (pick.doubled) {
       return
@@ -831,6 +946,17 @@ export const PlanPart: FC<PlanPartProps> = ({
     }
     if (picked.size > 0) {
       setPicked(new Set())
+    }
+    // A 3+2 setup's card: a click lists a frame facing the face (`quickFrame`), not Adopt.
+    if (quickFramesSetup) {
+      const readings = readingsAt(pick)
+      // The feature selected clicked again: kept as it is.
+      if (selectedTag !== null && readings.includes(selectedTag)) {
+        return
+      }
+      clearFeature()
+      quickFrame(quickFramesSetup, pick.region, pick.faceAxis ?? null, readings)
+      return
     }
     if (sessionAt.kind === 'folder' || sessionAt.kind === 'tray') {
       clearFeature()
@@ -874,6 +1000,26 @@ export const PlanPart: FC<PlanPartProps> = ({
       return []
     }
     const openFolderId = open?.id ?? null
+    // A setup shown from Move Setups to Frames: its own faces in its colour, over the open 3+2
+    // setup's paint.
+    const withJoinShown = (paints: Array<RegionHighlight>): Array<RegionHighlight> => {
+      if (joinShown === null) {
+        return paints
+      }
+      const extra = facePaints(
+        shownFaces({
+          faces: paintFaces,
+          setups,
+          openId: joinShown,
+          everyFrame: false,
+          uncovered: false,
+        }).filter((face) => face.kind === 'direction'),
+        colorOf,
+        true,
+      )
+      const taken = new Set(extra.map((paint) => paint.region))
+      return [...paints.filter((paint) => !taken.has(paint.region)), ...extra]
+    }
     if (paintMode === 'selected') {
       if (selectedFeature || openFolderId === null) {
         return []
@@ -885,7 +1031,7 @@ export const PlanPart: FC<PlanPartProps> = ({
         everyFrame: false,
         uncovered: false,
       }).filter((face) => face.kind === 'direction')
-      return facePaints(own, colorOf, true)
+      return withJoinShown(facePaints(own, colorOf, true))
     }
     const faces = shownFaces({
       faces: paintFaces,
@@ -895,8 +1041,8 @@ export const PlanPart: FC<PlanPartProps> = ({
       uncovered: false,
     })
     const kept = unreachableHere ? faces.filter((face) => face.kind !== 'otherDirection') : faces
-    return facePaints(kept, colorOf, openFolderId !== null)
-  }, [paintFaces, paintMode, selectedFeature, setups, open?.id, unreachableHere])
+    return withJoinShown(facePaints(kept, colorOf, openFolderId !== null))
+  }, [paintFaces, paintMode, selectedFeature, setups, open?.id, unreachableHere, joinShown])
   // The Holes box open under Directions: only its holes coloured, each in its direction's colour, the
   // rest of the part bare.
   const holesInDirections =
@@ -992,14 +1138,36 @@ export const PlanPart: FC<PlanPartProps> = ({
   const regionHatches = useSameList(
     overlay ? hatches.filter((hatch) => !overlay.touched.has(hatch.region)) : hatches,
   )
+  /*
+    On a 3+2 setup's card, Add frames' list on the part: each frame staged, and a setup shown from
+    Move Setups to Frames, drawn as if added, beside the frames it has; a frame shown from the list
+    drawn alone. Quoting draws them on the setup's reach, which the add-in doesn't draw.
+  */
+  const addFramesWays = quickFramesSetup
+    ? [
+        ...framesStaged.map((frame) =>
+          frame.kind === 'drop' ? null : stagedDirection(frame, draft.setups),
+        ),
+        draft.setups.find((each) => each.id === joinShown)?.direction ?? null,
+      ]
+    : []
+  const indexOfWay = (way: PlanDirection | null): Array<number> => {
+    const index = way ? inputs.planPart.directionIndex(way) : -1
+    return index >= 0 ? [index] : []
+  }
   const arrows = useSameList(
     aiming
       ? []
-      : (open ? [open, ...open.frames] : frames).flatMap((folder) =>
-          folder.orientations
-            .map((orientation) => orientation.directionIndex)
-            .filter((i) => i >= 0),
-        ),
+      : frameShownWay
+        ? indexOfWay(frameShownWay)
+        : [
+            ...(open ? [open, ...open.frames] : frames).flatMap((folder) =>
+              folder.orientations
+                .map((orientation) => orientation.directionIndex)
+                .filter((i) => i >= 0),
+            ),
+            ...addFramesWays.flatMap(indexOfWay),
+          ].filter((index, at, all) => all.indexOf(index) === at),
   )
   const selectedDirection = selectedTag ? (featureOf(selectedTag)?.direction ?? null) : null
   const selectedDirectionIndex = selectedDirection
@@ -1091,8 +1259,8 @@ export const PlanPart: FC<PlanPartProps> = ({
     }
     setPicked(new Set())
     // The first moved setup opens (FLD29) — joined to a 3+2 setup, that setup; a moved row's
-    // setup, where it lands. Not over staged work.
-    if (!isStaged(session.staged)) {
+    // setup, where it lands. Not over staged work, frames staged on a 3+2 setup's card too.
+    if (!isStaged(session.staged) && framesStaged.length === 0) {
       const first = carried[0]!
       const joined = checked.actions.find((action) => action.kind === 'joinSetup')
       setOpenId(
@@ -1107,18 +1275,23 @@ export const PlanPart: FC<PlanPartProps> = ({
 
   // The user may always add setups; "Toolpath may add setups" holds back only the Engine.
   const addBlocked = addFolderBlocked({ folders: draft.setups.length, maxFolders: MAX_SETUPS })
-  /** Add setup: a Z axis picked on the part, or that picking stopped. */
+  /** A new setup's Z axis being picked (Add setup), or a new frame's Tool Z (Add frame). */
+  const addingSetup = aiming && aimFrameOf === null
+  const addingFrame = aiming && aimFrameOf !== null
+  /** The 3+2 setup open, or the setup of the frame open: where Add frame adds one. */
+  const frameSetup = openAt?.setup.process === '3+2' ? openAt.setup : null
+  /** Add setup: a Z axis picked on the part, or, pressed again, that picking stopped. */
   const onAddSetup = () => {
     if (!held()) {
       setAimFrameOf(null)
-      setAiming(!aiming)
+      setAiming(!addingSetup)
     }
   }
-  /** A 3+2 setup's Add frame: a Tool Z picked on the part, with the setup's card left for it. */
+  /** A 3+2 setup's Add frame: a Tool Z picked on the part, or, pressed again, that stopped. */
   const onAddFrame = (setupId: string) => {
     if (!held()) {
       setAimFrameOf(setupId)
-      setAiming(true)
+      setAiming(!addingFrame)
     }
   }
   const edits: PlanEdits = {
@@ -1443,6 +1616,282 @@ export const PlanPart: FC<PlanPartProps> = ({
     }
   })()
 
+  // --- Add frames, on a 3+2 setup's card (quoting's `quick-frames.ts`) --------------------------
+  /** The 3 axis setups with features that could move into 3+2 setup `setup` on `landed`. */
+  const joinableInto = (setup: DraftSetup, landed: typeof draft) =>
+    landed.setups.filter(
+      (other) =>
+        other.id !== setup.id &&
+        other.process === '3axis' &&
+        other.features.length > 0 &&
+        !(
+          'refused' in
+          tryActions(landed, [{ kind: 'joinSetup', id: other.id, setupId: setup.id }], rules)
+        ),
+    )
+  /**
+   * Confirm on a 3+2 setup's card: the frames listed added, in one undo step. True where they were.
+   */
+  const confirmFrames = (setup: DraftSetup): boolean => {
+    if (framesStaged.length === 0) {
+      return false
+    }
+    const actions = stagedActions(framesStaged, setup.id)
+    const tried = tryActions(draft, actions, rules)
+    if ('refused' in tried) {
+      refuse(refusalText(tried.refused, { setups: draft.setups, maxTiltOf: rules.maxTiltOf }))
+      return false
+    }
+    const coalesce = crypto.randomUUID()
+    for (const action of actions) {
+      const done = editPlan(action, { coalesce })
+      if (!done || 'refused' in done) {
+        if (done) {
+          refuse(done.refused)
+        }
+        return false
+      }
+    }
+    clearAddFrames()
+    return true
+  }
+  /**
+   * A face of 3+2 setup `setup` clicked on its card that its frame facing `way` faces already: the
+   * feature the setup holds there (`readings`, the frame's own first) selected, as its row in the
+   * tree selects it; else that frame shown, as its row on the card shows it. Selecting waits on the
+   * leave rule, as the card goes.
+   */
+  const showClicked = (
+    setup: DraftSetup,
+    region: number,
+    way: PlanDirection,
+    readings: ReadonlyArray<string>,
+  ) => {
+    const frameId = frameIdOf(setup.id, way)
+    const inSetup = readings.filter((tag) => page.find.holds(setup.id, tag))
+    const tags = [
+      ...inSetup.filter((tag) => page.find.holds(frameId, tag)),
+      ...inSetup.filter((tag) => !page.find.holds(frameId, tag)),
+    ]
+    if (tags.length === 0) {
+      setShownFrame({ setupId: setup.id, key: JSON.stringify(way) })
+      return
+    }
+    if (held()) {
+      return
+    }
+    select.placeFeature({ tag: tags[0]!, region, readings: tags, chosen: tags.length < 2 })
+  }
+  /**
+   * A click on a 3+2 setup's card: the face's own axis (a flat face's normal, a round one's axis)
+   * snapped to the part's directions (`frameWayOf`), and a frame facing it listed (`stageFace`) —
+   * or, listed already, taken off. Frames only: features are added in the frame. A face whose frame
+   * the setup has already shows what was clicked (`showClicked`), nothing listed.
+   */
+  const quickFrame = (
+    setup: DraftSetup,
+    region: number,
+    faceAxis: FaceAxis | null,
+    readings: ReadonlyArray<string>,
+  ) => {
+    if (!faceAxis) {
+      refuse('Click a flat face or a round one.')
+      return
+    }
+    const snapped = frameWayOf(faceAxis.direction, model.candidateDirections)
+    if ('refused' in snapped) {
+      refuse(snapped.refused)
+      return
+    }
+    const way = snapped.way
+    const had = matchDirection(frameDirectionsOf(setup), way)
+    // A face a frame it has faces already: what was clicked shows.
+    if (had.index >= 0) {
+      setFramePrompt(null)
+      showClicked(setup, region, frameDirectionsOf(setup)[had.index]!, readings)
+      return
+    }
+    // Nor on a face a setup listed to move in faces: it brings that frame.
+    const movingThatWay = framesStaged.some((frame) => {
+      const direction = frame.kind === 'setup' ? stagedDirection(frame, draft.setups) : null
+      return direction !== null && matchDirection([direction], way).index >= 0
+    })
+    if (movingThatWay) {
+      return
+    }
+    const pick: AxisPick = { axis: faceAxis.direction, from: faceAxis.kind, flipped: false, region }
+    setFramePrompt(null)
+    // A setup facing this way already, that could move in: asked which.
+    const listedThatWay = framesStaged.some(
+      (frame) => frame.kind === 'face' && matchDirection([frame.direction], way).index >= 0,
+    )
+    if (!listedThatWay) {
+      const preview = tryActions(draft, stagedActions(framesStaged, setup.id), rules)
+      const facing = ('draft' in preview ? joinableInto(setup, preview.draft) : []).find(
+        (other) =>
+          matchDirection([other.direction], way).index >= 0 &&
+          !framesStaged.some((frame) => frame.kind === 'setup' && frame.setupId === other.id),
+      )
+      if (facing) {
+        setFramePrompt({ setupId: setup.id, other: facing.id, direction: way, pick })
+        return
+      }
+    }
+    const next = stageFace(framesStaged, { direction: way, pick })
+    // Tried as Confirm would add them, so one beyond the machine's tilt is never listed.
+    const tried = tryActions(draft, stagedActions(next, setup.id), rules)
+    if ('refused' in tried) {
+      refuse(refusalText(tried.refused, { setups: draft.setups, maxTiltOf: rules.maxTiltOf }))
+      return
+    }
+    setStagedFrames({ setupId: setup.id, frames: next })
+  }
+  /**
+   * A 3+2 setup card's Add frames: the frames it has (Edit, Remove), those staged, each named as it
+   * will be once added, the prompt for a face a setup already faces, and the 3 axis setups with
+   * features it can take in as frames.
+   */
+  const addFramesOf = (setup: DraftSetup): AddFramesView => {
+    const preview = tryActions(draft, stagedActions(framesStaged, setup.id), rules)
+    const landed = 'draft' in preview ? preview.draft : draft
+    const after = landed.setups.find((each) => each.id === setup.id)
+    // Each frame in its direction's colour, as the tree draws its row.
+    const colorFor = (direction: PlanDirection) =>
+      cssColor(colorOfIndex(inputs.planPart.directionIndex(direction)))
+    const existing = frameDirectionsOf(setup).map((direction, index) => {
+      const count =
+        locate(draft.setups, frameIdOf(setup.id, direction))?.frame?.features.length ?? 0
+      return {
+        key: JSON.stringify(direction),
+        name: `Frame ${index + 1}`,
+        detail: count === 0 ? 'no features' : plural(count, 'feature'),
+        color: colorFor(direction),
+        dropping: dropping(framesStaged, direction),
+        shown: frameShownWay !== null && sameDirection(frameShownWay, direction),
+      }
+    })
+    const rows = framesStaged.flatMap((frame) => {
+      const direction = frame.kind === 'drop' ? null : stagedDirection(frame, draft.setups)
+      if (!direction) {
+        return []
+      }
+      const joined =
+        frame.kind === 'setup' ? draft.setups.find((each) => each.id === frame.setupId) : undefined
+      return [
+        {
+          key: stagedKey(frame),
+          name: frameNameIn(after, direction) ?? 'New frame',
+          // A face's region, or what a moved setup brings: frames only, nothing else comes in.
+          from:
+            frame.kind === 'face'
+              ? regionLabel([frame.pick.region])
+              : joined
+                ? setupBrings(joined)
+                : 'a setup',
+          color: colorFor(direction),
+          shown: frameShownWay !== null && sameDirection(frameShownWay, direction),
+          moved: frame.kind === 'setup',
+        },
+      ]
+    })
+    const joinable = joinableInto(setup, landed)
+    const asked =
+      framePrompt && framePrompt.setupId === setup.id
+        ? draft.setups.find((each) => each.id === framePrompt.other)
+        : undefined
+    const adds = framesStaged.filter((frame) => frame.kind !== 'drop').length
+    const drops = framesStaged.length - adds
+    /** Each staged frame's direction: a face's or a moved setup's, or the existing frame's. */
+    const directionOfKey = (key: string): PlanDirection | null => {
+      const frame = framesStaged.find((each) => stagedKey(each) === key)
+      if (frame) {
+        return stagedDirection(frame, draft.setups)
+      }
+      return frameDirectionsOf(setup).find((each) => JSON.stringify(each) === key) ?? null
+    }
+    return {
+      existing,
+      rows,
+      prompt:
+        framePrompt && asked
+          ? {
+              setupName: asked.name,
+              onMove: () => {
+                setStagedFrames({ setupId: setup.id, frames: stageSetup(framesStaged, asked.id) })
+                setFramePrompt(null)
+              },
+              onFrame: () => {
+                setStagedFrames({
+                  setupId: setup.id,
+                  frames: stageFace(framesStaged, {
+                    direction: framePrompt.direction,
+                    pick: framePrompt.pick,
+                  }),
+                })
+                setFramePrompt(null)
+              },
+            }
+          : null,
+      setups: joinable.map((other) => ({
+        id: other.id,
+        name: other.name,
+        detail: `${directionName(other.direction)} · ${plural(other.features.length, 'feature')}`,
+        shown: joinShown === other.id,
+      })),
+      onShowFrame: (key) =>
+        setShownFrame(
+          shownFrame?.setupId === setup.id && shownFrame.key === key
+            ? null
+            : { setupId: setup.id, key },
+        ),
+      onShow: (id) => setShownJoin(joinShown === id ? null : { setupId: setup.id, id }),
+      nudging: framesNudging,
+      onLight: session.setLit,
+      onRemove: (key) =>
+        setStagedFrames({
+          setupId: setup.id,
+          frames: framesStaged.filter((frame) => stagedKey(frame) !== key),
+        }),
+      onOpen: (key) => {
+        const direction = directionOfKey(key)
+        // Nothing listed: the frame opens. Else the list is added first, as one undo step.
+        if (direction && (framesStaged.length === 0 || confirmFrames(setup))) {
+          session.clearMiss()
+          clearFeature()
+          setOpenId(frameIdOf(setup.id, direction))
+        }
+      },
+      onDrop: (key) => {
+        const direction = directionOfKey(key)
+        if (direction) {
+          setStagedFrames({ setupId: setup.id, frames: stageDrop(framesStaged, direction) })
+        }
+      },
+      onJoin: (id) => setStagedFrames({ setupId: setup.id, frames: stageSetup(framesStaged, id) }),
+      footer: {
+        label:
+          adds > 0 && drops > 0
+            ? 'Confirm'
+            : adds > 0
+              ? `Add ${plural(adds, 'frame')}`
+              : drops > 0
+                ? `Remove ${plural(drops, 'frame')}`
+                : 'Confirm',
+        live: framesStaged.length > 0,
+        tip: framesStaged.length > 0 ? null : 'No frames listed',
+      },
+      onDiscard: clearAddFrames,
+      // Done, the card closes, as a folder's Confirm closes it; refused, it stays open.
+      onConfirm: () => {
+        if (confirmFrames(setup)) {
+          session.clearMiss()
+          clearFeature()
+          setOpenId(PART_ROW)
+        }
+      },
+    }
+  }
+
   const folderCard = (() => {
     if (!open || !openAt) {
       return null
@@ -1455,45 +1904,34 @@ export const PlanPart: FC<PlanPartProps> = ({
     const subtitle = `${level === 'frame' ? 'Frame' : 'Setup'} · ${
       count === 0 ? 'no features' : plural(count, 'feature')
     }`
+    /** A 3+2 setup's own card adds frames by a click (`quickFrame`), but for an edit open in it. */
+    const framesCard = quickFramesSetup !== null
     const settings = frame ? (
       <FrameSettings frame={frame} color={color} />
     ) : (
-      <div className="flex flex-col gap-3">
-        <SetupSettings
-          setup={setup}
-          // The add-in's one machine, and Settings' tool libraries: no choice of either per setup.
-          machineFields={
-            <p className="text-xs text-gray-500 dark:text-zinc-400">
-              {DEFAULT_MACHINE.name}, with the tool libraries chosen in Settings.
-            </p>
-          }
-          machine={{ name: DEFAULT_MACHINE.name, processes: SETUP_PROCESSES }}
-          color={color}
-          onWorkholding={(workholding) =>
-            act({
-              kind: 'setWorkholding',
-              setupId: setup.id,
-              workholding,
-              processes: SETUP_PROCESSES,
-            })
-          }
-          onViseGrip={(viseGrip) => act({ kind: 'setViseGrip', setupId: setup.id, viseGrip })}
-          onProcess={(process) =>
-            act({ kind: 'setProcess', setupId: setup.id, process, processes: SETUP_PROCESSES })
-          }
-        />
-        {setup.process === '3+2' ? (
-          <div>
-            <Tooltip tip="Pick a face or hole on the part for the new frame’s Tool Z">
-              <span className="inline-flex">
-                <Button variant="secondary" size="sm" onClick={() => onAddFrame(setup.id)}>
-                  Add frame
-                </Button>
-              </span>
-            </Tooltip>
-          </div>
-        ) : null}
-      </div>
+      <SetupSettings
+        setup={setup}
+        // The add-in's one machine, and Settings' tool libraries: no choice of either per setup.
+        machineFields={
+          <p className="text-xs text-gray-500 dark:text-zinc-400">
+            {DEFAULT_MACHINE.name}, with the tool libraries chosen in Settings.
+          </p>
+        }
+        machine={{ name: DEFAULT_MACHINE.name, processes: SETUP_PROCESSES }}
+        color={color}
+        onWorkholding={(workholding) =>
+          act({
+            kind: 'setWorkholding',
+            setupId: setup.id,
+            workholding,
+            processes: SETUP_PROCESSES,
+          })
+        }
+        onViseGrip={(viseGrip) => act({ kind: 'setViseGrip', setupId: setup.id, viseGrip })}
+        onProcess={(process) =>
+          act({ kind: 'setProcess', setupId: setup.id, process, processes: SETUP_PROCESSES })
+        }
+      />
     )
     const overlaps = session.overlaps.map((line) => ({
       ...line,
@@ -1549,8 +1987,10 @@ export const PlanPart: FC<PlanPartProps> = ({
             : undefined
         }
         settings={settings}
+        // A 3+2 setup's card adds frames by a click (`quickFrame`), in place of Selection Mode.
+        addFrames={box === 'folder' && framesCard ? addFramesOf(setup) : undefined}
         tools={
-          box === 'folder'
+          box === 'folder' && !framesCard
             ? {
                 mode: session.mode,
                 onMode: session.setMode,
@@ -1581,7 +2021,7 @@ export const PlanPart: FC<PlanPartProps> = ({
       return
     }
     if (inputs.planPart.directionIndex(aimMatch.direction) < 0) {
-      refuse('Toolpath hasn’t analyzed that direction yet: adding new directions comes next')
+      refuse(NOT_ANALYZED)
       return
     }
     const id = crypto.randomUUID()
@@ -1929,7 +2369,7 @@ export const PlanPart: FC<PlanPartProps> = ({
               <Tooltip
                 tip={
                   addBlocked ??
-                  (aiming
+                  (addingSetup
                     ? 'Stop picking a Z axis'
                     : 'Pick a face or hole for the new setup’s Z axis')
                 }
@@ -1941,10 +2381,27 @@ export const PlanPart: FC<PlanPartProps> = ({
                     disabled={addBlocked !== null}
                     onClick={onAddSetup}
                   >
-                    {aiming ? 'Cancel' : 'Add setup'}
+                    {addingSetup ? 'Cancel' : 'Add setup'}
                   </Button>
                 </span>
               </Tooltip>
+              {/* A 3+2 setup or one of its frames open: a frame added by its Tool Z, as quoting's
+                  Add frame does. Its card adds frames by a click on a face, too. */}
+              {frameSetup ? (
+                <Tooltip
+                  tip={
+                    addingFrame
+                      ? 'Stop picking a Tool Z'
+                      : 'Pick a face or hole on the part for the new frame’s Tool Z'
+                  }
+                >
+                  <span className="inline-flex">
+                    <Button variant="secondary" size="sm" onClick={() => onAddFrame(frameSetup.id)}>
+                      {addingFrame ? 'Cancel' : 'Add frame'}
+                    </Button>
+                  </span>
+                </Tooltip>
+              ) : null}
             </div>
             {status ? (
               <div className="shrink-0 border-t border-gray-100 px-3 py-2 text-xs text-gray-500 dark:border-zinc-800 dark:text-zinc-400">
