@@ -3,7 +3,6 @@ import {
   frameDirectionsOf,
   matchDirection,
   type PlanDirection,
-  sameDirection,
 } from '@toolpath/plan'
 import type { FaceAxis, PartModel } from '@toolpath/viewer'
 
@@ -13,7 +12,6 @@ import {
   type ClickContext,
   hoverRegions,
   plural,
-  type SessionWorld,
 } from '../quoting/plan/region-session'
 
 /*
@@ -41,38 +39,16 @@ export const frameDirections = (
 ): Array<PlanDirection> => [...model.candidateDirections, ...(model.tiltDirections ?? [])]
 
 /**
- * How far from a clicked face's own axis its frame may face to be where the face is read from
- * (`frameWayOf`): a contour or a tilt reading a few degrees off, never a wall read from the side.
- */
-export const NEAR_READ_DEGREES = 10
-
-/**
- * The way a frame faces for a face clicked on a 3+2 setup's card (quoting's `quickFrame`): the
- * face's own axis snapped to `directions` (`frameDirections`), where the face is read from there or
- * from nowhere near; else the one of `readFrom` — the directions a feature on the face is read
- * from — nearest the face's axis, within `NEAR_READ_DEGREES`.
- *
- * Quoting lists the axis itself where it snaps to none, and so would leave a frame that reads
- * nothing: Adopt in a frame offers only what is read from its own direction (`frameWorld`), and a
- * frame asks no analysis of its own. A face Toolpath read a few degrees off its axis — a contour
- * read from a setup's way, or from a tilt direction (`useTiltAsk`) — is then framed where its
- * features are. The setup's reach still refuses a way its machine can't tilt to.
+ * The way a frame faces for a face clicked on a 3+2 setup's card (quoting's `quickFrame`), or a
+ * Tool Z picked for one: the face's own axis snapped to `directions` (`frameDirections`), else the
+ * axis itself, a direction the part has no features from yet. A frame asks no analysis of its own
+ * direction: its features are those the part's tilt analysis reads (`useTiltAsk`), and the setup's
+ * reach refuses a way its machine can't tilt to.
  */
 export const frameWayOf = (
   axis: PlanDirection,
   directions: ReadonlyArray<PlanDirection>,
-  readFrom: ReadonlyArray<PlanDirection> = [],
-): PlanDirection => {
-  const own = matchDirection(directions, axis).direction
-  if (readFrom.length === 0 || matchDirection(readFrom, own).index >= 0) {
-    return own
-  }
-  const along = (direction: PlanDirection) =>
-    (direction.x * axis.x + direction.y * axis.y + direction.z * axis.z) /
-    (Math.hypot(direction.x, direction.y, direction.z) * Math.hypot(axis.x, axis.y, axis.z))
-  const nearest = readFrom.reduce((best, each) => (along(each) > along(best) ? each : best))
-  return along(nearest) >= Math.cos((NEAR_READ_DEGREES * Math.PI) / 180) ? nearest : own
-}
+): PlanDirection => matchDirection(directions, axis).direction
 
 /**
  * The frames listed on 3+2 setup `setup`'s card that still stand on the draft's `setups`: a setup
@@ -96,20 +72,6 @@ export const liveStaged = (
   })
 }
 
-/**
- * The directions Adopt reads a feature on `region` from, each once: the part's readings it could
- * offer, and the tilt directions' where the analysis numbers their faces (`preparationId`), as
- * `offeredTo` takes them.
- */
-export const readFromAt = (
-  world: Pick<SessionWorld, 'readings' | 'tiltReadings' | 'preparationId'>,
-  region: number,
-): Array<PlanDirection> =>
-  [...world.readings, ...(world.preparationId ? (world.tiltReadings ?? []) : [])]
-    .filter((reading) => !reading.unplannable && reading.regions.includes(region))
-    .map((reading) => reading.direction)
-    .filter((direction, at, all) => all.findIndex((each) => sameDirection(each, direction)) === at)
-
 /** What a click on a face does on a 3+2 setup's card (`quickFrameStep`). */
 export type QuickFrameStep =
   /** Nothing listed, and why. */
@@ -125,8 +87,7 @@ export type QuickFrameStep =
 
 /**
  * A click on a face of 3+2 setup `setup`'s card (quoting's `quickFrame`): the face's own axis (a
- * flat face's normal, a round one's axis) snapped to the frame `directions`, or to where the face is
- * read from (`frameWayOf`), then
+ * flat face's normal, a round one's axis) snapped to the frame `directions` (`frameWayOf`), then
  * the frame it would list checked against the frames the setup has, the setups listed to move in,
  * the setups that could, and Confirm's own check (`refusalOf`, which refuses one past the
  * machine's tilt).
@@ -136,7 +97,6 @@ export const quickFrameStep = ({
   region,
   faceAxis,
   directions,
-  readFrom = [],
   staged,
   setups,
   joinableAfter,
@@ -147,8 +107,6 @@ export const quickFrameStep = ({
   faceAxis: FaceAxis | null
   /** The directions a frame snaps to (`frameDirections`). */
   directions: ReadonlyArray<PlanDirection>
-  /** The directions Adopt reads a feature on the clicked face from (`readFromAt`). */
-  readFrom?: ReadonlyArray<PlanDirection>
   /** The frames listed (`liveStaged`). */
   staged: ReadonlyArray<StagedFrame>
   /** The draft's setups. */
@@ -161,7 +119,7 @@ export const quickFrameStep = ({
   if (!faceAxis) {
     return { kind: 'refuse', words: NO_FACE_AXIS }
   }
-  const way = frameWayOf(faceAxis.direction, directions, readFrom)
+  const way = frameWayOf(faceAxis.direction, directions)
   const facing = (direction: PlanDirection | null) =>
     direction !== null && matchDirection([direction], way).index >= 0
   const had = frameDirectionsOf(setup).find(facing)

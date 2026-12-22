@@ -168,7 +168,6 @@ import {
   NOT_ANALYZED,
   openFromList,
   quickFrameStep,
-  readFromAt,
 } from './frame-way'
 import type { PartInputs } from './part-inputs'
 import { addFolderBlocked } from './settings'
@@ -2060,8 +2059,6 @@ export const PlanPart: FC<PlanPartProps> = ({
       region,
       faceAxis,
       directions: frameDirections(model),
-      // Where the face is read from: a frame faces one of them, so its Adopt offers the face.
-      readFrom: readFromAt(sessionWorld, region),
       staged: framesStaged,
       setups: draft.setups,
       joinableAfter: (staged) => {
