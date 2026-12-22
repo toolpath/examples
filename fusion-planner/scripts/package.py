@@ -7,7 +7,7 @@ Exports the last commit (HEAD) of the examples repo into a temporary folder, run
 release/ToolpathPlanner-<version>.zip. Uncommitted changes are never in it.
 
 The zip holds one folder, ToolpathPlanner/: this add-in's folder as committed (source, tests,
-README.md) plus the built palette in app/dist. It installs without Node (Fusion
+README.md, INSTALL.txt) plus the built palette in app/dist. It installs without Node (Fusion
 → Scripts and Add-Ins → Add-Ins → + → that folder) and anyone can work on it from there.
 """
 
@@ -26,37 +26,15 @@ import zipfile
 ADDIN_NAME = 'ToolpathPlanner'
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 
-# Files the zip must carry: what Fusion loads, the built palette, and the README.
+# Files the zip must carry: what Fusion loads, the built palette, the README and the install
+# notes (the committed INSTALL.txt, so they change with the add-in).
 REQUIRED = (f'{ADDIN_NAME}.py', f'{ADDIN_NAME}.manifest', 'config.json',
-            'app/dist/index.html', 'README.md')
+            'app/dist/index.html', 'README.md', 'INSTALL.txt')
 
 # Made by the build in the export, never shipped.
 _SKIP_DIRS = {'node_modules', '__pycache__', '.pytest_cache'}
 _SKIP_FILES = {'.DS_Store'}
 _SKIP_SUFFIXES = ('.pyc', '.pyo', '.tsbuildinfo')
-
-INSTALL_TEXT = """Toolpath Planner — Autodesk Fusion add-in
-
-What it is and how it works: README.md in this folder.
-
-Install
-1. Unzip. Keep the folder named ToolpathPlanner.
-   Move it somewhere it can stay, as Fusion runs it from there.
-2. In Fusion: Utilities > Scripts and Add-Ins (Shift+S) > Add-Ins tab > the + button.
-   Pick the ToolpathPlanner folder.
-3. Select it in the list and click Run. It starts by itself every time Fusion opens.
-
-Use
-- Open the Manufacture workspace. The Toolpath logo is in Milling > Setup.
-- The first time, it asks for your Toolpath API key. Staging is the default.
-  The key is saved in your home folder (.toolpath/planner.json), not in the add-in.
-
-Update
-- Stop the add-in in Scripts and Add-Ins, replace the folder with the new one, then Run.
-
-Work on it
-- The full source is here. See "Check it" in README.md.
-"""
 
 
 def addin_version(root: str) -> str:
@@ -71,8 +49,12 @@ def addin_prefix(repo: str = REPO_ROOT) -> str:
 
 
 def export_head(dest: str, repo: str = REPO_ROOT) -> str:
-    """Write the whole repo's committed tree (HEAD) into dest. Returns HEAD's short hash."""
-    tar = subprocess.run(['git', '-C', repo, 'archive', '--format=tar', 'HEAD'],
+    """Write the whole repo's committed tree (HEAD) into dest, also when repo is a folder inside
+    it. Returns HEAD's short hash."""
+    # Run in a subfolder, git archive writes that subfolder alone: run it at the repo's top.
+    top = subprocess.run(['git', '-C', repo, 'rev-parse', '--show-toplevel'],
+                         check=True, capture_output=True, text=True).stdout.strip()
+    tar = subprocess.run(['git', '-C', top, 'archive', '--format=tar', 'HEAD'],
                          check=True, capture_output=True).stdout
     with tarfile.open(fileobj=io.BytesIO(tar)) as t:
         t.extractall(dest, filter='data')
@@ -121,8 +103,7 @@ def write_zip(out_path: str, root: str) -> int:
     with zipfile.ZipFile(out_path, 'w', zipfile.ZIP_DEFLATED) as z:
         for rel in files:
             z.write(os.path.join(root, rel), f'{ADDIN_NAME}/{rel}')
-        z.writestr(f'{ADDIN_NAME}/INSTALL.txt', INSTALL_TEXT)
-    return len(files) + 1
+    return len(files)
 
 
 def main() -> int:
