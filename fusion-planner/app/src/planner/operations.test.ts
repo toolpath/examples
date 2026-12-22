@@ -204,6 +204,43 @@ describe('a 3+2 setup’s frames', () => {
       [0, 3],
     ])
   })
+
+  it('keys each of two 3+2 setups by its place in the plan, a 3 axis setup between them', () => {
+    // Setup 2 (idx 0, 3+2), Setup 1 (idx 1, 3 axis), then Setup 3 (idx 2, 3+2 held −Y), each
+    // 3+2 setup cutting from its own way and one frame.
+    const SIDE = { x: 0, y: -1, z: 0 }
+    const AWAY = { x: 0.5, y: -0.866, z: 0 }
+    const five: PlanForOperations = {
+      ...plan,
+      setups: [
+        { idx: 0, direction: UP, statedSetup: 0, actions: [action(0, UP), action(1, TILT)] },
+        { ...plan.setups[1]!, statedSetup: 1 },
+        { idx: 2, direction: SIDE, statedSetup: 2, actions: [action(0, SIDE), action(1, AWAY)] },
+      ],
+    }
+    const framed = (name: string, id: string, own: typeof UP, other: typeof UP) => ({
+      name,
+      from: { id, direction: own },
+      frames: [
+        { name: 'Frame 1', direction: own, own: true, places: [0] },
+        { name: 'Frame 2', direction: other, own: false, places: [1] },
+      ],
+    })
+    const both = operationsOf(five, 'mm', [
+      framed('Setup 2', 'Op 20', UP, TILT),
+      { name: 'Setup 1', from: { id: 'Op 10', direction: SIDE }, frames: null },
+      framed('Setup 3', 'Op 30', SIDE, AWAY),
+    ])
+    expect(both.map((setup) => [setup.key, setup.name, setup.hold?.key ?? null])).toEqual([
+      ['setup:0:0', 'Frame 1', 'hold:0'],
+      ['setup:0:1', 'Frame 2', 'hold:0'],
+      ['setup:1', 'Setup 1', null],
+      ['setup:2:0', 'Frame 1', 'hold:2'],
+      ['setup:2:1', 'Frame 2', 'hold:2'],
+    ])
+    expect(both[3]!.hold).toEqual({ key: 'hold:2', name: 'Setup 3', direction: SIDE })
+    expect(both[4]!.operations.map((operation) => operation.key)).toEqual(['action:2:1'])
+  })
 })
 
 describe('directionLabel', () => {

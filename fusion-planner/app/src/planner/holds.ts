@@ -4,6 +4,7 @@ import {
   type PlanDirection,
   plannedSetups,
   sameDirection,
+  type Workholding,
 } from '@toolpath/plan'
 
 /*
@@ -28,6 +29,8 @@ export interface PlannedSetupIn {
   direction?: PlanDirection | null
   /** The draft's setup it was planned from, by its place; absent for one Toolpath added. */
   statedSetup?: number | null
+  /** How it was held: what a plan made before `statedSetup` is matched by, with its direction. */
+  workholding?: Workholding | null
   actions: ReadonlyArray<{ direction?: PlanDirection | null }>
 }
 
@@ -88,6 +91,7 @@ export const planFoldersOf = (
     planned.map((setup) => ({
       directions: setup.direction ? [setup.direction] : [],
       statedSetup: setup.statedSetup,
+      workholding: setup.workholding,
     })),
   )
   return planned.map((each, at) => {

@@ -107,9 +107,46 @@ describe('planFoldersOf', () => {
   it('reads a plan made before Toolpath stated setups by direction', () => {
     const folders = planFoldersOf(draft, [
       planned(0, null, DOWN, [DOWN]),
-      planned(1, null, UP, [UP]),
+      planned(1, null, UP, [UP, TILT]),
+      planned(2, null, SIDE, [SIDE]),
     ])
-    expect(folders.map((folder) => folder.name)).toEqual(['Op 10', 'Op 20'])
+    expect(folders.map((folder) => folder.name)).toEqual(['Op 10', 'Op 20', 'Setup 3'])
+    expect(folders[1]!.frames!.map((frame) => frame.name)).toEqual(['Frame 1', 'Frame 2'])
+  })
+
+  it('leaves a setup Toolpath added out of a 3+2 setup, even one held its way or a frame’s', () => {
+    // Fusion loads it as a setup of its own: in the 3+2 setup, its tick and time would be the setup's.
+    const folders = planFoldersOf(draft, [
+      planned(0, 0, DOWN, [DOWN]),
+      planned(1, 1, UP, [UP, TILT]),
+      planned(2, null, UP, [UP]),
+      planned(3, null, TILT, [TILT]),
+    ])
+    expect(folders.slice(2)).toEqual([
+      { name: 'Setup 3', from: null, frames: null },
+      { name: 'Setup 4', from: null, frames: null },
+    ])
+  })
+
+  it('names each setup Toolpath split one stated setup into for it, with that part’s frames', () => {
+    const folders = planFoldersOf(draft, [planned(0, 1, UP, [UP, TILT]), planned(1, 1, UP, [SIDE])])
+    expect(
+      folders.map((folder) => [folder.name, folder.from?.id, folder.frames?.map((f) => f.name)]),
+    ).toEqual([
+      ['Op 20', 'Op 20', ['Frame 1', 'Frame 2']],
+      ['Op 20', 'Op 20', ['Frame 3']],
+    ])
+  })
+
+  it('lists a 3+2 setup cutting only from its own way with its one Frame 1, which Fusion folds into the setup', () => {
+    const own = setup('Op 30', UP, { process: '3+2', features: [{ tag: 'hole1' }] })
+    const plan = [planned(0, 0, UP, [UP, UP])]
+    expect(planFoldersOf([own], plan)[0]!.frames).toEqual([
+      { name: 'Frame 1', direction: UP, own: true, places: [0, 1] },
+    ])
+    expect(fusionLayoutOf([own], plan).setups).toEqual([
+      { setup: 0, direction: [0, 0, 1], name: 'Op 30', folders: [] },
+    ])
   })
 })
 
@@ -236,6 +273,44 @@ describe('frames from Add frames, loaded into Fusion', () => {
     const plan = [planned(0, 0, UP, [UP, BACK])]
     expect(fusionLayoutOf(confirmed().setups, plan).setups[0]!.folders).toEqual([
       { name: 'Frame 3', direction: [BACK.x, BACK.y, BACK.z] },
+    ])
+  })
+
+  it('names the frames of a 3+2 setup made only by Add frames the same in Review as in Fusion', () => {
+    // A 3+2 setup with nothing in its own way: two faces' frames added, then a feature in each.
+    const pick = (region: number) => ({
+      axis: TILT,
+      from: 'plane' as const,
+      flipped: false,
+      region,
+    })
+    const empty = play(
+      emptyDraft(),
+      { kind: 'addSetup', direction: UP, id: 'a' },
+      { kind: 'setProcess', setupId: 'a', process: '3+2', processes: SETUP_PROCESSES },
+    )
+    const staged = stageFace(stageFace([], { direction: TILT, pick: pick(1) }), {
+      direction: BACK,
+      pick: pick(2),
+    })
+    const after = play(
+      empty,
+      ...stagedActions(staged, 'a'),
+      adopt('a', TILT, 'hole2'),
+      adopt('a', BACK, 'slot3'),
+    )
+    // Toolpath plans the one setup, cutting nothing from its own way.
+    const plan = [planned(0, 0, UP, [TILT, BACK])]
+    const [review] = planFoldersOf(after.setups, plan)
+    // Its own way is no frame: its frames are the two added, Frame 1 and Frame 2, in both, and each
+    // a Fusion folder, the setup itself holding none of their operations.
+    expect(review!.frames!.map((frame) => [frame.name, frame.own, frame.places])).toEqual([
+      ['Frame 1', false, [0]],
+      ['Frame 2', false, [1]],
+    ])
+    expect(fusionLayoutOf(after.setups, plan).setups[0]!.folders.map((f) => f.name)).toEqual([
+      'Frame 1',
+      'Frame 2',
     ])
   })
 })

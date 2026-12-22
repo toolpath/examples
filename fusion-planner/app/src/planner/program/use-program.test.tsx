@@ -134,3 +134,56 @@ describe('useProgram', () => {
     expect(result.current.toolMarks?.label).toBe('Cuts pocket')
   })
 })
+
+describe('useProgram: a 3+2 setup’s frames', () => {
+  const action = (actionId: string, intent: string, tag: string) => ({
+    actionId,
+    idx: 0,
+    intent,
+    toolName: 'flat',
+    toolKey: 'flat',
+    tool: flat,
+    featureTags: [tag],
+  })
+  // A 3+2 setup held up, planned as one setup cutting from its own way and a frame 30° off, then
+  // a 3 axis setup below.
+  const UP = { x: 0, y: 0, z: 1 }
+  const TILT = { x: 0.5, y: 0, z: 0.866 }
+  const held: ProgramPlanInput = {
+    setups: [
+      {
+        idx: 0,
+        direction: UP,
+        actions: [action('a-0', 'Rough', 'pocket'), { ...action('a-1', 'Drill', 'hole'), idx: 1 }],
+      },
+      { idx: 1, direction: { x: 0, y: 0, z: -1 }, actions: [action('a-2', 'Wall', 'slot')] },
+    ],
+  }
+  const heldFolders = operationsOf(held, 'mm', [
+    {
+      name: 'Setup 2',
+      from: { id: 'Op 20', direction: UP },
+      frames: [
+        { name: 'Frame 1', direction: UP, own: true, places: [0] },
+        { name: 'Frame 2', direction: TILT, own: false, places: [1] },
+      ],
+    },
+    { name: 'Setup 1', from: { id: 'Op 10', direction: { x: 0, y: 0, z: -1 } }, frames: null },
+  ])
+
+  it('puts a 3+2 setup selected in focus over its frames’ operations, lighting all they cut', () => {
+    const { lines, setups, files } = programLines(heldFolders, held, null, new Set())
+    const { result } = renderHook(() =>
+      useProgram({ lines, setups, files, base: null, featureName: (tag) => tag, trimmed: [] }),
+    )
+    act(() => result.current.pickInProgram(new Set(['hold:0'])))
+    expect(result.current.focus).toMatchObject({ kind: 'folder', name: 'Setup 2' })
+    expect(result.current.focus?.ops.map((op) => op.sourceKey)).toEqual([
+      'action:0:0',
+      'action:0:1',
+    ])
+    expect(result.current.litTags).toEqual(['pocket', 'hole'])
+    // Turned to the way the setup is held, as its Fusion setup is.
+    expect(result.current.viewDirection).toEqual({ x: 0, y: 0, z: 1 })
+  })
+})
