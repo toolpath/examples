@@ -218,7 +218,7 @@ describe('programLines', () => {
 })
 
 describe('programLines: a 3+2 setup’s frames', () => {
-  // The two setups as the frames of one 3+2 setup held +Z, as `reviewFolderOf` reads them.
+  // The two setups as the frames of one 3+2 setup held +Z, as `reviewFoldersOf` reads them.
   const hold = { id: 'Op 20', name: 'Setup 2', direction: { x: 0, y: 0, z: 1 } }
   const frames = operationsOf(
     plan,

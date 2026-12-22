@@ -183,7 +183,7 @@ export const toolpathActionsByKey = <A extends { idx: number }>(
 
 /**
  * Each setup and its operations, in the plan's order; a setup named for its folder, and put under
- * the 3+2 setup it is a frame of, by `folderOf` (`reviewFolderOf`).
+ * the 3+2 setup it is a frame of, by `folderOf` (`reviewFoldersOf`).
  */
 export const operationsOf = (
   plan: PlanForOperations,

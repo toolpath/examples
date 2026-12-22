@@ -4,7 +4,9 @@ import {
   featureDirection,
   framesOf,
   type PlanDirection,
+  plannedSetups,
   sameDirection,
+  type Workholding,
 } from '@toolpath/plan'
 
 /*
@@ -116,27 +118,43 @@ export interface ReviewFolder {
   hold: { id: string; name: string; direction: PlanDirection } | null
 }
 
+/** One of Toolpath's setups as Review reads it (`EnginePlanSetup`). */
+interface PlannedForReview {
+  idx: number
+  direction?: PlanDirection | null
+  /** The place of the setup Toolpath was told it is planned from; absent for one it added. */
+  statedSetup?: number | null
+  workholding?: Workholding | null
+}
+
 /**
- * Where Review lists a setup of the plan, as quoting's Results tree lists a 3+2 setup's frames under
- * it: by the setup the plan says it was planned from (`statedSetup`), else by its direction. A 3 axis
- * setup is its folder, named for it; a direction of a 3+2 setup's is the frame facing it ("Frame 1"
- * its own), under the setup. Null for one of Toolpath's own (none stated, or facing no way stated).
+ * Where Review lists each of Toolpath's setups, as quoting's Results tree lists a 3+2 setup's
+ * frames under it. Each is matched to the setup it was planned from as quoting matches it
+ * (`plannedSetups`), among the setups Toolpath was told (`statedSetupsOf`): by `statedSetup`, or on
+ * a plan made before Toolpath stated it, by direction. A stated setup facing another way than it
+ * was told (a plan of other setups than these) is read by its direction. A 3 axis setup is its own
+ * folder, named for it; a direction of a 3+2 setup's is the frame facing it ("Frame 1" its own),
+ * under the setup. Null for one Toolpath added, whichever way it faces: it loads into Fusion as a
+ * setup of its own.
  */
-export const reviewFolderOf = (setups: ReadonlyArray<DraftSetup>) => {
+export const reviewFoldersOf = (
+  setups: ReadonlyArray<DraftSetup>,
+  planned: ReadonlyArray<PlannedForReview>,
+): ((setup: { idx: number }) => ReviewFolder | null) => {
   const stated = statedSetupsOf(setups)
-  return (planned: {
-    direction?: PlanDirection | null
-    statedSetup?: number | null
-  }): ReviewFolder | null => {
-    const way = planned.direction ?? null
-    const at = typeof planned.statedSetup === 'number' ? stated[planned.statedSetup] : undefined
-    // A plan of other setups than these, its places shifted, is read by direction.
+  const matched = plannedSetups(
+    stated.map((each) => each.setup),
+    planned.map(({ direction, statedSetup, workholding }) => ({
+      directions: direction ? [direction] : [],
+      statedSetup,
+      workholding,
+    })),
+  )
+  const folderOf = (way: PlanDirection | null, told: DraftSetup | null): ReviewFolder | null => {
     const each =
-      at && (!way || sameDirection(at.setup.direction, way))
-        ? at
-        : way
-          ? stated.find((one) => sameDirection(one.setup.direction, way))
-          : undefined
+      told && way && !sameDirection(told.direction, way)
+        ? stated.find((one) => sameDirection(one.setup.direction, way))
+        : stated.find((one) => one.setup === told)
     if (!each) {
       return null
     }
@@ -150,4 +168,8 @@ export const reviewFolderOf = (setups: ReadonlyArray<DraftSetup>) => {
       hold: { id: setup.id, name: setup.name, direction: setup.direction },
     }
   }
+  const folders = new Map(
+    planned.map((one, at) => [one.idx, folderOf(one.direction ?? null, matched[at] ?? null)]),
+  )
+  return (setup) => folders.get(setup.idx) ?? null
 }

@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { PlanDraft } from '../quoting/plan/plan-draft'
 import { stagedActions, stageFace, stageSetup, tryActions } from '../quoting/plan/quick-frames'
-import { fusionLayoutOf, reviewFolderOf, statedSetupsOf } from './holds'
+import { fusionLayoutOf, reviewFoldersOf, statedSetupsOf } from './holds'
 import { emptyDraft } from './local-draft'
 import { partInputsOf } from './part-inputs'
 
@@ -228,7 +228,7 @@ describe('frames from Add frames, loaded into Fusion', () => {
   })
 })
 
-describe('reviewFolderOf', () => {
+describe('reviewFoldersOf', () => {
   // Held UP, cutting hole2 tilted 1° from UP (as a frame added on the part can be) and hole3 TILT.
   const NEAR = { x: 0, y: Math.sin(Math.PI / 180), z: Math.cos(Math.PI / 180) }
   const op = setup('Op 20', UP, {
@@ -243,13 +243,26 @@ describe('reviewFolderOf', () => {
   const frameName = (direction: typeof UP) =>
     frames.find((frame) => sameDirection(frame.direction, direction))!.name
   const hold = { id: 'Op 20', name: 'Op 20', direction: UP }
-  const folderOf = reviewFolderOf([setup('Op 10', DOWN), op])
+  /** Each of Toolpath's setups, by place, as Review lists it. */
+  const folders = (planned: Array<{ direction: typeof UP; statedSetup?: number }>) => {
+    const withIdx = planned.map((each, idx) => ({ idx, ...each }))
+    return withIdx.map(reviewFoldersOf([setup('Op 10', DOWN), op], withIdx))
+  }
+  // As Toolpath plans what it is told: Op 10, then Op 20's own way and its two frames.
+  const told = [
+    { statedSetup: 0, direction: DOWN },
+    { statedSetup: 1, direction: UP },
+    { statedSetup: 2, direction: NEAR },
+    { statedSetup: 3, direction: TILT },
+  ]
 
   it('lists a 3 axis setup as its own folder, and each direction of a 3+2 setup as its frame under it', () => {
-    expect(folderOf({ statedSetup: 0, direction: DOWN })).toEqual({ name: 'Op 10', hold: null })
-    expect(folderOf({ statedSetup: 1, direction: UP })).toEqual({ name: frameName(UP), hold })
-    expect(folderOf({ statedSetup: 2, direction: NEAR })).toEqual({ name: frameName(NEAR), hold })
-    expect(folderOf({ statedSetup: 3, direction: TILT })).toEqual({ name: frameName(TILT), hold })
+    expect(folders(told)).toEqual([
+      { name: 'Op 10', hold: null },
+      { name: frameName(UP), hold },
+      { name: frameName(NEAR), hold },
+      { name: frameName(TILT), hold },
+    ])
     // The setup's own direction is its first frame; one 1° off it is a frame of its own.
     expect([frameName(UP), frameName(NEAR), frameName(TILT)]).toEqual([
       'Frame 1',
@@ -258,13 +271,37 @@ describe('reviewFolderOf', () => {
     ])
   })
 
-  it('reads a setup by its direction where the plan states none, or one facing elsewhere', () => {
-    expect(folderOf({ direction: NEAR })).toEqual({ name: 'Frame 2', hold })
-    expect(folderOf({ statedSetup: 0, direction: TILT })).toEqual({ name: 'Frame 3', hold })
+  it('leaves a setup Toolpath added out of a 3+2 setup, even one facing the way a frame does', () => {
+    // Fusion loads it as a setup of its own: under the setup, its tick and time would be the setup's.
+    const added = folders([...told, { direction: NEAR }, { direction: SIDE }])
+    expect(added.slice(4)).toEqual([null, null])
   })
 
-  it('leaves a setup of Toolpath’s own, facing no way stated, to be named by its place', () => {
-    expect(folderOf({ direction: SIDE })).toBeNull()
-    expect(folderOf({ statedSetup: 9, direction: SIDE })).toBeNull()
+  it('lists each part of one way Toolpath split under the frame it was told', () => {
+    expect(folders([...told, { statedSetup: 2, direction: NEAR }]).at(-1)).toEqual({
+      name: 'Frame 2',
+      hold,
+    })
+  })
+
+  it('reads a plan made before Toolpath stated setups by direction', () => {
+    expect(
+      folders([{ direction: DOWN }, { direction: UP }, { direction: TILT }, { direction: SIDE }]),
+    ).toEqual([
+      { name: 'Op 10', hold: null },
+      { name: 'Frame 1', hold },
+      { name: 'Frame 3', hold },
+      null,
+    ])
+  })
+
+  it('reads a stated setup facing another way than it was told by its direction', () => {
+    // A plan of other setups than these: places shifted.
+    expect(
+      folders([
+        { statedSetup: 0, direction: TILT },
+        { statedSetup: 1, direction: SIDE },
+      ]),
+    ).toEqual([{ name: 'Frame 3', hold }, null])
   })
 })
