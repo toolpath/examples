@@ -32,7 +32,7 @@ import { PlanPart } from './plan-part'
 import { ReviewPlan } from './review-plan'
 import { reviewBlocked } from './review-rows'
 import { type Step, StepFooter, StepHeader } from './step-header'
-import { folderNameOf, fusionLayoutOf } from './holds'
+import { fusionLayoutOf, reviewFolderOf } from './holds'
 import { leaveOutOf, operationsOf, type PlanForOperations, type PlanToolpaths } from './operations'
 import { autoPlanFor, planForFeatures, requestKeyOf, seedFoldersOf, userPlans } from './auto-plan'
 import { DEFAULT_WORKHOLDING, MACHINE_ID } from './engine-defaults'
@@ -646,7 +646,7 @@ export const PlanPage = ({
         ? operationsOf(
             enginePlan as unknown as PlanForOperations,
             units,
-            folderNameOf(draft.savedDraft.setups),
+            reviewFolderOf(draft.savedDraft.setups),
             toolpathsRead,
           )
         : [],

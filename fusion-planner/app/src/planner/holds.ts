@@ -3,6 +3,7 @@ import {
   directionsOf,
   featureDirection,
   framesOf,
+  type PlanDirection,
   sameDirection,
 } from '@toolpath/plan'
 
@@ -108,9 +109,45 @@ export const fusionLayoutOf = (setups: ReadonlyArray<DraftSetup>): FusionLayout 
   }
 }
 
-/** The name of the draft's setup or frame facing `direction`, by which Review names the plan's setup; null for none. */
-export const folderNameOf =
-  (setups: ReadonlyArray<DraftSetup>) =>
-  (direction: { x: number; y: number; z: number }): string | null =>
-    statedSetupsOf(setups).find((each) => sameDirection(each.setup.direction, direction))?.setup
-      .name ?? null
+/** Where Review lists one of the plan's setups: its folder's name, and the 3+2 setup it is a frame of. */
+export interface ReviewFolder {
+  name: string
+  /** The draft's 3+2 setup it is a frame of, listed over its frames: its id, name and own direction. */
+  hold: { id: string; name: string; direction: PlanDirection } | null
+}
+
+/**
+ * Where Review lists a setup of the plan, as quoting's Results tree lists a 3+2 setup's frames under
+ * it: by the setup the plan says it was planned from (`statedSetup`), else by its direction. A 3 axis
+ * setup is its folder, named for it; a direction of a 3+2 setup's is the frame facing it ("Frame 1"
+ * its own), under the setup. Null for one of Toolpath's own (none stated, or facing no way stated).
+ */
+export const reviewFolderOf = (setups: ReadonlyArray<DraftSetup>) => {
+  const stated = statedSetupsOf(setups)
+  return (planned: {
+    direction?: PlanDirection | null
+    statedSetup?: number | null
+  }): ReviewFolder | null => {
+    const way = planned.direction ?? null
+    const at = typeof planned.statedSetup === 'number' ? stated[planned.statedSetup] : undefined
+    // A plan of other setups than these, its places shifted, is read by direction.
+    const each =
+      at && (!way || sameDirection(at.setup.direction, way))
+        ? at
+        : way
+          ? stated.find((one) => sameDirection(one.setup.direction, way))
+          : undefined
+    if (!each) {
+      return null
+    }
+    const setup = setups.find((one) => one.id === each.holdId)
+    if (setup?.process !== '3+2') {
+      return { name: each.setup.name, hold: null }
+    }
+    const frame = framesOf(setup).find((one) => sameDirection(one.direction, each.setup.direction))
+    return {
+      name: frame?.name ?? each.frame ?? each.setup.name,
+      hold: { id: setup.id, name: setup.name, direction: setup.direction },
+    }
+  }
+}

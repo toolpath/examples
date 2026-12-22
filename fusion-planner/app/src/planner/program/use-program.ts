@@ -107,7 +107,12 @@ export const useProgram = ({
   const pickedTool = useMemo(() => selectedTool(tools, selected), [tools, selected])
   const pickedFolder = useMemo(() => {
     const [key] = selected
-    if (selected.size !== 1 || key === undefined || !key.startsWith('setup:')) {
+    // A folder: a setup's, or a 3+2 setup's over its frames' (`hold:`).
+    if (
+      selected.size !== 1 ||
+      key === undefined ||
+      !(key.startsWith('setup:') || key.startsWith('hold:'))
+    ) {
       return null
     }
     const under = new Set(actionsUnder(lines, key))

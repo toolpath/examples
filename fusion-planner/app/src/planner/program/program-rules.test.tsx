@@ -91,7 +91,7 @@ const report = {
 const SLOW = makeRule('operation', 'any', 'cutTime', 'mm', { value: 600, color: 'brown' } as never)
 const RULES: DfmRuleRef[] = [OUTSIDE_CRIB_RULE, SLOW].map((rule) => ({ ...rule, setId: 'shop' }))
 
-const folders = operationsOf(plan, 'mm', () => 'Folder 1', toolpaths)
+const folders = operationsOf(plan, 'mm', () => ({ name: 'Folder 1', hold: null }), toolpaths)
 const { lines } = programLines(folders, plan, toolpaths, new Set())
 const flags = ruleFlags(
   checkTimes(plan, toolpaths, [], 'part'),

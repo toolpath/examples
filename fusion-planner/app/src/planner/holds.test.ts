@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { PlanDraft } from '../quoting/plan/plan-draft'
 import { stagedActions, stageFace, stageSetup, tryActions } from '../quoting/plan/quick-frames'
-import { folderNameOf, fusionLayoutOf, statedSetupsOf } from './holds'
+import { fusionLayoutOf, reviewFolderOf, statedSetupsOf } from './holds'
 import { emptyDraft } from './local-draft'
 import { partInputsOf } from './part-inputs'
 
@@ -228,15 +228,43 @@ describe('frames from Add frames, loaded into Fusion', () => {
   })
 })
 
-describe('folderNameOf', () => {
-  it('names a plan setup for the setup or frame facing its way, and none where none does', () => {
-    const op = setup('Op 20', UP, { process: '3+2', features: [{ tag: 'hole2', direction: TILT }] })
-    const name = folderNameOf([setup('Op 10', DOWN), op])
-    expect(name(DOWN)).toBe('Op 10')
-    expect(name(UP)).toBe('Op 20')
-    expect(name(TILT)).toBe(
-      framesOf(op).find((frame) => sameDirection(frame.direction, TILT))?.name,
-    )
-    expect(name(SIDE)).toBeNull()
+describe('reviewFolderOf', () => {
+  // Held UP, cutting hole2 tilted 1° from UP (as a frame added on the part can be) and hole3 TILT.
+  const NEAR = { x: 0, y: Math.sin(Math.PI / 180), z: Math.cos(Math.PI / 180) }
+  const op = setup('Op 20', UP, {
+    process: '3+2',
+    features: [
+      { tag: 'hole1' },
+      { tag: 'hole2', direction: NEAR },
+      { tag: 'hole3', direction: TILT },
+    ],
+  })
+  const frames = framesOf(op)
+  const frameName = (direction: typeof UP) =>
+    frames.find((frame) => sameDirection(frame.direction, direction))!.name
+  const hold = { id: 'Op 20', name: 'Op 20', direction: UP }
+  const folderOf = reviewFolderOf([setup('Op 10', DOWN), op])
+
+  it('lists a 3 axis setup as its own folder, and each direction of a 3+2 setup as its frame under it', () => {
+    expect(folderOf({ statedSetup: 0, direction: DOWN })).toEqual({ name: 'Op 10', hold: null })
+    expect(folderOf({ statedSetup: 1, direction: UP })).toEqual({ name: frameName(UP), hold })
+    expect(folderOf({ statedSetup: 2, direction: NEAR })).toEqual({ name: frameName(NEAR), hold })
+    expect(folderOf({ statedSetup: 3, direction: TILT })).toEqual({ name: frameName(TILT), hold })
+    // The setup's own direction is its first frame; one 1° off it is a frame of its own.
+    expect([frameName(UP), frameName(NEAR), frameName(TILT)]).toEqual([
+      'Frame 1',
+      'Frame 2',
+      'Frame 3',
+    ])
+  })
+
+  it('reads a setup by its direction where the plan states none, or one facing elsewhere', () => {
+    expect(folderOf({ direction: NEAR })).toEqual({ name: 'Frame 2', hold })
+    expect(folderOf({ statedSetup: 0, direction: TILT })).toEqual({ name: 'Frame 3', hold })
+  })
+
+  it('leaves a setup of Toolpath’s own, facing no way stated, to be named by its place', () => {
+    expect(folderOf({ direction: SIDE })).toBeNull()
+    expect(folderOf({ statedSetup: 9, direction: SIDE })).toBeNull()
   })
 })
