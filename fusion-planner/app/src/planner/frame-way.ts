@@ -192,9 +192,11 @@ export const addFramesFooter = (
 
 /**
  * What hover lights on the part. On a 3+2 setup's card (`onCard`), the face under the pointer
- * alone, as picking a Z axis lights it: a click there lists a frame facing the face's own axis
- * (`quickFrameStep`), never the feature the face is in. Elsewhere, what a click would take
- * (`hoverRegions`).
+ * alone, as picking a Z axis lights it: what a click there mostly does is list a frame facing the
+ * face's own axis (`quickFrameStep`). Where the setup has that frame already, though, a click
+ * selects the feature it holds there (`showClicked`), lit whole, which hover doesn't foretell: the
+ * viewer reads a face's axis on a click only, never on a hover, so hover can't tell the two apart.
+ * Elsewhere, what a click would take (`hoverRegions`).
  *
  * Quoting's card reads hover as Adopt does, which lights a face alone only where more than one
  * feature reads it, as its tilt analysis usually makes so on a 3+2 setup. The add-in asks for the
