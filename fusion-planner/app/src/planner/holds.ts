@@ -13,9 +13,12 @@ import {
   from one of the setup's directions (`direction`, Engine API 1.53). Each of the plan's setups is the
   draft setup it was planned from (`plannedSetups`: its `statedSetup`), named for it; one Toolpath
   added is "Setup N". A 3+2 setup's actions are grouped into its frames by the direction each points
-  from, as quoting's Results tree groups a 3+2 setup's rows (`resultsView`): the setup's Plan Part
-  frames first (`framesOf`), each in its place, then each other direction an action points from,
-  "Frame N" by place, and a frame no action points from left out. Review lists a 3+2 setup over its
+  from, in quoting's order (`waysOf`): the setup's Plan Part frames first (`framesOf`), each in its
+  place, then each other direction an action points from, "Frame N" by place, and a frame no action
+  points from left out. By the action's own direction, which Fusion orients its pass by; Review's
+  paint and colours come from quoting's `resultsView`, whose rows take their feature's machining
+  direction instead, so an action Toolpath cuts from another way than its feature was read from is
+  listed under the frame it is cut from, its face painted in its feature's. Review lists a 3+2 setup over its
   frames (`operations.ts`); Fusion loads it as one setup whose tilted passes the importer
   tool-orients, each frame's operations in a Fusion folder of its name, but those of the setup's own
   direction, which stay in the setup (`fusionLayoutOf`, the add-in's `fusion_layout.py`).
