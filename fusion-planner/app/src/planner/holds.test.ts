@@ -150,6 +150,91 @@ describe('planFoldersOf', () => {
   })
 })
 
+describe('planFoldersOf: a plan of 3+2 and 3 axis setups, as a Fusion part made it', () => {
+  // Shaped on a part planned in Fusion: Setup 1 a 3+2 setup held −Y with two frames added from
+  // faces (Add frames) that no feature was put in yet; Setup 2 a 3+2 setup held +Y that a 3 axis
+  // setup held 87° off it was moved into; Setup 3 a 3 axis setup.
+  const MINUS_Y = { x: 0, y: -1, z: 0 }
+  const PLUS_Y = { x: 0, y: 1, z: 0 }
+  const OFF = { x: -0.32516918038453485, y: 0.04949180367043298, z: 0.9443598707576986 }
+  const FACE_A = { x: 1, y: 0, z: 0 }
+  const FACE_B = { x: -1, y: 0, z: 0 }
+  const setup1 = setup('Setup 1', MINUS_Y, {
+    process: '3+2',
+    features: [{ tag: 'hole1' }],
+    frames: [MINUS_Y, FACE_A, FACE_B],
+  })
+  const setup2 = setup('Setup 2', PLUS_Y, {
+    process: '3+2',
+    features: [{ tag: 'pocket2' }, { tag: 'slot3', direction: OFF }],
+  })
+  const setup3 = setup('Setup 3', DOWN, { features: [{ tag: 'face4' }] })
+  const ops = (n: number, way: typeof UP) => Array.from({ length: n }, () => way)
+
+  it('lists a 3+2 setup whose added frames got no operations as the setup over Frame 1', () => {
+    const [one] = planFoldersOf([setup1], [planned(0, 0, MINUS_Y, ops(20, MINUS_Y))])
+    expect(one).toEqual({
+      name: 'Setup 1',
+      from: { id: 'Setup 1', direction: MINUS_Y },
+      frames: [
+        {
+          name: 'Frame 1',
+          direction: MINUS_Y,
+          own: true,
+          places: Array.from({ length: 20 }, (_, at) => at),
+        },
+      ],
+    })
+  })
+
+  it('keeps each stated setup its own folder: three setups planned, three folders', () => {
+    const folders = planFoldersOf(
+      [setup1, setup2, setup3],
+      [
+        planned(0, 0, MINUS_Y, ops(20, MINUS_Y)),
+        planned(1, 1, PLUS_Y, [...ops(6, PLUS_Y), ...ops(12, OFF)]),
+        planned(2, 2, DOWN, ops(4, DOWN)),
+      ],
+    )
+    expect(
+      folders.map((folder) => [
+        folder.name,
+        folder.from?.id,
+        folder.frames?.map((frame) => [frame.name, frame.places.length]) ?? null,
+      ]),
+    ).toEqual([
+      ['Setup 1', 'Setup 1', [['Frame 1', 20]]],
+      [
+        'Setup 2',
+        'Setup 2',
+        [
+          ['Frame 1', 6],
+          ['Frame 2', 12],
+        ],
+      ],
+      ['Setup 3', 'Setup 3', null],
+    ])
+  })
+
+  it('gives a 3 axis setup no frames, whatever ways its operations point', () => {
+    const [three] = planFoldersOf([setup3], [planned(0, 0, DOWN, [DOWN, OFF, DOWN])])
+    expect(three).toEqual({
+      name: 'Setup 3',
+      from: { id: 'Setup 3', direction: DOWN },
+      frames: null,
+    })
+  })
+
+  it('keeps two 3 axis setups held alike apart, by the setup each was stated as', () => {
+    const twin = setup('Setup 4', DOWN, { features: [{ tag: 'face5' }] })
+    const folders = planFoldersOf(
+      [setup3, twin],
+      [planned(0, 0, DOWN, [DOWN]), planned(1, 1, DOWN, [DOWN])],
+    )
+    expect(folders.map((folder) => folder.from?.id)).toEqual(['Setup 3', 'Setup 4'])
+  })
+})
+
 describe('fusionLayoutOf', () => {
   it('names each setup planned from the draft’s for it, a 3+2 setup with a folder per frame but its own', () => {
     const layout = fusionLayoutOf(
