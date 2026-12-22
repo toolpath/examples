@@ -3,6 +3,7 @@ import {
   frameDirectionsOf,
   matchDirection,
   type PlanDirection,
+  sameDirection,
 } from '@toolpath/plan'
 import type { FaceAxis, PartModel } from '@toolpath/viewer'
 
@@ -19,6 +20,19 @@ import {
   them, as quoting's `part-plan.tsx` wires its own): the way a clicked face's frame faces, what the
   click does, what hover lights, which listed frames still stand, and the card's footer.
 */
+
+/** Said on a frame's Confirm while the part's tilt directions, which frames snap to, are on their way. */
+export const TILT_PENDING = 'Waiting for the tilt analysis: frames snap to the directions it finds'
+
+/**
+ * A frame's Confirm (Add frames', Add frame's) held while the part's tilt analysis is on its way
+ * (`pending`): a frame added then would face a face's own axis, and have it analyzed (billed), where
+ * the tilt analysis may bring a direction it snaps to. A footer already off keeps its own reason.
+ */
+export const heldForTilt = <F extends { live: boolean; tip: string | null }>(
+  footer: F,
+  pending: boolean,
+): F => (pending && footer.live ? { ...footer, live: false, tip: TILT_PENDING } : footer)
 
 /** Said where a face clicked on a 3+2 setup's card has no axis of its own. */
 export const NO_FACE_AXIS = 'Click a flat face or a round one.'
@@ -48,14 +62,35 @@ export const frameWayOf = (
  * to move in that is still there and 3 axis, a frame to remove that the setup still has, a new
  * frame facing a way it still has none. One the draft lost under the list (an undo, a row removed
  * from the tree) is let go, so the list, its footer and Confirm count only what Confirm can do.
+ *
+ * Each new frame faces its way snapped again to `directions` (`frameDirections`), where given: one
+ * listed by a face's own axis before the tilt analysis landed faces the tilt direction it brought,
+ * once, rather than a near copy of it that Toolpath would analyze apart (billed).
  */
 export const liveStaged = (
   staged: ReadonlyArray<StagedFrame>,
   setup: DraftSetup,
   setups: ReadonlyArray<DraftSetup>,
+  directions?: ReadonlyArray<PlanDirection>,
 ): Array<StagedFrame> => {
   const had = frameDirectionsOf(setup)
-  return staged.filter((frame) => {
+  /** A new frame's way, snapped where it now matches one of `directions`; else as listed. */
+  const snap = (frame: StagedFrame): StagedFrame => {
+    if (!directions || frame.kind !== 'face') {
+      return frame
+    }
+    const match = matchDirection(directions, frame.direction)
+    return match.index >= 0 ? { ...frame, direction: match.direction } : frame
+  }
+  const snapped = staged.map(snap)
+  const once = snapped.filter(
+    (frame, at) =>
+      frame.kind !== 'face' ||
+      snapped.findIndex(
+        (other) => other.kind === 'face' && sameDirection(other.direction, frame.direction),
+      ) === at,
+  )
+  return once.filter((frame) => {
     if (frame.kind === 'setup') {
       const other = setups.find((each) => each.id === frame.setupId)
       return other !== undefined && other.id !== setup.id && other.process === '3axis'

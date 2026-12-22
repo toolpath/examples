@@ -3,7 +3,7 @@ import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { JobEvent, PartFiles } from '../backend/types'
-import { askStanding, useDirectionAsks } from './use-direction-asks'
+import { askStanding, NEAR_KNOWN, useDirectionAsks } from './use-direction-asks'
 
 /*
   The direction asks, as quoting's: a direction a setup or frame is made facing is analyzed once,
@@ -86,19 +86,27 @@ describe('useDirectionAsks', () => {
     addDirections.mockClear()
   })
 
-  const hook = (onAnalyzed = vi.fn(() => Promise.resolve())) => {
+  const hook = (onAnalyzed = vi.fn(() => Promise.resolve()), tilting = false) => {
     const refuse = vi.fn()
     const rendered = renderHook(
-      ({ report, directions }) =>
+      ({ report, directions, tiltDirections, tilting }) =>
         useDirectionAsks({
           partKey: 'k',
           report,
           directions,
-          tiltDirections: [TILT],
+          tiltDirections,
+          tilting,
           onAnalyzed,
           refuse,
         }),
-      { initialProps: { report: BEFORE as unknown, directions: known([UP, SIDE]) } },
+      {
+        initialProps: {
+          report: BEFORE as unknown,
+          directions: known([UP, SIDE]),
+          tiltDirections: [TILT] as ReadonlyArray<PlanDirection>,
+          tilting,
+        },
+      },
     )
     return { ...rendered, refuse, onAnalyzed }
   }
@@ -124,7 +132,12 @@ describe('useDirectionAsks', () => {
     send(event({ state: 'done', result: { partId: 'p', preparationId: 'prep-2', files } }))
     expect(onAnalyzed).toHaveBeenCalledWith(files)
     expect(result.current.standingOf(FACE)).toBe('analyzing')
-    rerender({ report: AFTER, directions: known([UP, SIDE, FACE]) })
+    rerender({
+      report: AFTER,
+      directions: known([UP, SIDE, FACE]),
+      tiltDirections: [TILT],
+      tilting: false,
+    })
     expect(result.current.standingOf(FACE)).toBe('analyzed')
     act(() => result.current.analyze(FACE))
     expect(addDirections).toHaveBeenCalledTimes(1)
@@ -169,8 +182,41 @@ describe('useDirectionAsks', () => {
     const { result, rerender } = hook()
     act(() => result.current.analyze(FACE))
     send(event({ state: 'done', result: { files } }))
-    rerender({ report: AFTER, directions: known([UP, SIDE]) })
+    rerender({
+      report: AFTER,
+      directions: known([UP, SIDE]),
+      tiltDirections: [TILT],
+      tilting: false,
+    })
     expect(result.current.standingOf(FACE)).toBe('failed')
+  })
+
+  it('waits while the tilt analysis runs, and asks only what the tilt didn’t bring', () => {
+    // FACE and ODD asked while the tilt is out; the tilt brings ODD as one of its directions.
+    const { result, rerender } = hook(undefined, true)
+    act(() => result.current.analyze(FACE))
+    act(() => result.current.analyze(ODD))
+    expect(addDirections).not.toHaveBeenCalled()
+    expect(result.current.standingOf(FACE)).toBe('analyzing')
+    rerender({
+      report: AFTER,
+      directions: known([UP, SIDE]),
+      tiltDirections: [TILT, ODD],
+      tilting: false,
+    })
+    expect(addDirections).toHaveBeenCalledTimes(1)
+    expect(addDirections).toHaveBeenCalledWith('k', [FACE])
+    expect(result.current.standingOf(ODD)).toBe('analyzed')
+  })
+
+  it('refuses a near copy of a direction the part has, asking nothing', () => {
+    const { result, refuse } = hook()
+    const near = { x: 0, y: -0.9945, z: 0.1046 }
+    act(() => result.current.analyze(near))
+    expect(addDirections).not.toHaveBeenCalled()
+    expect(refuse).toHaveBeenCalledWith(NEAR_KNOWN)
+    expect(result.current.standingOf(near)).toBe('failed')
+    expect(result.current.refusalOf(near)).toBe(NEAR_KNOWN)
   })
 
   it('hears only its own part’s directions job, and only while it is out', () => {

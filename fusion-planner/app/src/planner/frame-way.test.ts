@@ -15,11 +15,13 @@ import {
   addFramesFooter,
   frameDirections,
   frameWayOf,
+  heldForTilt,
   hoverLit,
   liveStaged,
   NO_FACE_AXIS,
   openFromList,
   quickFrameStep,
+  TILT_PENDING,
 } from './frame-way'
 import { emptyDraft } from './local-draft'
 import { partInputsOf } from './part-inputs'
@@ -95,6 +97,38 @@ describe('liveStaged', () => {
   it('lets go of a new frame facing a way the setup now has a frame for', () => {
     const staged: Array<StagedFrame> = [{ kind: 'face', direction: tilt, pick: pick(4) }]
     expect(liveStaged(staged, held, [held])).toEqual([])
+  })
+})
+
+describe('a frame listed while the tilt analysis runs', () => {
+  // A face 0.05° off the tilt direction `tilted`, listed before the tilt analysis lands: by its
+  // own axis, since the part's directions don't hold `tilted` yet.
+  const lean = (0.05 * Math.PI) / 180
+  const raw = { x: 0, y: Math.sin(Math.PI / 6 + lean), z: Math.cos(Math.PI / 6 + lean) }
+  const before = frameDirections({ candidateDirections: [side, up] })
+  const after = frameDirections({ candidateDirections: [side, up], tiltDirections: [tilted] })
+  const listed = frameWayOf(raw, before)
+  const staged: Array<StagedFrame> = [
+    { kind: 'face', direction: listed, pick: pick(4) },
+    { kind: 'face', direction: frameWayOf(tilted, before), pick: pick(5) },
+  ]
+
+  it('faces the tilt direction once it lands, not a near copy analyzed apart', () => {
+    expect(listed).not.toEqual(tilted)
+    // Listed again, against the directions the tilt brought: both faces are its one frame.
+    expect(liveStaged(staged, held, [held], after)).toEqual([
+      { kind: 'face', direction: tilted, pick: pick(4) },
+    ])
+    // Until then, as listed.
+    expect(liveStaged(staged, held, [held], before)).toEqual(staged)
+  })
+
+  it('holds Confirm until the tilt lands, saying why', () => {
+    const footer = addFramesFooter(staged)
+    expect(heldForTilt(footer, true)).toEqual({ ...footer, live: false, tip: TILT_PENDING })
+    expect(heldForTilt(footer, false)).toEqual(footer)
+    // Nothing listed: its own reason stands.
+    expect(heldForTilt(addFramesFooter([]), true)).toEqual(addFramesFooter([]))
   })
 })
 

@@ -165,6 +165,7 @@ import { DEFAULT_MACHINE } from './engine-defaults'
 import {
   addFramesFooter,
   frameDirections,
+  heldForTilt,
   hoverLit,
   liveStaged,
   openFromList,
@@ -398,6 +399,13 @@ export const PlanPart: FC<PlanPartProps> = ({
       tiltAsk.ensure(neededTilt)
     }
   }
+  /**
+   * The tilt directions, which a frame snaps to, not in yet: on their way, or not asked. A frame's
+   * Confirm waits for them (`heldForTilt`), so a frame never faces a near copy of one, which would be
+   * analyzed apart (billed). Failed, a frame faces the face's own axis.
+   */
+  const partTilt = neededTilt > 0 ? tiltAsk.standingOf(neededTilt) : 'analyzed'
+  const tiltPending = partTilt === 'analyzing' || partTilt === 'unanalyzed'
   /*
     A setup or frame made facing a direction Toolpath hasn't analyzed has it analyzed, as the edit
     is made (quoting's `analyze`, D-49): once, billed, and kept on the part. One made before stays
@@ -409,6 +417,7 @@ export const PlanPart: FC<PlanPartProps> = ({
     report,
     directions: inputs.directions,
     tiltDirections: model.tiltDirections ?? [],
+    tilting: partTilt === 'analyzing',
     onAnalyzed,
     refuse,
   })
@@ -904,7 +913,12 @@ export const PlanPart: FC<PlanPartProps> = ({
    */
   const framesStaged =
     quickFramesSetup && stagedFrames.setupId === quickFramesSetup.id
-      ? liveStaged(stagedFrames.frames, quickFramesSetup, draft.setups)
+      ? liveStaged(
+          stagedFrames.frames,
+          quickFramesSetup,
+          draft.setups,
+          servedAmong(frameDirections(model)),
+        )
       : []
   /** A staged frame's key on Add frames' list: its direction, or the setup it moves in. */
   const stagedKey = (frame: StagedFrame): string =>
@@ -1673,6 +1687,8 @@ export const PlanPart: FC<PlanPartProps> = ({
   /** A 3+2 setup's Add frame: a Tool Z picked on the part, or, pressed again, that stopped. */
   const onAddFrame = (setupId: string) => {
     if (!held()) {
+      // Its tilt directions, which the frame snaps to, asked for where not in yet.
+      ensureTilt()
       setAimFrameOf(setupId)
       setAiming(!addingFrame)
     }
@@ -2037,6 +2053,10 @@ export const PlanPart: FC<PlanPartProps> = ({
     if (framesStaged.length === 0) {
       return false
     }
+    if (tiltPending) {
+      ensureTilt()
+      return false
+    }
     const actions = stagedActions(framesStaged, setup.id)
     const tried = tryActions(draft, actions, rules)
     if ('refused' in tried) {
@@ -2277,7 +2297,7 @@ export const PlanPart: FC<PlanPartProps> = ({
         }
       },
       onJoin: (id) => setStagedFrames({ setupId: setup.id, frames: stageSetup(framesStaged, id) }),
-      footer: addFramesFooter(framesStaged),
+      footer: heldForTilt(addFramesFooter(framesStaged), tiltPending),
       onDiscard: clearAddFrames,
       // Done, the card closes, as a folder's Confirm closes it; refused, it stays open.
       onConfirm: () => {
@@ -2454,6 +2474,11 @@ export const PlanPart: FC<PlanPartProps> = ({
     if (!aimMatch || aimTaken) {
       return
     }
+    // A frame waits for the tilt directions it may snap to (`heldForTilt`).
+    if (frameAim && tiltPending) {
+      ensureTilt()
+      return
+    }
     const id = crypto.randomUUID()
     const added = editPlan(
       frameAim
@@ -2501,10 +2526,9 @@ export const PlanPart: FC<PlanPartProps> = ({
       miss={session.axisMiss}
       taken={aimTaken ? { name: aimTaken.name, onOpen: () => setOpenId(aimTaken.id) } : null}
       nudging={session.nudging}
-      footer={aimFooter(
-        frameAim ? 'addFrame' : 'add',
-        session.axis !== null,
-        aimTaken?.name ?? null,
+      footer={heldForTilt(
+        aimFooter(frameAim ? 'addFrame' : 'add', session.axis !== null, aimTaken?.name ?? null),
+        frameAim !== undefined && tiltPending,
       )}
       onDiscard={session.discard}
       onConfirm={confirmAim}
