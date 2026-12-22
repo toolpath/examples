@@ -27,6 +27,7 @@ def _built_export(root):
     _touch(root, 'ToolpathPlanner.manifest', '{"version": "1.2.3"}')
     _touch(root, 'config.json', '{}')
     _touch(root, 'README.md')
+    _touch(root, 'INSTALL.txt', 'Install: see README.md')
     _touch(root, '.githooks/pre-push')
     _touch(root, 'code/toolpathplanner_lib/settings.py')
     _touch(root, 'code/toolpathplanner_tests/test_x.py')
@@ -46,6 +47,7 @@ def test_files_to_package_keeps_source_tests_and_build_but_not_build_leftovers(t
     _built_export(root)
     assert package.files_to_package(root) == [
         '.githooks/pre-push',
+        'INSTALL.txt',
         'README.md',
         'ToolpathPlanner.manifest',
         'ToolpathPlanner.py',
@@ -66,11 +68,20 @@ def test_zip_has_one_folder_named_like_the_manifest(tmp_path):
     count = package.write_zip(out, root)
     with zipfile.ZipFile(out) as z:
         names = z.namelist()
-        install = z.read('ToolpathPlanner/INSTALL.txt').decode()
-    assert count == 11
+    assert count == len(names) == 11
     assert {n.split('/')[0] for n in names} == {'ToolpathPlanner'}
     assert 'ToolpathPlanner/README.md' in names
-    assert 'README.md' in install
+
+
+def test_install_notes_are_the_committed_ones_once(tmp_path):
+    # The zip used to add a second, built-in INSTALL.txt that had gone out of date.
+    root = str(tmp_path / 'export')
+    _built_export(root)
+    out = str(tmp_path / 'out' / 'addin.zip')
+    package.write_zip(out, root)
+    with zipfile.ZipFile(out) as z:
+        assert z.namelist().count('ToolpathPlanner/INSTALL.txt') == 1
+        assert z.read('ToolpathPlanner/INSTALL.txt').decode() == 'Install: see README.md'
 
 
 def test_version_comes_from_the_manifest(tmp_path):
@@ -79,8 +90,8 @@ def test_version_comes_from_the_manifest(tmp_path):
     assert package.addin_version(root) == '1.2.3'
 
 
-@pytest.mark.parametrize('missing', ['app/dist/index.html', 'README.md'])
-def test_check_ready_refuses_without_the_palette_or_readme(tmp_path, missing):
+@pytest.mark.parametrize('missing', ['app/dist/index.html', 'README.md', 'INSTALL.txt'])
+def test_check_ready_refuses_without_the_palette_readme_or_install_notes(tmp_path, missing):
     root = str(tmp_path)
     _built_export(root)
     os.remove(os.path.join(root, *missing.split('/')))
@@ -127,3 +138,24 @@ def test_export_is_the_committed_tree_without_git_or_local_files(tmp_path):
     assert (dest / 'kept.py').read_text() == 'committed'
     assert len(commit) >= 7
     assert package.has_uncommitted_changes(str(repo)) is True
+
+
+def test_export_from_the_addin_folder_is_the_whole_repo(tmp_path):
+    # main() exports from the add-in's folder, then builds it where it sits in the repo, so pnpm
+    # finds the workspace and its lockfile at the top. git archive run in a subfolder writes only
+    # that subfolder, which left the add-in one folder up from where main() looked for it.
+    repo = tmp_path / 'repo'
+    (repo / 'addin').mkdir(parents=True)
+    git = ['git', '-C', str(repo), '-c', 'user.name=t', '-c', 'user.email=t@example.com']
+    subprocess.run(git[:3] + ['init', '-q'], check=True)
+    _touch(str(repo), 'addin/app/package.json', 'committed')
+    _touch(str(repo), 'pnpm-lock.yaml', 'committed')
+    subprocess.run(git + ['add', '.'], check=True)
+    subprocess.run(git + ['commit', '-q', '-m', 'one'], check=True)
+    addin = str(repo / 'addin')
+    dest = tmp_path / 'export'
+    dest.mkdir()
+    package.export_head(str(dest), addin)
+    root = dest / package.addin_prefix(addin)
+    assert (root / 'app' / 'package.json').read_text() == 'committed'
+    assert (dest / 'pnpm-lock.yaml').read_text() == 'committed'
