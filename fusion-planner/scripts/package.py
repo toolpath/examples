@@ -32,7 +32,8 @@ REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 # notes (the committed INSTALL.txt, so they change with the add-in), and the bundled packages'
 # licenses, whose terms ask that they ship with the palette (vite.config.ts writes them).
 REQUIRED = (f'{ADDIN_NAME}.py', f'{ADDIN_NAME}.manifest', 'config.json',
-            'app/dist/index.html', 'app/dist/THIRD_PARTY_NOTICES.md', 'README.md', 'INSTALL.txt')
+            'app/dist/index.html', 'app/dist/THIRD_PARTY_NOTICES.md', 'README.md', 'INSTALL.txt',
+            'LICENSE')
 
 # Made by the build in the export, never shipped.
 _SKIP_DIRS = {'node_modules', '__pycache__', '.pytest_cache'}
@@ -76,14 +77,6 @@ def build_app(root: str) -> None:
     subprocess.run([pnpm, 'run', 'build'], cwd=app, check=True)
 
 
-def add_repo_license(root: str, top: str) -> None:
-    """Copy the repo's LICENSE, which sits above the add-in's folder, into it. Nothing to do when
-    the add-in is the repo's root, or the repo has none."""
-    src = os.path.join(top, 'LICENSE')
-    if os.path.abspath(root) != os.path.abspath(top) and os.path.isfile(src):
-        shutil.copyfile(src, os.path.join(root, 'LICENSE'))
-
-
 def files_to_package(root: str) -> list[str]:
     """Root-relative paths (forward slashes) of every file that goes in the zip, sorted."""
     paths = []
@@ -120,7 +113,7 @@ def main() -> int:
         # Built where it sits in the repo, so pnpm finds the workspace and its lockfile.
         root = os.path.join(tmp, addin_prefix())
         build_app(root)
-        add_repo_license(root, tmp)
+        shutil.copy(os.path.join(tmp, 'LICENSE'), root)  # the repo's, above the add-in's folder
         check_ready(root)
         out = os.path.join(REPO_ROOT, 'release', f'{ADDIN_NAME}.zip')
         count = write_zip(out, root)

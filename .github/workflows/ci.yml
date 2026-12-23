@@ -102,35 +102,20 @@ jobs:
         with:
           fetch-depth: 0 # for the latest release's tag
           persist-credentials: false
-      - id: zip
-        run: |
-          # Assigned first, so that a failed command fails the job instead of reading as an answer.
-          main=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
-          latest=$(gh release list --exclude-drafts --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
-          if [ -n "$latest" ]; then
-            changed=$(git diff --name-only "$latest" "$GITHUB_SHA" -- fusion-planner LICENSE)
-          else
-            changed="everything: there is no release yet"
-          fi
-          if [ "$main" != "$GITHUB_SHA" ]; then
-            echo "Main has moved on to $main: its run publishes the zip."
-          elif [ -z "$changed" ]; then
-            echo "The add-in is the same as in $latest."
-          else
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          fi
-      - if: steps.zip.outputs.publish == 'true'
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-      - if: steps.zip.outputs.publish == 'true'
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24.18.0
           cache: pnpm
-      - if: steps.zip.outputs.publish == 'true'
-        run: |
+      - run: |
+          latest=$(gh release list --exclude-drafts --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
+          if [ -n "$latest" ] && git diff --quiet "$latest" "$GITHUB_SHA" -- fusion-planner LICENSE; then
+            echo "The add-in is the same as in $latest."
+            exit 0
+          fi
           python3 fusion-planner/scripts/package.py
-          # Again, as main may have moved during the build.
-          main=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+          # Checked last, as main may have moved during the checks or the build.
+          main=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
           if [ "$main" != "$GITHUB_SHA" ]; then
             echo "Main has moved on to $main: its run publishes the zip."
             exit 0
