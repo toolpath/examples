@@ -77,30 +77,30 @@ jobs:
 
   # The Fusion add-in's install zip (fusion-planner/scripts/package.py), published as a GitHub
   # release once main's checks pass, so people can download it and install it the usual way
-  # (Scripts and Add-Ins → +) without building it. README links to the latest one. A release is
-  # tagged with the last commit that changed what goes in the zip: a push that changes nothing in
-  # it, or a rerun, publishes nothing.
+  # (Scripts and Add-Ins → +) without building it. These are the repo's only releases, so the
+  # README's releases/latest/download link always gets the newest zip. A release is tagged with
+  # main's last commit that changed the add-in: a push that changes nothing in it, the weekly run
+  # or a rerun publishes nothing. Pull requests never run it.
   fusion-planner-zip:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.ref == 'refs/heads/main'
     needs: [node, python, fusion-planner]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     concurrency:
       group: fusion-planner-zip
-      cancel-in-progress: false
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 0 # for the last commit that changed the zip's inputs
+          fetch-depth: 0 # for the last commit that changed the add-in
           persist-credentials: false
       - id: zip
         run: |
           # Main's own commits (--first-parent): a merge, not the commit inside the PR it brought.
-          commit=$(git log -1 --first-parent --format=%H -- fusion-planner package.json pnpm-lock.yaml pnpm-workspace.yaml LICENSE)
+          commit=$(git log -1 --first-parent --format=%H -- fusion-planner LICENSE)
           tag="fusion-planner-${commit:0:7}"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -118,23 +118,11 @@ jobs:
           node-version: 24.18.0
           cache: pnpm
       - if: steps.zip.outputs.published != 'true'
-        run: |
-          python3 fusion-planner/scripts/package.py
-          cp fusion-planner/release/ToolpathPlanner-*.zip "$RUNNER_TEMP/ToolpathPlanner.zip"
-      - if: steps.zip.outputs.published != 'true'
         env:
           COMMIT: ${{ steps.zip.outputs.commit }}
           TAG: ${{ steps.zip.outputs.tag }}
         run: |
-          cat > "$RUNNER_TEMP/notes.md" <<NOTES
-          The Toolpath Planner add-in for Autodesk Fusion, built from ${COMMIT:0:7} on main.
-
-          1. Download **ToolpathPlanner.zip** below and unzip it on your computer, in a folder you can find. Keep the unzipped folder named \`ToolpathPlanner\`.
-          2. In Fusion, open the **Scripts and Add-Ins** dialog (Shift+S), click **+** to add a script or add-in from your device, and choose that folder (the one holding \`ToolpathPlanner.manifest\`).
-          3. Select **ToolpathPlanner** and click **Run**. Check **Run on Startup** to start the Toolpath Planner automatically whenever you open Fusion.
-          4. The Toolpath icon shows in the **Setup** section of the **Manufacture** workspace. Click it and sign in with Toolpath: there is no API key to type or paste.
-
-          To update, stop the add-in, replace the folder with the new one, and run it again. See [the add-in's README](https://github.com/${GITHUB_REPOSITORY}/tree/${COMMIT}/fusion-planner#readme).
-          NOTES
-          gh release create "$TAG" "$RUNNER_TEMP/ToolpathPlanner.zip" --target "$COMMIT" --latest \
-            --title "Toolpath Planner for Fusion (${COMMIT:0:7})" --notes-file "$RUNNER_TEMP/notes.md"
+          python3 fusion-planner/scripts/package.py
+          gh release create "$TAG" fusion-planner/release/ToolpathPlanner.zip --target "$COMMIT" --latest \
+            --title "Toolpath Planner for Fusion (${COMMIT:0:7})" \
+            --notes "Built from ${COMMIT:0:7} on main. To install it, see [Install the zip](https://github.com/$GITHUB_REPOSITORY/tree/$COMMIT/fusion-planner#install-the-zip)."

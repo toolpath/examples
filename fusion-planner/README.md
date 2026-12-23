@@ -24,7 +24,7 @@ same add-in, and two copies running at once clash.
 
 1. Download
    [`ToolpathPlanner.zip`](https://github.com/toolpath/examples/releases/latest/download/ToolpathPlanner.zip)
-   and unzip it on your computer, in a folder you can find. Keep the unzipped folder named
+   and unzip it on your computer in a folder you can find. Keep the unzipped folder named
    `ToolpathPlanner`: Fusion needs the folder named like the add-in. CI builds the zip from `main`
    whenever the add-in changes; every build is on the
    [releases page](https://github.com/toolpath/examples/releases).
@@ -34,7 +34,7 @@ same add-in, and two copies running at once clash.
 3. Select **ToolpathPlanner** and click **Run**. Check **Run on Startup** to start the Toolpath
    Planner automatically whenever you open Fusion.
 4. The Toolpath icon shows in the **Setup** section of the **Manufacture** workspace. Click it and
-   [sign in](#sign-in).
+   [sign in](#sign-in) using your portal.toolpath.com account.
 
 To update, stop the add-in, replace the folder with the one from a newer zip, and run it again.
 
@@ -49,8 +49,8 @@ pnpm --filter @toolpath/example-fusion-planner build
 
 Fusion loads the built palette from `app/dist/`. Then, in Fusion:
 
-1. **Utilities → Scripts and Add-Ins** (Shift+S) → **Add-Ins** → **+**, and choose this
-   `fusion-planner` folder.
+1. Open the **Scripts and Add-Ins** dialog (Shift+S), click **+** to add a script or add-in from
+   your device, and choose this `fusion-planner` folder.
 2. Select **ToolpathPlanner** and click **Run**.
 
 After changing anything under `app/src/`, build again and reopen the palette. After changing the
@@ -58,13 +58,12 @@ Python, stop and run the add-in again: Fusion keeps the old modules loaded.
 
 ### Sign in
 
-Open the **Manufacture** workspace: the Toolpath button is in **Milling → Setup**. The first
+Click the Toolpath icon in the **Setup** section of the **Manufacture** workspace. The first
 time, the palette asks you to **Sign in with Toolpath**: your browser opens Toolpath's sign-in,
-where you choose your team, and comes back to the add-in. There is no API key to type or paste:
-the sign-in gives the add-in a key of your own, saved in your home folder
-(`~/.toolpath/planner.json`, readable only by you), never in the add-in folder. Signing in on
-another computer replaces that key, and this one has to sign in again. To sign out or change team,
-click **Connection** on the palette's start page.
+where you choose your team, and comes back to the add-in. The API key it gives is saved in your
+home folder (`~/.toolpath/planner.json`, readable only by you), never in the add-in folder.
+Signing in on another computer replaces that key, and this one has to sign in again. To sign out
+or change team, click **Connection** on the palette's start page.
 
 ### Choose the Engine
 
@@ -107,5 +106,6 @@ python -m pytest fusion-planner/code/toolpathplanner_tests  # Python, with a sta
 Integration tests run inside Fusion: the add-in's **Run Tests** button writes
 `code/toolpathplanner_tests/fusion_test_results.json`, and CI checks that it matches the code.
 
-`python3 fusion-planner/scripts/package.py` builds an install zip from the last commit. CI runs it
-on `main` and publishes the zip as a [release](https://github.com/toolpath/examples/releases).
+`python3 fusion-planner/scripts/package.py` builds `release/ToolpathPlanner.zip` from the last
+commit. CI runs it on `main` and publishes the zip as a
+[release](https://github.com/toolpath/examples/releases).

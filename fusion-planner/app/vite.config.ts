@@ -10,5 +10,10 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { dedupe },
   base: './', // REQUIRED — the palette loads via file:// (BUILD-2)
-  build: { outDir: 'dist', chunkSizeWarningLimit: 4000 },
+  build: {
+    outDir: 'dist',
+    chunkSizeWarningLimit: 4000,
+    // The licenses of the packages bundled into dist, which ship with it in the install zip.
+    license: { fileName: 'THIRD_PARTY_NOTICES.md' },
+  },
 })

@@ -1,24 +1,6 @@
 Toolpath Planner — Autodesk Fusion add-in
 
-What it is and how it works: README.md in this folder.
+To install it, sign in and update it, see "Install the zip" and "Sign in" in README.md, in this
+folder, or at https://github.com/toolpath/examples/tree/main/fusion-planner#install-the-zip
 
-Install
-1. Unzip on your computer, in a folder you can find. Keep the folder named ToolpathPlanner:
-   Fusion needs the folder named like the add-in, and runs it from there.
-2. In Fusion, open the Scripts and Add-Ins dialog (Shift+S), click + to add a script or
-   add-in from your device, and pick the ToolpathPlanner folder.
-3. Select ToolpathPlanner and click Run. Check Run on Startup to start the Toolpath Planner
-   automatically whenever you open Fusion.
-
-Use
-- The Toolpath icon shows in the Setup section of the Manufacture workspace.
-- The first time, click Sign in with Toolpath: your browser opens, you choose your team,
-  and the add-in gets an API key of your own. There is no key to type or paste.
-  The key is saved in your home folder (.toolpath/planner.json), not in the add-in.
-- To sign out or change team, click Connection on the palette's start page.
-
-Update
-- Stop the add-in in Scripts and Add-Ins, replace the folder with the new one, then Run.
-
-Work on it
-- The full source is here. See "Check it" in README.md.
+The full source is here too. To work on it, see "Build it yourself" and "Check it" in README.md.
