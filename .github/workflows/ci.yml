@@ -74,3 +74,53 @@ jobs:
           uvx --from pytest==9.2.0 pytest fusion-planner/code/toolpathplanner_tests -q
           --ignore=fusion-planner/code/toolpathplanner_tests/test_fusion_results.py
       - run: uvx --from pytest==9.2.0 pytest fusion-planner/code/toolpathplanner_tests/test_fusion_results.py -q
+
+  # The Fusion add-in's install zip (fusion-planner/scripts/package.py), published as a GitHub
+  # release once main's checks pass, so people can download it and install it the usual way
+  # (Scripts and Add-Ins → +) without building it. These are the repo's only releases, so the
+  # README's releases/latest/download link always gets the newest zip. It builds and tags the
+  # commit this run checked, when the add-in differs from the latest release's: a push that changes
+  # nothing in it, the weekly run or a rerun publishes nothing. Pull requests never run it.
+  #
+  # Only main's newest commit is published, so an old run finishing late, or run again, can't
+  # replace a newer zip; the newer commit's run publishes both changes. It is also what lets this
+  # token release a commit that edits a workflow: GitHub asks for more unless a branch points at it.
+  fusion-planner-zip:
+    if: github.ref == 'refs/heads/main'
+    needs: [node, python, fusion-planner]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: fusion-planner-zip
+      queue: max # by default a job that starts waiting cancels the one already waiting
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0 # for the latest release's tag
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24.18.0
+          cache: pnpm
+      - run: |
+          latest=$(gh release list --exclude-drafts --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
+          if [ -n "$latest" ] && git diff --quiet "$latest" "$GITHUB_SHA" -- fusion-planner LICENSE; then
+            echo "The add-in is the same as in $latest."
+            exit 0
+          fi
+          python3 fusion-planner/scripts/package.py
+          # Checked last, as main may have moved during the checks or the build.
+          main=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$main" != "$GITHUB_SHA" ]; then
+            echo "Main has moved on to $main: its run publishes the zip."
+            exit 0
+          fi
+          short=${GITHUB_SHA:0:7}
+          gh release create "fusion-planner-$short" fusion-planner/release/ToolpathPlanner.zip \
+            --target "$GITHUB_SHA" --latest --title "Toolpath Planner for Fusion ($short)" \
+            --notes "Built from $short on main. To install it, see [Install the zip](https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA/fusion-planner#install-the-zip)."

@@ -4,17 +4,19 @@
 
 Exports the last commit (HEAD) of the examples repo into a temporary folder, runs pnpm install
 --frozen-lockfile (the workspace's lockfile) + build there, and writes
-release/ToolpathPlanner-<version>.zip. Uncommitted changes are never in it.
+release/ToolpathPlanner.zip, the name README links to. Uncommitted changes are never in it.
 
 The zip holds one folder, ToolpathPlanner/: this add-in's folder as committed (source, tests,
-README.md, INSTALL.txt) plus the built palette in app/dist. It installs without Node (Fusion
-→ Scripts and Add-Ins → Add-Ins → + → that folder) and anyone can work on it from there.
+README.md, INSTALL.txt), the repo's LICENSE, and the built palette in app/dist with Vite's
+THIRD_PARTY_NOTICES.md (the licenses of the packages it bundles). It installs without Node
+(Fusion → Scripts and Add-Ins → + → that folder) and anyone can work on it from there.
+
+CI runs this on main and publishes the zip as a GitHub release (.github/workflows/ci.yml).
 """
 
 from __future__ import annotations
 
 import io
-import json
 import os
 import shutil
 import subprocess
@@ -27,19 +29,16 @@ ADDIN_NAME = 'ToolpathPlanner'
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 
 # Files the zip must carry: what Fusion loads, the built palette, the README and the install
-# notes (the committed INSTALL.txt, so they change with the add-in).
+# notes (the committed INSTALL.txt, so they change with the add-in), and the bundled packages'
+# licenses, whose terms ask that they ship with the palette (vite.config.ts writes them).
 REQUIRED = (f'{ADDIN_NAME}.py', f'{ADDIN_NAME}.manifest', 'config.json',
-            'app/dist/index.html', 'README.md', 'INSTALL.txt')
+            'app/dist/index.html', 'app/dist/THIRD_PARTY_NOTICES.md', 'README.md', 'INSTALL.txt',
+            'LICENSE')
 
 # Made by the build in the export, never shipped.
 _SKIP_DIRS = {'node_modules', '__pycache__', '.pytest_cache'}
 _SKIP_FILES = {'.DS_Store'}
 _SKIP_SUFFIXES = ('.pyc', '.pyo', '.tsbuildinfo')
-
-
-def addin_version(root: str) -> str:
-    with open(os.path.join(root, f'{ADDIN_NAME}.manifest'), encoding='utf-8') as f:
-        return json.load(f)['version']
 
 
 def addin_prefix(repo: str = REPO_ROOT) -> str:
@@ -114,8 +113,9 @@ def main() -> int:
         # Built where it sits in the repo, so pnpm finds the workspace and its lockfile.
         root = os.path.join(tmp, addin_prefix())
         build_app(root)
+        shutil.copy(os.path.join(tmp, 'LICENSE'), root)  # the repo's, above the add-in's folder
         check_ready(root)
-        out = os.path.join(REPO_ROOT, 'release', f'{ADDIN_NAME}-{addin_version(root)}.zip')
+        out = os.path.join(REPO_ROOT, 'release', f'{ADDIN_NAME}.zip')
         count = write_zip(out, root)
     print(f'{out}  ({count} files, {os.path.getsize(out) / 1e6:.1f} MB, commit {commit})')
     return 0

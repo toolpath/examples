@@ -28,12 +28,14 @@ def _built_export(root):
     _touch(root, 'config.json', '{}')
     _touch(root, 'README.md')
     _touch(root, 'INSTALL.txt', 'Install: see README.md')
+    _touch(root, 'LICENSE')
     _touch(root, '.githooks/pre-push')
     _touch(root, 'code/toolpathplanner_lib/settings.py')
     _touch(root, 'code/toolpathplanner_tests/test_x.py')
     _touch(root, 'app/src/main.tsx')
     _touch(root, 'app/package.json')
     _touch(root, 'app/dist/index.html')
+    _touch(root, 'app/dist/THIRD_PARTY_NOTICES.md')
     # Left by the build, never shipped:
     _touch(root, 'app/node_modules/react/index.js')
     _touch(root, 'app/tsconfig.tsbuildinfo')
@@ -48,9 +50,11 @@ def test_files_to_package_keeps_source_tests_and_build_but_not_build_leftovers(t
     assert package.files_to_package(root) == [
         '.githooks/pre-push',
         'INSTALL.txt',
+        'LICENSE',
         'README.md',
         'ToolpathPlanner.manifest',
         'ToolpathPlanner.py',
+        'app/dist/THIRD_PARTY_NOTICES.md',
         'app/dist/index.html',
         'app/package.json',
         'app/src/main.tsx',
@@ -68,7 +72,7 @@ def test_zip_has_one_folder_named_like_the_manifest(tmp_path):
     count = package.write_zip(out, root)
     with zipfile.ZipFile(out) as z:
         names = z.namelist()
-    assert count == len(names) == 11
+    assert count == len(names)
     assert {n.split('/')[0] for n in names} == {'ToolpathPlanner'}
     assert 'ToolpathPlanner/README.md' in names
 
@@ -84,14 +88,9 @@ def test_install_notes_are_the_committed_ones_once(tmp_path):
         assert z.read('ToolpathPlanner/INSTALL.txt').decode() == 'Install: see README.md'
 
 
-def test_version_comes_from_the_manifest(tmp_path):
-    root = str(tmp_path)
-    _built_export(root)
-    assert package.addin_version(root) == '1.2.3'
-
-
-@pytest.mark.parametrize('missing', ['app/dist/index.html', 'README.md', 'INSTALL.txt'])
-def test_check_ready_refuses_without_the_palette_readme_or_install_notes(tmp_path, missing):
+@pytest.mark.parametrize('missing', package.REQUIRED)
+def test_check_ready_refuses_without_a_required_file(tmp_path, missing):
+    # Among them the bundled packages' licenses, which only vite.config.ts makes.
     root = str(tmp_path)
     _built_export(root)
     os.remove(os.path.join(root, *missing.split('/')))
