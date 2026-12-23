@@ -7,8 +7,12 @@ Exports the last commit (HEAD) of the examples repo into a temporary folder, run
 release/ToolpathPlanner-<version>.zip. Uncommitted changes are never in it.
 
 The zip holds one folder, ToolpathPlanner/: this add-in's folder as committed (source, tests,
-README.md, INSTALL.txt) plus the built palette in app/dist. It installs without Node (Fusion
-→ Scripts and Add-Ins → Add-Ins → + → that folder) and anyone can work on it from there.
+README.md, INSTALL.txt) plus the built palette in app/dist, the repo's LICENSE and
+THIRD_PARTY_NOTICES.txt (the licences of the packages the palette is built from). It installs
+without Node (Fusion → Scripts and Add-Ins → Add-Ins → + → that folder) and anyone can work on
+it from there.
+
+CI runs this on main and publishes the zip as a GitHub release (.github/workflows/ci.yml).
 """
 
 from __future__ import annotations
@@ -26,10 +30,16 @@ import zipfile
 ADDIN_NAME = 'ToolpathPlanner'
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 
+NOTICES = 'THIRD_PARTY_NOTICES.txt'
+
 # Files the zip must carry: what Fusion loads, the built palette, the README and the install
-# notes (the committed INSTALL.txt, so they change with the add-in).
+# notes (the committed INSTALL.txt, so they change with the add-in), and the licences: the
+# palette bundles open-source packages whose licences ask that their notices ship with it.
 REQUIRED = (f'{ADDIN_NAME}.py', f'{ADDIN_NAME}.manifest', 'config.json',
-            'app/dist/index.html', 'README.md', 'INSTALL.txt')
+            'app/dist/index.html', 'README.md', 'INSTALL.txt', 'LICENSE', NOTICES)
+
+# A package's own licence files, by the start of their names (LICENSE.md, LICENCE-MIT, NOTICE).
+_LICENSE_FILE_PREFIXES = ('LICENSE', 'LICENCE', 'COPYING', 'NOTICE')
 
 # Made by the build in the export, never shipped.
 _SKIP_DIRS = {'node_modules', '__pycache__', '.pytest_cache'}
@@ -69,13 +79,54 @@ def has_uncommitted_changes(repo: str = REPO_ROOT) -> bool:
     return bool(out.strip())
 
 
-def build_app(root: str) -> None:
+def _pnpm() -> str:
     pnpm = shutil.which('pnpm')
     if not pnpm:
         raise SystemExit("pnpm not found: install it (see the repo's .tool-versions)")
+    return pnpm
+
+
+def build_app(root: str) -> None:
     app = os.path.join(root, 'app')
-    subprocess.run([pnpm, 'install', '--frozen-lockfile'], cwd=app, check=True)
-    subprocess.run([pnpm, 'run', 'build'], cwd=app, check=True)
+    subprocess.run([_pnpm(), 'install', '--frozen-lockfile'], cwd=app, check=True)
+    subprocess.run([_pnpm(), 'run', 'build'], cwd=app, check=True)
+
+
+def third_party_notices(licenses: dict[str, list[dict]]) -> str:
+    """THIRD_PARTY_NOTICES.txt from `pnpm licenses list --prod --json` (licence → packages, each
+    with name, versions, license, author, homepage and the paths it is installed at): every
+    package the palette is built from, its licence, and the text of its own licence files. The
+    install paths are read, never written: they name the machine that built the zip."""
+    packages = sorted((p for group in licenses.values() for p in group),
+                      key=lambda p: p['name'])
+    parts = [('Third-party software in the Toolpath Planner palette (app/dist)\n\n'
+              'The palette is built from these packages. Each is listed with its licence and the\n'
+              'licence files it ships with.\n')]
+    for p in packages:
+        about = ' · '.join(s for s in (p['license'], p.get('author'), p.get('homepage')) if s)
+        texts: list[str] = []
+        for path in p['paths']:
+            for name in sorted(os.listdir(path)):
+                file = os.path.join(path, name)
+                # Files only: some packages keep a LICENSES/ folder.
+                if name.upper().startswith(_LICENSE_FILE_PREFIXES) and os.path.isfile(file):
+                    with open(file, encoding='utf-8', errors='replace') as f:
+                        text = f.read().strip()
+                    if text and text not in texts:
+                        texts.append(text)
+        parts.append('\n'.join(['=' * 80, f"{p['name']} {', '.join(p['versions'])}", about,
+                                *(f'\n{t}' for t in texts)]) + '\n')
+    return '\n'.join(parts)
+
+
+def add_licenses(root: str, repo_top: str) -> None:
+    """Put the repo's LICENSE and the palette's third-party notices in the built add-in."""
+    shutil.copyfile(os.path.join(repo_top, 'LICENSE'), os.path.join(root, 'LICENSE'))
+    listed = subprocess.run([_pnpm(), 'licenses', 'list', '--prod', '--json'],
+                            cwd=os.path.join(root, 'app'), check=True, capture_output=True,
+                            text=True).stdout
+    with open(os.path.join(root, NOTICES), 'w', encoding='utf-8') as f:
+        f.write(third_party_notices(json.loads(listed)))
 
 
 def files_to_package(root: str) -> list[str]:
@@ -114,6 +165,7 @@ def main() -> int:
         # Built where it sits in the repo, so pnpm finds the workspace and its lockfile.
         root = os.path.join(tmp, addin_prefix())
         build_app(root)
+        add_licenses(root, tmp)
         check_ready(root)
         out = os.path.join(REPO_ROOT, 'release', f'{ADDIN_NAME}-{addin_version(root)}.zip')
         count = write_zip(out, root)

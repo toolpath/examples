@@ -28,6 +28,8 @@ def _built_export(root):
     _touch(root, 'config.json', '{}')
     _touch(root, 'README.md')
     _touch(root, 'INSTALL.txt', 'Install: see README.md')
+    _touch(root, 'LICENSE')
+    _touch(root, 'THIRD_PARTY_NOTICES.txt')
     _touch(root, '.githooks/pre-push')
     _touch(root, 'code/toolpathplanner_lib/settings.py')
     _touch(root, 'code/toolpathplanner_tests/test_x.py')
@@ -48,7 +50,9 @@ def test_files_to_package_keeps_source_tests_and_build_but_not_build_leftovers(t
     assert package.files_to_package(root) == [
         '.githooks/pre-push',
         'INSTALL.txt',
+        'LICENSE',
         'README.md',
+        'THIRD_PARTY_NOTICES.txt',
         'ToolpathPlanner.manifest',
         'ToolpathPlanner.py',
         'app/dist/index.html',
@@ -68,7 +72,7 @@ def test_zip_has_one_folder_named_like_the_manifest(tmp_path):
     count = package.write_zip(out, root)
     with zipfile.ZipFile(out) as z:
         names = z.namelist()
-    assert count == len(names) == 11
+    assert count == len(names) == 13
     assert {n.split('/')[0] for n in names} == {'ToolpathPlanner'}
     assert 'ToolpathPlanner/README.md' in names
 
@@ -90,8 +94,10 @@ def test_version_comes_from_the_manifest(tmp_path):
     assert package.addin_version(root) == '1.2.3'
 
 
-@pytest.mark.parametrize('missing', ['app/dist/index.html', 'README.md', 'INSTALL.txt'])
-def test_check_ready_refuses_without_the_palette_readme_or_install_notes(tmp_path, missing):
+@pytest.mark.parametrize('missing', ['app/dist/index.html', 'README.md', 'INSTALL.txt', 'LICENSE',
+                                     'THIRD_PARTY_NOTICES.txt'])
+def test_check_ready_refuses_without_the_palette_readme_install_notes_or_licences(tmp_path,
+                                                                                  missing):
     root = str(tmp_path)
     _built_export(root)
     os.remove(os.path.join(root, *missing.split('/')))
@@ -159,3 +165,38 @@ def test_export_from_the_addin_folder_is_the_whole_repo(tmp_path):
     root = dest / package.addin_prefix(addin)
     assert (root / 'app' / 'package.json').read_text() == 'committed'
     assert (dest / 'pnpm-lock.yaml').read_text() == 'committed'
+
+
+def _pnpm_package(root, name, versions, license_id, files=None, **about):
+    """One entry of `pnpm licenses list --json`, installed under root with its licence files."""
+    paths = []
+    for version in versions:
+        path = os.path.join(root, 'node_modules', '.pnpm', f'{name}@{version}')
+        os.makedirs(path)
+        for file_name, text in (files or {}).items():
+            _touch(path, file_name, text)
+        _touch(path, 'package.json', '{}')
+        paths.append(path)
+    return {'name': name, 'versions': versions, 'paths': paths, 'license': license_id, **about}
+
+
+def test_notices_carry_each_package_s_licence_text_once_and_no_install_paths(tmp_path):
+    # The bundled packages' licences ask that their notices ship with the zip; the install paths
+    # pnpm reports name the machine that built it, so they must not.
+    root = str(tmp_path)
+    three = _pnpm_package(root, 'three', ['0.185.1'], 'MIT', {'LICENSE': 'Copyright three.js'},
+                          homepage='https://threejs.org/')
+    viewer = _pnpm_package(root, '@toolpath/viewer', ['3.2.0', '3.18.0'], 'MIT',
+                           {'LICENSE.md': 'Copyright Toolpath'}, author='Toolpath')
+    draco = _pnpm_package(root, 'draco3d', ['1.5.7'], 'Apache-2.0',
+                          {'README.md': 'not a licence', 'LICENSES/third.txt': 'in a folder'})
+    notices = package.third_party_notices({'MIT': [three, viewer], 'Apache-2.0': [draco]})
+    assert notices.index('@toolpath/viewer 3.2.0, 3.18.0') < notices.index('draco3d 1.5.7') \
+        < notices.index('three 0.185.1')
+    assert 'MIT · https://threejs.org/\n\nCopyright three.js' in notices
+    assert notices.count('Copyright Toolpath') == 1
+    assert 'MIT · Toolpath\n\nCopyright Toolpath' in notices
+    assert 'draco3d 1.5.7\nApache-2.0\n' in notices
+    assert 'not a licence' not in notices
+    assert 'in a folder' not in notices
+    assert root not in notices
