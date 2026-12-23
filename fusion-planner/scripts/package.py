@@ -76,6 +76,14 @@ def build_app(root: str) -> None:
     subprocess.run([pnpm, 'run', 'build'], cwd=app, check=True)
 
 
+def add_repo_license(root: str, top: str) -> None:
+    """Copy the repo's LICENSE, which sits above the add-in's folder, into it. Nothing to do when
+    the add-in is the repo's root, or the repo has none."""
+    src = os.path.join(top, 'LICENSE')
+    if os.path.abspath(root) != os.path.abspath(top) and os.path.isfile(src):
+        shutil.copyfile(src, os.path.join(root, 'LICENSE'))
+
+
 def files_to_package(root: str) -> list[str]:
     """Root-relative paths (forward slashes) of every file that goes in the zip, sorted."""
     paths = []
@@ -112,8 +120,7 @@ def main() -> int:
         # Built where it sits in the repo, so pnpm finds the workspace and its lockfile.
         root = os.path.join(tmp, addin_prefix())
         build_app(root)
-        # The repo's license, which sits above the add-in's folder.
-        shutil.copyfile(os.path.join(tmp, 'LICENSE'), os.path.join(root, 'LICENSE'))
+        add_repo_license(root, tmp)
         check_ready(root)
         out = os.path.join(REPO_ROOT, 'release', f'{ADDIN_NAME}.zip')
         count = write_zip(out, root)

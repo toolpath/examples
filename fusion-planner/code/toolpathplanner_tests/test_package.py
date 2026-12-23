@@ -158,3 +158,18 @@ def test_export_from_the_addin_folder_is_the_whole_repo(tmp_path):
     root = dest / package.addin_prefix(addin)
     assert (root / 'app' / 'package.json').read_text() == 'committed'
     assert (dest / 'pnpm-lock.yaml').read_text() == 'committed'
+
+
+def test_repo_license_is_copied_into_the_addin_unless_it_is_the_repo_or_there_is_none(tmp_path):
+    # The add-in at the repo's root once crashed copying LICENSE onto itself (SameFileError).
+    top = tmp_path / 'repo'
+    _touch(str(top), 'LICENSE', 'MIT License')
+    _touch(str(top), 'addin/ToolpathPlanner.py')
+    package.add_repo_license(str(top / 'addin'), str(top))
+    assert (top / 'addin' / 'LICENSE').read_text() == 'MIT License'
+    package.add_repo_license(str(top), str(top))
+    assert (top / 'LICENSE').read_text() == 'MIT License'
+    bare = tmp_path / 'bare'
+    _touch(str(bare), 'addin/ToolpathPlanner.py')
+    package.add_repo_license(str(bare / 'addin'), str(bare))
+    assert not (bare / 'addin' / 'LICENSE').exists()
